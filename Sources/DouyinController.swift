@@ -4,12 +4,14 @@ import CoreAudio
 import CoreGraphics
 import Foundation
 import SystemConfiguration
+import os
 
 struct AudioState {
     var volume: Int?
     var muted: Bool
     var volumeAdjustable: Bool
     var audioDevice: String
+    var audioDeviceID: AudioDeviceID
     var updatedAt: Date
 }
 
@@ -40,6 +42,20 @@ struct ActionOutcome {
     let error: String?
 }
 
+/// What the phone last did, read by the Mac window for its connection light and action receipt.
+struct RemoteActivity {
+    let clientSeenAt: Date?
+    let actionLabel: String?
+    let actionAt: Date?
+
+    static let connectionWindow: TimeInterval = 12
+
+    func clientConnected(at now: Date = Date()) -> Bool {
+        guard let clientSeenAt else { return false }
+        return now.timeIntervalSince(clientSeenAt) < RemoteActivity.connectionWindow
+    }
+}
+
 final class DouyinController {
     static let douyinBundleID = "com.bytedance.douyin.desktop"
     static let douyinAppPath = "/Applications/抖音.app"
@@ -56,10 +72,20 @@ final class DouyinController {
     private var speedWatchdogTimer: DispatchSourceTimer?
 
     private var sleepDeadline: Date?
+    private var sleepTotalSec = 0
     private var sleepTimer: DispatchSourceTimer?
+    private var sleepGeneration: UInt64 = 0
+
+    private var lastClientSeenAt: Date?
+    private var lastActionLabel: String?
+    private var lastActionAt: Date?
+
+    // Slider drags push many targets; only the newest one is applied once the queue frees up.
+    private var pendingUIVolume: Int?
 
     private var cachedAudio: AudioState?
-    private let audioRefreshQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
+    private var audioRefreshPending = false
+    private let audioQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
 
     var onStateDidChange: (() -> Void)?
 
@@ -200,11 +226,43 @@ final class DouyinController {
         }
     }
 
+    // MARK: - Remote Activity
+
+    func recordClientHeartbeat() {
+        let now = Date()
+        stateLock.lock()
+        let wasConnected = RemoteActivity(clientSeenAt: lastClientSeenAt, actionLabel: nil, actionAt: nil).clientConnected(at: now)
+        lastClientSeenAt = now
+        stateLock.unlock()
+        if !wasConnected {
+            notifyStateChanged()
+        }
+    }
+
+    func recordRemoteAction(_ label: String) {
+        let now = Date()
+        stateLock.lock()
+        lastClientSeenAt = now
+        lastActionLabel = label
+        lastActionAt = now
+        stateLock.unlock()
+        notifyStateChanged()
+    }
+
+    func remoteActivity() -> RemoteActivity {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return RemoteActivity(clientSeenAt: lastClientSeenAt, actionLabel: lastActionLabel, actionAt: lastActionAt)
+    }
+
     // MARK: - Status & Diagnostics
 
     func currentAudioState(forceRefresh: Bool = false) -> AudioState {
-        let deviceName = readDefaultOutputDeviceName()
-        let now = Date()
+        audioQueue.sync { readAudioState(forceRefresh: forceRefresh) }
+    }
+
+    private func readAudioState(forceRefresh: Bool = false) -> AudioState {
+        let device = readDefaultOutputDevice()
 
         stateLock.lock()
         let cached = cachedAudio
@@ -212,51 +270,58 @@ final class DouyinController {
 
         if !forceRefresh,
            let cached = cached,
-           cached.audioDevice == deviceName,
-           now.timeIntervalSince(cached.updatedAt) < 2.0 {
+           cached.audioDeviceID == device.id,
+           Date().timeIntervalSince(cached.updatedAt) < 2.0 {
             return cached
         }
 
-        let queried = queryAppleScriptVolumeSettings(deviceName: deviceName)
-        stateLock.lock()
-        cachedAudio = queried
-        stateLock.unlock()
+        let queried = queryAppleScriptVolumeSettings(device: device)
+        cacheAudio(queried)
         return queried
     }
 
     func cachedAudioStateNonBlocking() -> AudioState {
-        let deviceName = readDefaultOutputDeviceName()
+        let device = readDefaultOutputDevice()
         stateLock.lock()
         let cached = cachedAudio
         stateLock.unlock()
 
-        if let cached = cached, cached.audioDevice == deviceName {
+        if let cached = cached, cached.audioDeviceID == device.id {
             return cached
         }
         return AudioState(
             volume: nil,
             muted: false,
-            volumeAdjustable: true,
-            audioDevice: deviceName,
+            volumeAdjustable: false,
+            audioDevice: device.name,
+            audioDeviceID: device.id,
             updatedAt: .distantPast
         )
     }
 
     func refreshAudioAsync() {
-        audioRefreshQueue.async { [weak self] in
-            guard let self = self else { return }
-            _ = self.currentAudioState(forceRefresh: true)
+        stateLock.lock()
+        let alreadyPending = audioRefreshPending
+        audioRefreshPending = true
+        stateLock.unlock()
+        guard !alreadyPending else { return }
+
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            _ = self.readAudioState(forceRefresh: true)
+            self.stateLock.lock()
+            self.audioRefreshPending = false
+            self.stateLock.unlock()
             self.notifyStateChanged()
         }
     }
 
-    func sleepTimerRemainingSec() -> Int {
+    func sleepTimerSnapshot() -> (remainingSec: Int, totalSec: Int) {
         stateLock.lock()
-        let deadline = sleepDeadline
-        stateLock.unlock()
-        guard let deadline = deadline else { return 0 }
+        defer { stateLock.unlock() }
+        guard let deadline = sleepDeadline else { return (0, 0) }
         let remaining = Int(ceil(deadline.timeIntervalSinceNow))
-        return max(0, remaining)
+        return remaining > 0 ? (remaining, sleepTotalSec) : (0, 0)
     }
 
     func statusDictionary(boundPort: Int? = nil, forceAudioRefresh: Bool = false) -> [String: Any] {
@@ -264,7 +329,8 @@ final class DouyinController {
         let audio = currentAudioState(forceRefresh: forceAudioRefresh)
         let quitOnSleep = configStore.quitDouyinOnSleep
         let effectivePort = boundPort ?? configStore.port
-        let remainingSec = sleepTimerRemainingSec()
+        let sleep = sleepTimerSnapshot()
+        let customMinutes = configStore.customSleepMinutes
 
         var dict: [String: Any] = [
             "ok": true,
@@ -274,7 +340,9 @@ final class DouyinController {
             "muted": audio.muted,
             "volumeAdjustable": audio.volumeAdjustable,
             "audioDevice": audio.audioDevice,
-            "sleepTimerRemainingSec": remainingSec,
+            "sleepTimerRemainingSec": sleep.remainingSec,
+            "sleepTimerTotalSec": sleep.totalSec,
+            "customSleepMinutes": customMinutes.map { $0 as Any } ?? NSNull(),
             "sleepAction": quitOnSleep ? "quit" : "mute",
             "host": currentLocalHost(),
             "ip": currentLANIPv4(),
@@ -375,126 +443,168 @@ final class DouyinController {
 
     // MARK: - Sleep Handling
 
+    private enum SleepRequest {
+        case cancel, minutes(Int), seconds(Int), now
+    }
+
     func handleSleep(payload: [String: Any]) -> ActionOutcome {
         guard let mode = payload["mode"] as? String, !mode.isEmpty else {
             return ActionOutcome(ok: false, error: "缺少 mode 参数")
         }
 
-        if let quitVal = payload["quitDouyin"] as? Bool {
-            configStore.setQuitDouyinOnSleep(quitVal)
-        } else if let actionStr = payload["sleepAction"] as? String {
-            configStore.setQuitDouyinOnSleep(actionStr != "mute")
-        }
-
+        let request: SleepRequest
         switch mode {
         case "cancel":
-            cancelSleepTimer()
-            return ActionOutcome(ok: true, error: nil)
-
+            request = .cancel
         case "timer":
-            let seconds = extractSleepDurationSeconds(from: payload)
-            guard seconds > 0 else {
-                return ActionOutcome(ok: false, error: "请提供有效的定时时长")
+            let limits = AppConfig.sleepMinutesRange
+            let error = ActionOutcome(ok: false, error: "定时时长需在 1 到 180 分钟之间")
+            if let raw = payload["minutes"] {
+                guard let minutes = parseSleepDuration(raw, within: limits) else { return error }
+                request = .minutes(minutes)
+            } else {
+                let secondsRange = 1...(limits.upperBound * 60)
+                guard let seconds = parseSleepDuration(payload["seconds"], within: secondsRange)
+                    ?? parseSleepDuration(payload["durationSec"], within: secondsRange) else { return error }
+                request = .seconds(seconds)
             }
-            startSleepTimer(seconds: seconds)
-            return ActionOutcome(ok: true, error: nil)
-
         case "now":
-            cancelSleepTimer()
-            if !isDryRunSmokeTest {
-                let quitDouyin = effectiveQuitDouyinFlag()
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
-                    self?.executeSleepSequence(quitDouyin: quitDouyin)
-                }
-            }
-            return ActionOutcome(ok: true, error: nil)
-
+            request = .now
         default:
             return ActionOutcome(ok: false, error: "不支持的休眠模式: \(mode)")
         }
+
+        if let raw = payload["quitDouyin"] {
+            guard let quit = raw as? Bool else {
+                return ActionOutcome(ok: false, error: "无效的 quitDouyin 参数")
+            }
+            configStore.setQuitDouyinOnSleep(quit)
+        } else if let raw = payload["sleepAction"] {
+            guard let action = raw as? String, action == "quit" || action == "mute" else {
+                return ActionOutcome(ok: false, error: "不支持的休眠操作")
+            }
+            configStore.setQuitDouyinOnSleep(action == "quit")
+        }
+
+        switch request {
+        case .cancel: cancelSleepTimer()
+        case .minutes(let minutes): startSleepTimer(minutes: minutes)
+        case .seconds(let seconds): startSleepTimer(seconds: seconds)
+        case .now: scheduleSleepNow(after: .milliseconds(250))
+        }
+        return ActionOutcome(ok: true, error: nil)
     }
 
+    private func parseSleepDuration(_ raw: Any?, within range: ClosedRange<Int>) -> Int? {
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return nil
+        }
+        let value = (raw as? Double) ?? (raw as? String).flatMap { Double($0) }
+        guard let value, value.isFinite,
+              (Double(range.lowerBound)...Double(range.upperBound)).contains(value) else {
+            return nil
+        }
+        return Int(value.rounded())
+    }
+
+    /// Starting a duration other than the fixed presets remembers it as the fourth preset on both clients.
     func startSleepTimer(minutes: Int) {
-        startSleepTimer(seconds: max(1, minutes) * 60)
+        let clamped = min(max(minutes, AppConfig.sleepMinutesRange.lowerBound), AppConfig.sleepMinutesRange.upperBound)
+        if !AppConfig.presetSleepMinutes.contains(clamped) {
+            configStore.setCustomSleepMinutes(clamped)
+        }
+        startSleepTimer(seconds: clamped * 60)
     }
 
-    func startSleepTimer(seconds: Int) {
-        cancelSleepTimer(notify: false)
-
-        let deadline = Date().addingTimeInterval(TimeInterval(seconds))
+    @discardableResult
+    func startSleepTimer(seconds: Int) -> UInt64 {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
-        timer.setEventHandler { [weak self] in
-            guard let self = self else { return }
-            let remaining = self.sleepTimerRemainingSec()
-            if remaining <= 0 {
-                let quitDouyin = self.effectiveQuitDouyinFlag()
-                self.cancelSleepTimer(notify: true)
-                if !self.isDryRunSmokeTest {
-                    self.executeSleepSequence(quitDouyin: quitDouyin)
-                }
-            } else {
-                self.notifyStateChanged()
-            }
-        }
 
         stateLock.lock()
-        sleepDeadline = deadline
+        sleepGeneration += 1
+        let generation = sleepGeneration
+        sleepTimer?.cancel()
+        sleepDeadline = Date().addingTimeInterval(TimeInterval(seconds))
+        sleepTotalSec = seconds
         sleepTimer = timer
+        timer.setEventHandler { [weak self] in
+            self?.sleepTimerDidFire(generation: generation)
+        }
+        timer.resume()
         stateLock.unlock()
 
-        timer.resume()
         notifyStateChanged()
+        return generation
     }
 
-    func cancelSleepTimer(notify: Bool = true) {
+    @discardableResult
+    func sleepTimerDidFire(generation: UInt64, at now: Date = Date()) -> Bool {
         stateLock.lock()
-        let oldTimer = sleepTimer
-        sleepTimer = nil
-        sleepDeadline = nil
+        guard sleepGeneration == generation, let deadline = sleepDeadline else {
+            stateLock.unlock()
+            return false
+        }
+        let expired = deadline <= now
+        if expired { clearSleepTimerLocked() }
         stateLock.unlock()
 
-        oldTimer?.cancel()
-        if notify {
-            notifyStateChanged()
+        notifyStateChanged()
+        if expired && !isDryRunSmokeTest {
+            executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation)
         }
+        return expired
+    }
+
+    private func clearSleepTimerLocked() {
+        sleepTimer?.cancel()
+        sleepTimer = nil
+        sleepDeadline = nil
+        sleepTotalSec = 0
+    }
+
+    @discardableResult
+    func cancelSleepTimer(notify: Bool = true) -> UInt64 {
+        stateLock.lock()
+        sleepGeneration += 1
+        let generation = sleepGeneration
+        clearSleepTimerLocked()
+        stateLock.unlock()
+        if notify { notifyStateChanged() }
+        return generation
     }
 
     func triggerSleepNowFromUI() {
-        cancelSleepTimer()
+        scheduleSleepNow(after: .milliseconds(150))
+    }
+
+    private func scheduleSleepNow(after delay: DispatchTimeInterval) {
+        let generation = cancelSleepTimer()
         if isDryRunSmokeTest { return }
-        let quitDouyin = effectiveQuitDouyinFlag()
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-            self?.executeSleepSequence(quitDouyin: quitDouyin)
+        let quitDouyin = configStore.quitDouyinOnSleep
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.executeSleepSequence(quitDouyin: quitDouyin, generation: generation)
         }
     }
 
-    private func extractSleepDurationSeconds(from payload: [String: Any]) -> Int {
-        if let sec = parseNumericInt(payload["seconds"]) ?? parseNumericInt(payload["durationSec"]) {
-            return sec
-        }
-        if let min = parseNumericInt(payload["minutes"]) {
-            return min * 60
-        }
-        if let minDouble = payload["minutes"] as? Double {
-            return Int(round(minDouble * 60.0))
-        }
-        return 0
+    @discardableResult
+    private func whileSleepIsCurrent(_ generation: UInt64, _ action: () throws -> Void) rethrows -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard sleepGeneration == generation else { return false }
+        try action()
+        return true
     }
 
-    private func effectiveQuitDouyinFlag() -> Bool {
-        configStore.quitDouyinOnSleep
-    }
-
-    private func executeSleepSequence(quitDouyin: Bool) {
-        actionQueue.sync {
-            releaseSpeedHoldIfNeededLocked()
-        }
+    private func executeSleepSequence(quitDouyin: Bool, generation: UInt64) {
+        guard actionQueue.sync(execute: {
+            whileSleepIsCurrent(generation) { releaseSpeedHoldIfNeededLocked() }
+        }) else { return }
 
         if quitDouyin {
             let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID)
             for app in runningApps {
-                app.terminate()
+                whileSleepIsCurrent(generation) { app.terminate() }
             }
         } else {
             let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID)
@@ -502,18 +612,18 @@ final class DouyinController {
                 let hasPlaybackAssertion = douyinHoldsPlaybackAssertion(pid: app.processIdentifier)
                 if hasPlaybackAssertion && isAccessibilityTrusted() {
                     actionQueue.sync {
-                        if ensureDouyinFocusedLocked() == nil {
-                            _ = postKeyboardTap(keyCode: 49, flags: [])
+                        if stateLock.withLock({ sleepGeneration == generation }), ensureDouyinFocusedLocked() == nil {
+                            whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: []) }
                         }
                     }
                 }
             }
-            _ = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted true"], timeoutSec: 2.0)
+            _ = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted true"], timeoutSec: 2.0, sleepGeneration: generation)
             refreshAudioAsync()
         }
 
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(300)) {
-            _ = self.runProcess("/usr/bin/pmset", arguments: ["displaysleepnow"], timeoutSec: 3.0)
+            _ = self.runProcess("/usr/bin/pmset", arguments: ["displaysleepnow"], timeoutSec: 3.0, sleepGeneration: generation)
         }
     }
 
@@ -538,7 +648,7 @@ final class DouyinController {
 
     private func ensureDouyinFocusedLocked() -> String? {
         guard isAccessibilityTrusted() else {
-            return "未授予辅助功能权限，请在 Mac 菜单栏「躺刷」中授权"
+            return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权"
         }
         guard let app = douyinRunningApp() else {
             return "抖音未运行，请先点「打开抖音」"
@@ -882,32 +992,65 @@ final class DouyinController {
 
     // MARK: - Volume & HDMI Fallback
 
+    /// The Mac window only adjusts system output; HDMI falls back to Douyin hotkeys, which would steal focus.
+    func setVolumeFromUI(percent: Int) {
+        let target = max(0, min(100, percent))
+        stateLock.lock()
+        let alreadyScheduled = pendingUIVolume != nil
+        pendingUIVolume = target
+        stateLock.unlock()
+        guard !alreadyScheduled else { return }
+
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let level = self.pendingUIVolume
+            self.pendingUIVolume = nil
+            self.stateLock.unlock()
+            guard let level, !self.isDryRunSmokeTest else { return }
+            _ = self.setSystemVolume(level, using: self.readAudioState())
+        }
+    }
+
+    func toggleMuteFromUI() {
+        audioQueue.async { [weak self] in
+            guard let self, !self.isDryRunSmokeTest else { return }
+            _ = self.toggleSystemMute()
+        }
+    }
+
     private func handleVolumeSetLocked(payload: [String: Any]) -> ActionOutcome {
-        let audio = currentAudioState(forceRefresh: false)
         guard let rawLevel = parseNumericInt(payload["level"]) ?? parseNumericInt(payload["volume"]) else {
             return ActionOutcome(ok: false, error: "缺少音量 level 参数")
         }
         let target = max(0, min(100, rawLevel))
-        guard audio.volumeAdjustable else {
-            let previous = audio.volume ?? 50
-            let diff = target - previous
-            if diff != 0 {
-                return sendDouyinVolumeHotkeysLocked(delta: diff)
-            }
-            return ActionOutcome(ok: true, error: nil)
+        let result: ActionOutcome? = audioQueue.sync {
+            let audio = readAudioState()
+            return audio.volumeAdjustable ? setSystemVolume(target, using: audio) : nil
         }
+        if let result { return result }
+        let diff = target - 50
+        return diff == 0 ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: diff)
+    }
 
+    private func setSystemVolume(_ target: Int, using audio: AudioState) -> ActionOutcome {
+        guard audio.volumeAdjustable else {
+            return ActionOutcome(ok: false, error: "当前输出不支持系统音量")
+        }
         let res = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output volume \(target)"], timeoutSec: 2.0)
         if res.exitCode != 0 {
             return ActionOutcome(ok: false, error: "调节系统音量失败")
         }
-        updateCachedVolume(volume: target, muted: target == 0 ? audio.muted : false, adjustable: true, device: audio.audioDevice)
+        var updated = audio
+        updated.volume = target
+        if target > 0 { updated.muted = false }
+        updated.updatedAt = Date()
+        cacheAudio(updated)
         notifyStateChanged()
         return ActionOutcome(ok: true, error: nil)
     }
 
     private func handleVolumeStepLocked(payload: [String: Any]) -> ActionOutcome {
-        let audio = currentAudioState(forceRefresh: false)
         var delta = parseNumericInt(payload["delta"]) ?? parseNumericInt(payload["step"]) ?? 0
         if delta == 0, let direction = payload["direction"] as? String {
             delta = direction == "down" ? -6 : 6
@@ -916,19 +1059,13 @@ final class DouyinController {
             return ActionOutcome(ok: true, error: nil)
         }
 
-        if !audio.volumeAdjustable {
-            return sendDouyinVolumeHotkeysLocked(delta: delta)
+        let changed = audioQueue.sync {
+            let audio = readAudioState()
+            let current = audio.volume ?? 50
+            let target = max(0, min(100, current + delta))
+            return setSystemVolume(target, using: audio).ok
         }
-
-        let current = audio.volume ?? 50
-        let target = max(0, min(100, current + delta))
-        let res = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output volume \(target)"], timeoutSec: 2.0)
-        if res.exitCode != 0 {
-            return sendDouyinVolumeHotkeysLocked(delta: delta)
-        }
-        updateCachedVolume(volume: target, muted: target == 0 ? audio.muted : false, adjustable: true, device: audio.audioDevice)
-        notifyStateChanged()
-        return ActionOutcome(ok: true, error: nil)
+        return changed ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: delta)
     }
 
     private func sendDouyinVolumeHotkeysLocked(delta: Int) -> ActionOutcome {
@@ -950,7 +1087,11 @@ final class DouyinController {
     }
 
     private func handleMuteToggleLocked() -> ActionOutcome {
-        let audio = currentAudioState(forceRefresh: true)
+        audioQueue.sync { toggleSystemMute() }
+    }
+
+    private func toggleSystemMute() -> ActionOutcome {
+        var audio = readAudioState(forceRefresh: true)
         guard audio.volumeAdjustable else {
             return ActionOutcome(ok: false, error: "当前 HDMI 输出不支持系统静音，请滑动右侧调节音量")
         }
@@ -960,26 +1101,22 @@ final class DouyinController {
         if res.exitCode != 0 {
             return ActionOutcome(ok: false, error: "切换静音失败")
         }
-        updateCachedVolume(volume: audio.volume, muted: nextMuted, adjustable: audio.volumeAdjustable, device: audio.audioDevice)
+        audio.muted = nextMuted
+        audio.updatedAt = Date()
+        cacheAudio(audio)
         notifyStateChanged()
         return ActionOutcome(ok: true, error: nil)
     }
 
-    private func updateCachedVolume(volume: Int?, muted: Bool, adjustable: Bool, device: String) {
+    private func cacheAudio(_ audio: AudioState) {
         stateLock.lock()
-        cachedAudio = AudioState(
-            volume: volume,
-            muted: muted,
-            volumeAdjustable: adjustable,
-            audioDevice: device,
-            updatedAt: Date()
-        )
+        cachedAudio = audio
         stateLock.unlock()
     }
 
     // MARK: - CoreAudio & osascript Helpers
 
-    private func readDefaultOutputDeviceName() -> String {
+    private func readDefaultOutputDevice() -> (id: AudioDeviceID, name: String) {
         var deviceID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var addr = AudioObjectPropertyAddress(
@@ -996,7 +1133,7 @@ final class DouyinController {
             &deviceID
         )
         guard status == noErr, deviceID != 0 else {
-            return "默认音频"
+            return (0, "默认音频")
         }
 
         var nameRef: Unmanaged<CFString>?
@@ -1008,15 +1145,15 @@ final class DouyinController {
         )
         let nameStatus = AudioObjectGetPropertyData(deviceID, &nameAddr, 0, nil, &nameSize, &nameRef)
         if nameStatus == noErr, let cfName = nameRef?.takeRetainedValue() {
-            return cfName as String
+            return (deviceID, cfName as String)
         }
-        return "默认音频"
+        return (deviceID, "默认音频")
     }
 
-    private func queryAppleScriptVolumeSettings(deviceName: String) -> AudioState {
+    private func queryAppleScriptVolumeSettings(device: (id: AudioDeviceID, name: String)) -> AudioState {
         let res = runProcess("/usr/bin/osascript", arguments: ["-e", "get volume settings"], timeoutSec: 2.0)
         guard res.exitCode == 0 else {
-            return AudioState(volume: nil, muted: false, volumeAdjustable: false, audioDevice: deviceName, updatedAt: Date())
+            return AudioState(volume: nil, muted: false, volumeAdjustable: false, audioDevice: device.name, audioDeviceID: device.id, updatedAt: Date())
         }
         let text = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1045,7 +1182,8 @@ final class DouyinController {
             volume: volume,
             muted: muted,
             volumeAdjustable: adjustable,
-            audioDevice: deviceName,
+            audioDevice: device.name,
+            audioDeviceID: device.id,
             updatedAt: Date()
         )
     }
@@ -1055,7 +1193,7 @@ final class DouyinController {
         let stdout: String
     }
 
-    private func runProcess(_ path: String, arguments: [String], timeoutSec: TimeInterval) -> ProcessResult {
+    private func runProcess(_ path: String, arguments: [String], timeoutSec: TimeInterval, sleepGeneration: UInt64? = nil) -> ProcessResult {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
         proc.arguments = arguments
@@ -1071,16 +1209,23 @@ final class DouyinController {
         }
 
         do {
-            try proc.run()
+            if let sleepGeneration {
+                guard try whileSleepIsCurrent(sleepGeneration, { try proc.run() }) else {
+                    return ProcessResult(exitCode: -1, stdout: "")
+                }
+            } else {
+                try proc.run()
+            }
         } catch {
             return ProcessResult(exitCode: -1, stdout: "")
         }
 
-        var outputData = Data()
+        let outputData = OSAllocatedUnfairLock(initialState: Data())
         let readGroup = DispatchGroup()
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
-            outputData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            outputData.withLock { $0 = data }
             readGroup.leave()
         }
 
@@ -1090,7 +1235,7 @@ final class DouyinController {
         }
 
         _ = readGroup.wait(timeout: .now() + 0.5)
-        let output = String(data: outputData, encoding: .utf8) ?? ""
+        let output = outputData.withLock { String(data: $0, encoding: .utf8) ?? "" }
         return ProcessResult(exitCode: proc.terminationStatus, stdout: output)
     }
 

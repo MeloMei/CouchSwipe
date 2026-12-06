@@ -278,6 +278,7 @@ final class HttpServer {
                 sendJSON(status: 401, reason: "Unauthorized", object: ["ok": false, "error": "unauthorized"], on: connection)
                 return
             }
+            controller.recordClientHeartbeat()
 
             switch (method, path) {
             case ("GET", "/api/status"):
@@ -290,9 +291,13 @@ final class HttpServer {
                     return
                 }
                 let outcome = controller.handleAction(payload: payload)
+                let status = controller.statusDictionary(boundPort: boundPort)
+                if outcome.ok, let label = HttpServer.actionReceipt(payload: payload, status: status) {
+                    controller.recordRemoteAction(label)
+                }
                 var response: [String: Any] = [
                     "ok": outcome.ok,
-                    "status": controller.statusDictionary(boundPort: boundPort)
+                    "status": status
                 ]
                 if let err = outcome.error {
                     response["error"] = err
@@ -305,9 +310,13 @@ final class HttpServer {
                     return
                 }
                 let outcome = controller.handleSleep(payload: payload)
+                let status = controller.statusDictionary(boundPort: boundPort)
+                if outcome.ok, let label = HttpServer.sleepReceipt(payload: payload, status: status) {
+                    controller.recordRemoteAction(label)
+                }
                 var response: [String: Any] = [
                     "ok": outcome.ok,
-                    "status": controller.statusDictionary(boundPort: boundPort)
+                    "status": status
                 ]
                 if let err = outcome.error {
                     response["error"] = err
@@ -326,6 +335,53 @@ final class HttpServer {
         }
 
         serveStatic(path: path, headOnly: method == "HEAD", on: connection)
+    }
+
+    // MARK: - Action Receipts
+
+    /// One short line per phone action for the Mac window; continuous streams collapse to a single label.
+    private static func actionReceipt(payload: [String: Any], status: [String: Any]) -> String? {
+        guard let action = payload["action"] as? String else { return nil }
+        switch action {
+        case "next": return "上滑 · 下一条"
+        case "prev": return "下滑 · 上一条"
+        case "play_pause": return "播放 / 暂停"
+        case "like": return "点赞"
+        case "comment": return "评论模式"
+        case "favorite": return "收藏"
+        case "clear_screen": return "清屏"
+        case "fullscreen": return "全屏"
+        case "web_fullscreen": return "网页全屏"
+        case "seek_forward": return "快进"
+        case "seek_backward": return "快退"
+        case "speed_down": return "2.0× 倍速"
+        case "speed_up": return "恢复 1.0×"
+        case "scroll": return "滚动评论"
+        case "launch_douyin": return "打开抖音"
+        case "mute_toggle":
+            return (status["muted"] as? Bool) == true ? "静音" : "取消静音"
+        case "volume_set", "volume_step", "volume_up", "volume_down":
+            if let volume = status["volume"] as? Int, (status["volumeAdjustable"] as? Bool) == true {
+                return "音量 \(volume)%"
+            }
+            return "调节音量"
+        default:
+            return nil
+        }
+    }
+
+    private static func sleepReceipt(payload: [String: Any], status: [String: Any]) -> String? {
+        switch payload["mode"] as? String {
+        case "timer":
+            let totalSec = status["sleepTimerTotalSec"] as? Int ?? 0
+            return "定时 \(max(1, totalSec / 60)) 分"
+        case "cancel":
+            return "取消定时"
+        case "now":
+            return "立即关屏"
+        default:
+            return nil
+        }
     }
 
     private func extractToken(headers: [String: String], queryItems: [URLQueryItem]?) -> String? {
@@ -368,7 +424,7 @@ final class HttpServer {
             if normalized == "index.html" {
                 let message = """
                 <!doctype html><meta charset="utf-8"><title>躺刷</title>
-                <body style="background:#000;color:#ccc;font-family:system-ui;padding:32px">
+                <body style="background:#0F0F12;color:#EDEBE8;font-family:system-ui;padding:32px">
                 <h3>前端资源未就绪</h3><p>未找到 Resources/web/index.html，请确认 web/ 已打入应用包。</p></body>
                 """
                 let body = headOnly ? Data() : Data(message.utf8)

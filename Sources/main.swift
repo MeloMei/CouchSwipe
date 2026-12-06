@@ -95,6 +95,16 @@ private func runSmokeTestMode() -> Never {
 
         let base = "http://127.0.0.1:\(port)"
         let token = configStore.token
+        let postSleep = { (body: [String: Any]) throws -> [String: Any] in
+            let response = try performSyncHTTP(
+                url: URL(string: "\(base)/api/sleep")!,
+                method: "POST",
+                headers: ["X-Auth-Token": token],
+                bodyObject: body
+            )
+            try assertCondition(response.statusCode == 200, "POST /api/sleep 应返回 200，实际为 \(response.statusCode)")
+            return response.json ?? [:]
+        }
 
         // 1. Missing token -> 401
         let unauth = try performSyncHTTP(url: URL(string: "\(base)/api/status")!)
@@ -106,6 +116,7 @@ private func runSmokeTestMode() -> Never {
             headers: ["X-Auth-Token": "00000000000000000000000000000000"]
         )
         try assertCondition(wrong.statusCode == 401, "错误 token /api/status 应返回 401，实际为 \(wrong.statusCode)")
+        try assertCondition(!controller.remoteActivity().clientConnected(), "未鉴权请求不应记录手机心跳")
 
         // 3. Valid token -> 200 and full status JSON
         let statusResp = try performSyncHTTP(
@@ -123,6 +134,9 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(statusJSON["douyinFrontmost"] is Bool, "/api/status 缺少 douyinFrontmost")
         try assertCondition(statusJSON["volumeAdjustable"] is Bool, "/api/status 缺少 volumeAdjustable")
         try assertCondition((statusJSON["sleepTimerRemainingSec"] as? Int) == 0, "初始 sleepTimerRemainingSec 应为 0")
+        try assertCondition((statusJSON["sleepTimerTotalSec"] as? Int) == 0, "初始 sleepTimerTotalSec 应为 0")
+        try assertCondition(statusJSON["customSleepMinutes"] is NSNull, "初始 customSleepMinutes 应为 null")
+        try assertCondition(controller.remoteActivity().clientConnected(), "鉴权通过的 /api/status 应记录手机心跳")
 
         // 4. POST /api/sleep timer -> positive remaining seconds
         let timerResp = try performSyncHTTP(
@@ -137,6 +151,31 @@ private func runSmokeTestMode() -> Never {
         let timerStatus = timerJSON["status"] as? [String: Any] ?? [:]
         let remAfterStart = timerStatus["sleepTimerRemainingSec"] as? Int ?? 0
         try assertCondition(remAfterStart > 0 && remAfterStart <= 300, "定时剩余秒数异常: \(remAfterStart)")
+        try assertCondition((timerStatus["sleepTimerTotalSec"] as? Int) == 300, "5 分钟定时 sleepTimerTotalSec 应为 300")
+        try assertCondition((timerStatus["customSleepMinutes"] as? Int) == 5, "非预设的 5 分钟应记为 customSleepMinutes")
+        try assertCondition(controller.remoteActivity().actionLabel == "定时 5 分", "/api/sleep 应记录动作回执")
+
+        // 4b. Custom durations: 180 accepted and remembered, a preset leaves the memory alone, 181 rejected.
+        let longJSON = try postSleep(["mode": "timer", "minutes": 180])
+        let longStatus = longJSON["status"] as? [String: Any] ?? [:]
+        try assertCondition((longJSON["ok"] as? Bool) == true, "180 分钟定时应被接受")
+        try assertCondition((longStatus["sleepTimerTotalSec"] as? Int) == 10_800, "180 分钟定时 sleepTimerTotalSec 应为 10800")
+        try assertCondition((longStatus["customSleepMinutes"] as? Int) == 180, "180 分钟应记为 customSleepMinutes")
+
+        let presetJSON = try postSleep(["mode": "timer", "minutes": 30])
+        let presetStatus = presetJSON["status"] as? [String: Any] ?? [:]
+        try assertCondition((presetStatus["sleepTimerTotalSec"] as? Int) == 1_800, "30 分钟定时 sleepTimerTotalSec 应为 1800")
+        try assertCondition((presetStatus["customSleepMinutes"] as? Int) == 180, "预设时长不应覆盖已记住的自定义时长")
+
+        let tooLongJSON = try postSleep(["mode": "timer", "minutes": 181])
+        try assertCondition((tooLongJSON["ok"] as? Bool) == false, "181 分钟定时应被拒绝")
+
+        let hugeJSON = try postSleep(["mode": "timer", "minutes": 1e30, "quitDouyin": false])
+        let hugeStatus = hugeJSON["status"] as? [String: Any] ?? [:]
+        try assertCondition((hugeJSON["ok"] as? Bool) == false, "超大数值应被拒绝")
+        try assertCondition((hugeStatus["sleepAction"] as? String) == "quit", "无效时长不应改写休眠动作")
+        try assertCondition((hugeStatus["sleepTimerTotalSec"] as? Int) == 1_800, "无效时长不应改写当前定时")
+        try assertCondition((hugeStatus["customSleepMinutes"] as? Int) == 180, "无效时长不应改写自定义时长")
 
         // 5. POST /api/sleep cancel -> remaining seconds reset to 0
         let cancelResp = try performSyncHTTP(
@@ -150,6 +189,21 @@ private func runSmokeTestMode() -> Never {
         try assertCondition((cancelJSON["ok"] as? Bool) == true, "POST /api/sleep cancel ok 应为 true")
         let cancelStatus = cancelJSON["status"] as? [String: Any] ?? [:]
         try assertCondition((cancelStatus["sleepTimerRemainingSec"] as? Int) == 0, "取消后 sleepTimerRemainingSec 应归零")
+        try assertCondition((cancelStatus["sleepTimerTotalSec"] as? Int) == 0, "取消后 sleepTimerTotalSec 应归零")
+
+        let replacedGeneration = controller.startSleepTimer(seconds: 300)
+        let newGeneration = controller.startSleepTimer(seconds: 600)
+        let expiredAt = Date().addingTimeInterval(900)
+        try assertCondition(!controller.sleepTimerDidFire(generation: replacedGeneration, at: expiredAt), "改设后的旧回调不应触发休眠")
+        let replacement = controller.sleepTimerSnapshot()
+        try assertCondition(replacement.remainingSec > 0 && replacement.totalSec == 600, "旧回调不应清除新定时")
+        controller.cancelSleepTimer()
+        try assertCondition(!controller.sleepTimerDidFire(generation: newGeneration, at: expiredAt), "取消后的旧回调不应触发休眠")
+        let cancelled = controller.sleepTimerSnapshot()
+        try assertCondition(cancelled.remainingSec == 0 && cancelled.totalSec == 0, "取消后的定时快照应归零")
+        let activeGeneration = controller.startSleepTimer(seconds: 300)
+        try assertCondition(controller.sleepTimerDidFire(generation: activeGeneration, at: expiredAt), "当前代际到期应触发休眠")
+        try assertCondition(!controller.sleepTimerDidFire(generation: activeGeneration, at: expiredAt), "同一代际只能触发一次")
 
         // 6. Static web routes (index.html, manifest.webmanifest, icon.svg)
         let indexResp = try performSyncHTTP(url: URL(string: "\(base)/")!)
@@ -167,6 +221,7 @@ private func runSmokeTestMode() -> Never {
             bodyObject: ["action": "next"]
         )
         try assertCondition(actResp.statusCode == 200 && (actResp.json?["ok"] as? Bool) == true, "POST /api/action dry-run 失败")
+        try assertCondition(controller.remoteActivity().actionLabel == "上滑 · 下一条", "/api/action 应记录动作回执")
 
         printJSON([
             "ok": true,
@@ -176,6 +231,11 @@ private func runSmokeTestMode() -> Never {
                 "wrongTokenReturns401": true,
                 "statusJsonValid": true,
                 "sleepTimerSetAndCancel": true,
+                "staleSleepTimerCallbacksIgnored": true,
+                "hugeSleepDurationRejectedWithoutChangingConfig": true,
+                "customSleepMinutesRememberedAndBounded": true,
+                "statusReportsSleepTotalAndCustom": true,
+                "remoteHeartbeatAndReceipt": true,
                 "staticWebRoutes200": true,
                 "actionDryRun": true
             ]
@@ -185,6 +245,55 @@ private func runSmokeTestMode() -> Never {
         fputs("Smoke test failed: \(error.localizedDescription)\n", stderr)
         exit(1)
     }
+}
+
+// MARK: - Offscreen Window Previews
+
+/// Renders the main window states to 2x PNGs without creating a window, activating the app, or starting the server.
+@MainActor
+private func runRenderPreviewMode(outputPath: String) -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+
+    let outputDir = URL(fileURLWithPath: (outputPath as NSString).expandingTildeInPath, isDirectory: true)
+    do {
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+    } catch {
+        fputs("无法创建预览目录: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
+
+    let configStore = ConfigStore(ephemeralForSmokeTest: true)
+    let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
+    var written: [String: Any] = [:]
+
+    for scene in MainWindowPreviewScene.allCases {
+        let viewModel = MainWindowViewModel(configStore: configStore, controller: controller, loadsLiveState: false)
+        scene.configure(viewModel)
+        let content = MainWindowView(viewModel: viewModel)
+            .environment(\.colorScheme, scene.colorScheme)
+            .environment(\.displayScale, 2)
+            .environment(\.isSnapshot, true)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+
+        let fileURL = outputDir.appendingPathComponent(scene.fileName, isDirectory: false)
+        guard let cgImage = renderer.cgImage,
+              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+            fputs("渲染失败: \(scene.fileName)\n", stderr)
+            exit(1)
+        }
+        do {
+            try png.write(to: fileURL, options: .atomic)
+        } catch {
+            fputs("写入失败: \(fileURL.path) \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        written[scene.fileName] = ["path": fileURL.path, "pixelWidth": cgImage.width, "pixelHeight": cgImage.height, "bytes": png.count]
+    }
+
+    printJSON(["ok": true, "previews": written])
+    exit(0)
 }
 
 // MARK: - Dock Application Delegate
@@ -266,25 +375,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func buildMainWindow() -> NSWindow {
+        let hostingView = NSHostingView(rootView: MainWindowView(viewModel: viewModel))
+        // The root view fixes its width and hugs its height, so the window follows the content without animating.
+        hostingView.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: MainWindowLayout.size),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "躺刷"
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
+        // Only the title strip drags the window, so the volume slider never moves it.
+        window.isMovableByWindowBackground = false
+        window.backgroundColor = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 0x0F / 255, green: 0x0F / 255, blue: 0x12 / 255, alpha: 1)
+                : NSColor(srgbRed: 0xF7 / 255, green: 0xF6 / 255, blue: 0xF3 / 255, alpha: 1)
+        }
         window.tabbingMode = .disallowed
         // The Window menu has its own ⌘0 item that also works while the window is closed.
         window.isExcludedFromWindowsMenu = true
         // Closing only hides the window; the remote server keeps serving the phone until ⌘Q.
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: MainWindowView(viewModel: viewModel))
-        window.setContentSize(MainWindowLayout.size)
+        window.contentView = hostingView
+        window.setContentSize(hostingView.fittingSize)
+        window.addTitlebarAccessoryViewController(buildPairingAccessory())
         window.delegate = self
         window.center()
         return window
+    }
+
+    private func buildPairingAccessory() -> NSTitlebarAccessoryViewController {
+        let artwork = NSHostingView(rootView: PairingTitlebarButton(viewModel: viewModel))
+        artwork.frame.size = artwork.fittingSize
+        artwork.autoresizingMask = [.width, .height]
+
+        let container = NSView(frame: artwork.frame)
+        container.addSubview(artwork)
+        let button = PairingTitlebarHitTarget(frame: NSRect(
+            x: 0, y: 0,
+            width: artwork.frame.width - MainWindowLayout.pairingButtonTrailingInset,
+            height: MainWindowLayout.pairingButtonHeight
+        ))
+        button.autoresizingMask = [.minYMargin]
+        button.isTransparent = true
+        button.toolTip = "手机扫码配对"
+        button.setAccessibilityLabel("配对")
+        button.target = self
+        button.action = #selector(togglePairing)
+        container.addSubview(button)
+
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = container
+        accessory.layoutAttribute = .right
+        return accessory
+    }
+
+    @objc private func togglePairing() {
+        if viewModel.pairingVisible {
+            viewModel.hidePairing()
+        } else {
+            viewModel.showPairing()
+        }
     }
 
     private func buildMainMenu() -> NSMenu {
@@ -333,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateDockBadge() {
-        let remaining = controller.sleepTimerRemainingSec()
+        let remaining = controller.sleepTimerSnapshot().remainingSec
         NSApp.dockTile.badgeLabel = remaining > 0 ? "\(max(1, Int(ceil(Double(remaining) / 60.0))))分" : nil
     }
 }
@@ -345,6 +499,14 @@ if arguments.contains("--check") {
     runCheckMode()
 } else if arguments.contains("--smoke-test") {
     runSmokeTestMode()
+} else if let flagIndex = arguments.firstIndex(of: "--render-preview") {
+    guard flagIndex + 1 < arguments.count else {
+        fputs("用法: --render-preview <输出目录>\n", stderr)
+        exit(2)
+    }
+    MainActor.assumeIsolated {
+        runRenderPreviewMode(outputPath: arguments[flagIndex + 1])
+    }
 } else {
     let app = NSApplication.shared
     let delegate = AppDelegate()
