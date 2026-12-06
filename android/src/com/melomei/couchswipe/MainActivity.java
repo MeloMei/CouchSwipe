@@ -4,8 +4,9 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
@@ -50,13 +51,17 @@ public final class MainActivity extends Activity {
     private static final String KEY_LOCAL_HOST = "local_host";
     private static final String KEY_PORT = "port";
     private static final String KEY_TOKEN = "token";
+    // "system", "light" or "dark", mirrored from the page so launch paints the palette the page will use.
+    private static final String KEY_THEME = "theme_pref";
     private static final int DEFAULT_PORT = 17890;
 
     private static final String SERVICE_TYPE = "_http._tcp.";
-    private static final int BG_COLOR = 0xFF121318;
+    private static final int BG_LIGHT = 0xFFF7F6F3;
+    private static final int BG_DARK = 0xFF0F0F12;
     private static final String LOCAL_ASSET_URL = "file:///android_asset/web/index.html";
 
     private SharedPreferences prefs;
+    private FrameLayout root;
     private WebView webView;
     private boolean pageLoaded = false;
     private boolean pendingConfigPush = false;
@@ -82,12 +87,10 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BG_COLOR);
+        root = new FrameLayout(this);
         applySystemBarInsets(root);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(BG_COLOR);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
@@ -145,6 +148,7 @@ public final class MainActivity extends Activity {
         ));
         setContentView(root);
         configureWindow();
+        applySystemBarStyle(resolveLaunchDark());
 
         registerBackHandler();
         webView.loadUrl(LOCAL_ASSET_URL);
@@ -153,20 +157,63 @@ public final class MainActivity extends Activity {
     private void configureWindow() {
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        window.setStatusBarColor(BG_COLOR);
-        window.setNavigationBarColor(BG_COLOR);
-
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
-            window.getDecorView();
+        }
+    }
+
+    private boolean systemIsDark() {
+        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private boolean resolveLaunchDark() {
+        String pref = prefs.getString(KEY_THEME, "system");
+        if ("dark".equals(pref)) {
+            return true;
+        }
+        if ("light".equals(pref)) {
+            return false;
+        }
+        return systemIsDark();
+    }
+
+    /** Paints window, WebView and both system bars in the page palette, with bar icons that stay legible on it. */
+    @SuppressWarnings("deprecation")
+    private void applySystemBarStyle(boolean dark) {
+        int bg = dark ? BG_DARK : BG_LIGHT;
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(bg));
+        window.setStatusBarColor(bg);
+        window.setNavigationBarColor(bg);
+        if (root != null) {
+            root.setBackgroundColor(bg);
+        }
+        if (webView != null) {
+            webView.setBackgroundColor(bg);
+        }
+
+        if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
-                controller.setSystemBarsAppearance(
-                        0,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
+                int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
             }
+        } else {
+            View decor = window.getDecorView();
+            int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(dark ? (flags & ~lightFlags) : (flags | lightFlags));
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // uiMode is handled in place; follow the system only while the page has no explicit theme.
+        if ("system".equals(prefs.getString(KEY_THEME, "system"))) {
+            applySystemBarStyle(systemIsDark());
         }
     }
 
@@ -622,6 +669,105 @@ public final class MainActivity extends Activity {
         return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
     }
 
+    private VibrationEffect hapticEffect(Vibrator vibrator, String kind) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibrationEffect composed = composedHaptic(vibrator, kind);
+            if (composed != null) {
+                return composed;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            switch (kind) {
+                case "detent":
+                case "tick":
+                    return VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK);
+                case "confirm":
+                    return VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK);
+                case "heart":
+                    return VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK);
+                case "hold":
+                case "heavy":
+                    return VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK);
+                default:
+                    break;
+            }
+        }
+        boolean amplitude = vibrator.hasAmplitudeControl();
+        switch (kind) {
+            case "detent":
+                return VibrationEffect.createOneShot(5, amplitude ? 60 : VibrationEffect.DEFAULT_AMPLITUDE);
+            case "confirm":
+                return VibrationEffect.createOneShot(14, amplitude ? 150 : VibrationEffect.DEFAULT_AMPLITUDE);
+            case "heart":
+                return VibrationEffect.createWaveform(new long[]{0, 10, 50, 14}, -1);
+            case "hold":
+                return VibrationEffect.createOneShot(22, amplitude ? 200 : VibrationEffect.DEFAULT_AMPLITUDE);
+            case "warn":
+                return VibrationEffect.createWaveform(new long[]{0, 24, 60, 24}, -1);
+            case "heavy":
+                return VibrationEffect.createWaveform(new long[]{0, 30, 50, 30}, -1);
+            default:
+                return VibrationEffect.createOneShot(8, amplitude ? 100 : VibrationEffect.DEFAULT_AMPLITUDE);
+        }
+    }
+
+    /** Pixel-class actuators get crisp primitives; anything that lacks one falls back to predefined effects. */
+    private VibrationEffect composedHaptic(Vibrator vibrator, String kind) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return null;
+        }
+        int[] primitives;
+        float[] scales;
+        int[] delays;
+        switch (kind) {
+            case "detent":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_LOW_TICK};
+                scales = new float[]{0.7f};
+                delays = new int[]{0};
+                break;
+            case "tick":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_TICK};
+                scales = new float[]{0.55f};
+                delays = new int[]{0};
+                break;
+            case "confirm":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_CLICK};
+                scales = new float[]{0.7f};
+                delays = new int[]{0};
+                break;
+            case "heart":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_CLICK};
+                scales = new float[]{0.55f, 0.9f};
+                delays = new int[]{0, 70};
+                break;
+            case "hold":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_THUD};
+                scales = new float[]{0.6f};
+                delays = new int[]{0};
+                break;
+            case "warn":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_CLICK};
+                scales = new float[]{0.5f, 0.5f};
+                delays = new int[]{0, 90};
+                break;
+            case "heavy":
+                primitives = new int[]{VibrationEffect.Composition.PRIMITIVE_THUD, VibrationEffect.Composition.PRIMITIVE_THUD};
+                scales = new float[]{0.9f, 0.9f};
+                delays = new int[]{0, 70};
+                break;
+            default:
+                return null;
+        }
+        if (!vibrator.areAllPrimitivesSupported(primitives)) {
+            return null;
+        }
+        VibrationEffect.Composition composition = VibrationEffect.startComposition();
+        for (int i = 0; i < primitives.length; i++) {
+            composition.addPrimitive(primitives[i], scales[i], delays[i]);
+        }
+        return composition.compose();
+    }
+
     private final class RemoteBridge {
 
         @JavascriptInterface
@@ -690,6 +836,31 @@ public final class MainActivity extends Activity {
                 }
                 v.vibrate(VibrationEffect.createWaveform(timings, -1));
             } catch (Throwable ignored) {
+            }
+        }
+
+        /** Tuned feedback per gesture: detent, tick, confirm, heart, hold, warn, heavy. Unknown kinds play a tick. */
+        @JavascriptInterface
+        public void haptic(String kind) {
+            try {
+                Vibrator v = getVibrator();
+                if (v == null || !v.hasVibrator()) {
+                    return;
+                }
+                v.vibrate(hapticEffect(v, kind == null ? "tick" : kind));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void setSystemBarStyle(boolean dark) {
+            runOnUiThread(() -> applySystemBarStyle(dark));
+        }
+
+        @JavascriptInterface
+        public void setThemePreference(String pref) {
+            if ("system".equals(pref) || "light".equals(pref) || "dark".equals(pref)) {
+                prefs.edit().putString(KEY_THEME, pref).apply();
             }
         }
 

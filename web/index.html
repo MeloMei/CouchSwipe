@@ -3,56 +3,132 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#121318">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0F0F12">
+<meta name="color-scheme" content="dark light">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="躺刷">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="format-detection" content="telephone=no">
 <title>躺刷</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
+<script>
+  // Resolve an explicit theme before first paint so the page never flashes the other palette.
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('couchswipe_theme'); } catch (e) { /* storage unavailable */ }
+    if (saved === 'light' || saved === 'dark') document.documentElement.setAttribute('data-theme', saved);
+  })();
+</script>
 <style>
 :root{
   --sa-t:env(safe-area-inset-top,0px);
   --sa-b:env(safe-area-inset-bottom,0px);
-  --ease:cubic-bezier(.22,.61,.36,1);
-  --bg:#121318;
-  --surface-1:#1C1E26;
-  --surface-2:#252833;
-  --surface-3:#30343F;
-  --border:#2A2D38;
-  --border-2:#3A3F4D;
-  --text:#F3F4F6;
-  --text-2:#9CA3AF;
-  --text-3:#6B7280;
-  --indigo:#818CF8;
-  --indigo-soft:#C7D2FE;
-  --indigo-bg:rgba(129,140,248,.16);
-  --indigo-line:rgba(129,140,248,.55);
-  --cyan:#22D3EE;
-  --cyan-bg:rgba(34,211,238,.12);
-  --cyan-line:rgba(34,211,238,.55);
-  --red:#FB7185;
-  --like:#FF4D6D;
-  --red-bg:rgba(251,113,133,.14);
-  --red-line:rgba(251,113,133,.55);
-  --amber:#FBBF24;
-  --amber-bg:rgba(251,191,36,.13);
-  --amber-line:rgba(251,191,36,.5);
-  --green:#34D399;
-  --green-bg:rgba(52,211,153,.13);
-  --green-line:rgba(52,211,153,.5);
+  /* Critically damped: fast, no overshoot, safe to interrupt mid-flight. */
+  --ease:cubic-bezier(.22,1,.36,1);
+  --font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
+  --round:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"PingFang SC","Roboto",sans-serif;
+  --coral:#FF6E59;
+  --citrus:#FF9A3E;
+  --grad:linear-gradient(120deg,var(--coral),var(--citrus));
+  --heart-a:#FF8A6E;
+  --heart-b:#F2445A;
+
+  color-scheme:light;
+  --bg:#F7F6F3;
+  --pad:#FFFFFF;
+  --raise:#FFFFFF;
+  --chip:#EFEDEA;
+  --chip-2:#E6E3DF;
+  --edge:rgba(60,52,45,.08);
+  --edge-hi:rgba(255,255,255,0);
+  --ink:#1F1D1B;
+  --ink-2:#6B6863;
+  --ink-3:#A19D97;
+  --coral-ink:#E8553F;
+  --coral-soft:rgba(255,110,89,.12);
+  --coral-line:rgba(255,110,89,.38);
+  --ok:#5E9F43;
+  --warn:#B7791F;
+  --warn-soft:rgba(230,160,40,.13);
+  --danger:#E5483D;
+  --scrim:rgba(60,52,45,.22);
+  --shadow:0 10px 30px rgba(60,52,45,.10),0 1px 2px rgba(60,52,45,.06);
+  --pad-shadow:0 1px 2px rgba(60,52,45,.05),0 8px 24px rgba(60,52,45,.05);
+  --rail:rgba(60,52,45,.14);
+  --tick:rgba(60,52,45,.10);
+  --tick-major:rgba(60,52,45,.32);
+  --glow-a:rgba(255,110,89,.20);
+  --glow-b:rgba(255,154,62,.07);
 }
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#0F0F12;
+    --pad:#18181C;
+    --raise:#1E1E23;
+    --chip:#232328;
+    --chip-2:#2C2C32;
+    --edge:rgba(255,255,255,.05);
+    --edge-hi:rgba(255,255,255,.08);
+    --ink:#F2F1EE;
+    --ink-2:#A3A19D;
+    --ink-3:#6E6C69;
+    --coral-ink:#FF8A6E;
+    --coral-soft:rgba(255,110,89,.15);
+    --coral-line:rgba(255,110,89,.45);
+    --ok:#9BCB6F;
+    --warn:#F5B544;
+    --warn-soft:rgba(245,181,68,.12);
+    --danger:#F2554A;
+    --scrim:rgba(8,8,10,.55);
+    --shadow:0 14px 36px rgba(5,5,6,.5);
+    --pad-shadow:none;
+    --rail:rgba(255,255,255,.11);
+    --tick:rgba(255,255,255,.07);
+    --tick-major:rgba(255,255,255,.28);
+    --glow-a:rgba(255,120,90,.26);
+    --glow-b:rgba(255,154,62,.09);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0F0F12;
+  --pad:#18181C;
+  --raise:#1E1E23;
+  --chip:#232328;
+  --chip-2:#2C2C32;
+  --edge:rgba(255,255,255,.05);
+  --edge-hi:rgba(255,255,255,.08);
+  --ink:#F2F1EE;
+  --ink-2:#A3A19D;
+  --ink-3:#6E6C69;
+  --coral-ink:#FF8A6E;
+  --coral-soft:rgba(255,110,89,.15);
+  --coral-line:rgba(255,110,89,.45);
+  --ok:#9BCB6F;
+  --warn:#F5B544;
+  --warn-soft:rgba(245,181,68,.12);
+  --danger:#F2554A;
+  --scrim:rgba(8,8,10,.55);
+  --shadow:0 14px 36px rgba(5,5,6,.5);
+  --pad-shadow:none;
+  --rail:rgba(255,255,255,.11);
+  --tick:rgba(255,255,255,.07);
+  --tick-major:rgba(255,255,255,.28);
+  --glow-a:rgba(255,120,90,.26);
+  --glow-b:rgba(255,154,62,.09);
+}
+
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{
-  height:100%;background:var(--bg);color:var(--text);overflow:hidden;
+  height:100%;background:var(--bg);color:var(--ink);overflow:hidden;
   overscroll-behavior:none;touch-action:none;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
-  font:400 14px/1.4 system-ui,-apple-system,"Roboto","Noto Sans CJK SC","Noto Sans SC","PingFang SC",sans-serif;
+  font:400 14px/1.4 var(--font);
   -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
 }
 body{position:fixed;inset:0}
@@ -63,198 +139,249 @@ svg .solid{fill:currentColor;stroke:none}
 #app{position:absolute;inset:0;display:flex;flex-direction:column}
 
 /* ── status bar ── */
-#bar{flex:none;height:calc(50px + var(--sa-t));padding:var(--sa-t) 6px 0 18px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text-2)}
-.bar-left{flex:1;min-width:0;display:flex;align-items:center;gap:8px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--text-3);flex:none;transition:background .3s,box-shadow .3s}
-.dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(52,211,153,.2)}
-.dot.off{background:var(--red);box-shadow:0 0 0 3px rgba(251,113,133,.2)}
-.dot.auth{background:var(--amber);box-shadow:0 0 0 3px rgba(251,191,36,.2)}
-#conn{color:var(--text);font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.bar-mid{flex:none;display:flex;align-items:center;gap:8px}
-.tag{font-size:10.5px;font-weight:600;line-height:18px;padding:0 6px;border-radius:6px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text-2);letter-spacing:.04em}
-#sleepTxt{display:flex;align-items:center;gap:4px;height:24px;padding:0 9px;border-radius:12px;background:var(--amber-bg);color:var(--amber);font-weight:600}
-#sleepTxt svg{width:13px;height:13px}
-#helpBtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--text-2)}
-#helpBtn svg{width:21px;height:21px}
+#bar{flex:none;height:calc(52px + var(--sa-t));padding:var(--sa-t) 8px 0 18px;display:flex;align-items:center;gap:6px}
+.bar-left{flex:1;min-width:0;display:flex;align-items:center;gap:9px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ink-3);flex:none}
+.dot.ok{background:var(--ok)}
+.dot.off{background:var(--danger)}
+.dot.auth{background:var(--warn)}
+#conn{font-size:14px;font-weight:600;color:var(--ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.icon-btn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--ink-2);flex:none}
+.icon-btn svg{width:20px;height:20px}
 
-#axBanner{flex:none;margin:0 12px 8px;padding:10px 12px;border-radius:14px;background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber);font-size:13px;display:flex;align-items:center;gap:8px}
+/* Sleep pill: two caps and a bridge, so it widens with transforms only. */
+#sleepPill{position:relative;width:92px;height:34px;flex:none;color:var(--ink-2)}
+#sleepPill .seg{position:absolute;top:0;height:34px;background:var(--chip);transition:transform .24s var(--ease)}
+#sleepPill .cap-r,#sleepPill .cap-l{right:0;width:34px;border-radius:17px}
+#sleepPill .bridge{right:17px;width:58px;transform:scaleX(0);transform-origin:100% 50%}
+#sleepPill.on .cap-l{transform:translate3d(-58px,0,0)}
+#sleepPill.on .bridge{transform:scaleX(1)}
+#sleepPill .moon{position:absolute;right:7px;top:7px;width:20px;height:20px;transition:opacity .15s}
+#sleepPill .moon.lit{color:var(--coral-ink);opacity:0}
+#sleepPill.on .moon.lit{opacity:1}
+#sleepPill.on .moon.idle{opacity:0}
+#sleepTime{position:absolute;left:12px;top:0;line-height:34px;font:600 13.5px/34px var(--round);color:var(--coral-ink);opacity:0;transition:opacity .08s}
+#sleepPill.on #sleepTime{opacity:1;transition:opacity .14s .11s}
+
+#axBanner{flex:none;margin:0 12px 8px;padding:10px 12px;border-radius:14px;background:var(--warn-soft);color:var(--warn);font-size:13px;display:flex;align-items:center;gap:8px}
 #axBanner svg{width:16px;height:16px}
 
-/* ── gesture zone: a touchpad surface ── */
+/* ── touchpad ── */
 #zone{position:relative;flex:1;min-height:0;margin:2px 12px 0;border-radius:28px;overflow:hidden;contain:layout paint;
-  background:radial-gradient(130% 70% at 50% 0%,rgba(255,255,255,.045),transparent 62%),var(--surface-1);
-  border:1px solid var(--border);box-shadow:inset 0 1px 0 rgba(255,255,255,.05);transition:border-color .3s var(--ease)}
-body.mode-comment #zone{border-color:var(--indigo-line)}
+  background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow)}
+#zone > *{pointer-events:none}
+#zone > button{pointer-events:auto}
 
-/* The right 18% belongs to the volume lane, so guidance centres on the remaining touchpad. */
-#guide{position:absolute;top:0;bottom:0;left:0;right:18%;pointer-events:none;color:var(--text-2);font-size:13px}
-.g{position:absolute;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;white-space:nowrap}
-.g svg{width:26px;height:26px;color:var(--text-2)}
-.g-top{top:max(22%,104px)}
-.g-bot{bottom:9%}
-.g-mid{top:50%;transform:translate(-50%,-50%);gap:10px;width:max-content;max-width:94%}
-.hints{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
-.hints span{height:30px;padding:0 11px;border-radius:15px;display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.04);border:1px solid var(--border-2);font-size:12.5px;color:var(--text-2)}
-.hints b{font-weight:600;color:var(--text)}
-.seek-hint{display:flex;align-items:center;gap:6px;font-size:12.5px}
-.seek-hint svg{width:16px;height:16px}
-.cmt-only{display:none}
-body.mode-comment .vid-only{display:none}
-body.mode-comment .cmt-only{display:inline}
+/* Swipe glow: one fixed-size layer moved with translate3d; its gradient never changes. */
+#band{position:absolute;left:-10%;right:-10%;top:50%;height:220px;margin-top:-110px;opacity:0;will-change:transform,opacity;
+  background:radial-gradient(50% 50% at 50% 50%,var(--glow-a),var(--glow-b) 55%,transparent 75%)}
+#band.settle{transition:transform .22s var(--ease),opacity .22s var(--ease)}
+#band.fly{transition:transform .24s var(--ease),opacity .24s var(--ease)}
+#bandLabel{position:absolute;left:0;right:11%;top:50%;margin-top:-11px;text-align:center;font-size:13px;font-weight:600;color:var(--coral-ink);letter-spacing:.04em;opacity:0;transition:opacity .12s}
+#bandLabel.on{opacity:1}
 
-#lines{position:absolute;left:10%;right:28%;top:-64px;bottom:-64px;pointer-events:none;opacity:0;transition:opacity .35s var(--ease);
-  background:repeating-linear-gradient(to bottom,transparent 0 46px,rgba(129,140,248,.16) 46px 48px);
-  -webkit-mask-image:linear-gradient(transparent,#fff 22%,#fff 78%,transparent);mask-image:linear-gradient(transparent,#fff 22%,#fff 78%,transparent)}
-body.mode-comment #lines{opacity:1}
+#anchor{position:absolute;left:44.5%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--ink-3);opacity:.3;animation:breathe 4.2s ease-in-out infinite;transition:opacity .2s}
+@keyframes breathe{0%,100%{opacity:.18}50%{opacity:.5}}
+body.mode-comment #anchor,body.holding #anchor,body.intro #anchor{animation:none;opacity:0}
 
-#modePill{position:absolute;top:14px;left:41%;transform:translateX(-50%);z-index:3;height:36px;padding:0 15px 0 12px;border-radius:18px;display:flex;align-items:center;gap:7px;
-  background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-size:13px;font-weight:600;white-space:nowrap;transition:background .2s,border-color .2s,color .2s}
-#modePill svg{width:15px;height:15px;color:var(--green)}
-#modePill em{font-style:normal;font-weight:400;color:var(--text-2)}
-body.mode-comment #modePill{background:var(--indigo-bg);border-color:var(--indigo-line);color:var(--indigo-soft)}
-body.mode-comment #modePill svg{color:var(--indigo)}
-body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
+#intro{position:absolute;left:0;right:11%;top:50%;transform:translate3d(0,-50%,0);display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
+body.intro #intro{opacity:1}
+#intro p{font-size:13.5px;color:var(--ink-2);white-space:nowrap}
+#intro b{font-weight:600;color:var(--ink)}
 
-#hint{position:absolute;left:41%;top:60px;transform:translateX(-50%);z-index:2;max-width:76%;padding:5px 12px;border-radius:13px;background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber);font-size:12.5px;font-weight:500;line-height:1.35;text-align:center;white-space:normal;pointer-events:none}
+/* Comment scroll: fine horizontal ruler lines that follow the finger 1:1. */
+#ticks{position:absolute;left:8%;right:15%;top:-46px;bottom:-46px;opacity:0;transition:opacity .22s var(--ease);will-change:transform;
+  background:repeating-linear-gradient(to bottom,transparent 0 22px,var(--tick) 22px 23px);
+  -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
+body.mode-comment #ticks{opacity:1}
 
-/* Volume lane: always visible so the right edge reads as a slider at a glance. */
-#rail{position:absolute;right:8px;top:12%;bottom:12%;width:calc(18% - 12px);min-width:44px;border-radius:22px;pointer-events:none;
-  background:rgba(34,211,238,.045);border:1px dashed rgba(34,211,238,.3);transition:background .2s,border-color .2s}
-#rail.on{background:var(--cyan-bg);border:1px solid var(--cyan-line)}
-#rail .ico{position:absolute;left:50%;width:18px;height:18px;margin-left:-9px;color:var(--cyan)}
-#rail .ico.up{top:10px}
-#rail .ico.dn{bottom:10px}
-#rail .track{position:absolute;left:50%;top:38px;bottom:54px;width:4px;margin-left:-2px;border-radius:2px;background:var(--surface-3);overflow:hidden}
-#rail .fill{position:absolute;inset:0;border-radius:2px;background:var(--cyan);opacity:.6;transform-origin:50% 100%;transform:scaleY(0);transition:opacity .2s}
-#rail.on .fill{opacity:1}
-#rail.muted .fill{background:var(--red)}
-#rail .cap{position:absolute;left:0;right:0;bottom:32px;text-align:center;font-size:11px;font-weight:600;color:var(--cyan);letter-spacing:.1em}
-#rail .num{position:absolute;right:calc(100% + 8px);top:22px;min-width:52px;height:32px;padding:0 10px;border-radius:16px;display:grid;place-items:center;
-  background:var(--surface-2);border:1px solid var(--cyan-line);color:var(--text);font-size:17px;font-weight:700;opacity:0;transition:opacity .2s;will-change:transform}
-#rail.on .num{opacity:1}
+#modeChip{position:absolute;top:12px;left:44.5%;z-index:3;height:32px;padding:0 13px;border-radius:16px;display:flex;align-items:center;gap:6px;
+  background:var(--coral-soft);color:var(--coral-ink);font-size:12.5px;font-weight:600;white-space:nowrap;
+  opacity:0;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease)}
+#modeChip svg{width:14px;height:14px}
+#zone > #modeChip{pointer-events:none}
+body.mode-comment #zone > #modeChip{opacity:1;transform:translate3d(-50%,0,0);pointer-events:auto;transition:opacity .16s .1s,transform .22s var(--ease)}
+
+#notice{position:absolute;top:12px;left:44.5%;z-index:2;max-width:78%;height:32px;padding:0 13px;border-radius:16px;display:flex;align-items:center;gap:6px;
+  background:var(--chip);color:var(--ink-2);font-size:12.5px;font-weight:500;white-space:nowrap;transform:translate3d(-50%,0,0);transition:transform .22s var(--ease)}
+#notice.warn{background:var(--warn-soft);color:var(--warn)}
+#notice.action{background:var(--coral-soft);color:var(--coral-ink);font-weight:600}
+body.mode-comment #notice{transform:translate3d(-50%,42px,0)}
+#zone > #notice:not(.action){pointer-events:none}
+
+#speedTag{position:absolute;top:26%;left:44.5%;z-index:2;height:32px;padding:0 14px;border-radius:16px;display:flex;align-items:center;gap:6px;
+  background:var(--coral-soft);color:var(--coral-ink);font:600 13px/32px var(--round);white-space:nowrap;opacity:0;transform:translate3d(-50%,4px,0);transition:opacity .12s,transform .2s var(--ease)}
+body.holding #speedTag{opacity:1;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease)}
+#edgeGlow{position:absolute;inset:0;border-radius:27px;opacity:0;transition:opacity .22s var(--ease);
+  box-shadow:inset 0 0 0 1.5px var(--coral-line),inset 0 0 42px var(--glow-a)}
+body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s infinite}
+@keyframes edgeBreathe{0%,100%{opacity:1}50%{opacity:.55}}
+
+/* ── volume rail: a hairline at rest, a capsule while dragged ── */
+#rail{position:absolute;top:0;bottom:0;right:0;width:11%}
+#rail .line{position:absolute;right:6px;top:24%;bottom:24%;width:3px;border-radius:2px;background:var(--rail);overflow:hidden;transition:opacity .15s}
+#rail .line i{position:absolute;inset:0;background:linear-gradient(to top,var(--coral),var(--citrus));opacity:.45;transform-origin:50% 100%;transform:scaleY(0)}
+#rail.muted .line i{opacity:.15}
+#rail.on .line{opacity:0}
+#rail .cap{position:absolute;right:8px;top:13%;bottom:13%;width:46px;border-radius:23px;background:var(--raise);border:1px solid var(--edge);box-shadow:var(--shadow);
+  opacity:0;transform:scale3d(.25,.94,1);transform-origin:100% 50%;transition:opacity .15s,transform .2s var(--ease)}
+#rail.on .cap{opacity:1;transform:none;transition:opacity .12s,transform .22s var(--ease)}
+#rail .well{position:absolute;inset:5px;border-radius:18px;background:var(--chip);overflow:hidden}
+#rail .fill{position:absolute;inset:0;background:linear-gradient(to top,var(--coral),var(--citrus));transform-origin:50% 100%;transform:scaleY(0)}
+#rail.muted .fill{opacity:.3}
 #rail.step .fill{opacity:0}
-#rail.step .track{background:repeating-linear-gradient(to bottom,var(--cyan-line) 0 3px,transparent 3px 14px)}
-#rail.step .num{top:calc(50% - 16px);transform:none!important}
+#rail.step .well{background:repeating-linear-gradient(to bottom,var(--chip) 0 10px,var(--chip-2) 10px 12px)}
+#rail .num{position:absolute;right:62px;top:13%;min-width:56px;height:36px;margin-top:-18px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;
+  background:var(--raise);border:1px solid var(--edge);box-shadow:var(--shadow);color:var(--ink);font:700 18px/1 var(--round);opacity:0;transition:opacity .12s;will-change:transform}
+#rail.on .num{opacity:1;transition:opacity .14s .08s}
 
-#speed{position:absolute;left:41%;top:46%;z-index:2;width:164px;height:164px;margin:-82px 0 0 -82px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;pointer-events:none;opacity:0;transform:scale(.9);transition:opacity .18s,transform .22s var(--ease)}
-#speed.on{opacity:1;transform:none}
-#speed .halo{position:absolute;inset:0;border-radius:50%;background:#2B2E4A;border:2px solid var(--indigo);box-shadow:0 12px 36px rgba(0,0,0,.35)}
-#speed .halo::after{content:"";position:absolute;inset:-12px;border-radius:50%;border:2px solid rgba(129,140,248,.4)}
-#speed.on .halo::after{animation:breathe 1.4s ease-in-out infinite}
-#speed b{position:relative;font-size:46px;font-weight:700;line-height:1.05;color:#fff}
-#speed b small{font-size:22px;font-weight:600;margin-left:1px;color:var(--indigo-soft)}
-#speed span{position:relative;font-size:12.5px;font-weight:500;color:var(--indigo-soft)}
-@keyframes breathe{0%,100%{transform:scale(.94);opacity:.35}50%{transform:scale(1.04);opacity:1}}
+/* Rolling digits: each column is a 0–9 strip moved by translate3d. */
+.roll{display:inline-flex;height:1em;line-height:1;overflow:hidden}
+.roll .col{display:inline-block;height:1em;overflow:hidden}
+.roll .col.gone{display:none}
+.roll .strip{display:flex;flex-direction:column;transition:transform .18s var(--ease)}
+.roll .strip span{display:block;height:1em;line-height:1}
+.roll.instant .strip{transition:none}
 
-#fx{position:absolute;inset:0;pointer-events:none}
-.fx{position:absolute;left:0;top:0;pointer-events:none;will-change:transform,opacity}
-.fx-ring{width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;border:2px solid rgba(243,244,246,.55);animation:ring .55s var(--ease) forwards}
-@keyframes ring{from{transform:scale(.35);opacity:.9}to{transform:scale(1.7);opacity:0}}
-.fx-heart{width:88px;height:88px;margin:-44px 0 0 -44px;color:var(--like);filter:drop-shadow(0 4px 16px rgba(255,77,109,.45));animation:heart .85s var(--ease) forwards}
-.fx-heart svg{width:100%;height:100%}
-@keyframes heart{0%{transform:scale(.3);opacity:0}24%{transform:scale(1.14);opacity:1}42%{transform:scale(.96)}100%{transform:translateY(-46px) scale(1);opacity:0}}
-.fx-swipe{width:120px;margin-left:-60px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--text);font-size:13px;font-weight:600}
-.fx-swipe svg{width:56px;height:56px}
-.fx-swipe.up{margin-top:-40px;animation:rise .6s var(--ease) forwards}
-.fx-swipe.down{margin-top:-40px;animation:fall .6s var(--ease) forwards}
-@keyframes rise{0%{transform:translateY(34px);opacity:0}30%{opacity:1}100%{transform:translateY(-40px);opacity:0}}
-@keyframes fall{0%{transform:translateY(-34px);opacity:0}30%{opacity:1}100%{transform:translateY(40px);opacity:0}}
-.fx-wave{width:86%;height:160px;margin-left:-43%;border-radius:50%;border:2px solid transparent;pointer-events:none}
-.fx-wave.up{border-top-color:rgba(243,244,246,.22);animation:waveUp .7s var(--ease) forwards}
-.fx-wave.down{border-bottom-color:rgba(243,244,246,.22);animation:waveDown .7s var(--ease) forwards}
-@keyframes waveUp{from{transform:translateY(40px) scaleX(.6);opacity:1}to{transform:translateY(-30px) scaleX(1.05);opacity:0}}
-@keyframes waveDown{from{transform:translateY(-40px) scaleX(.6);opacity:1}to{transform:translateY(30px) scaleX(1.05);opacity:0}}
-.fx-pop{width:76px;height:76px;margin:-38px 0 0 -38px;border-radius:50%;display:grid;place-items:center;color:var(--text);background:var(--surface-2);border:1px solid var(--border-2);animation:pop .6s var(--ease) forwards}
-.fx-pop svg{width:30px;height:30px}
-@keyframes pop{0%{transform:scale(.7);opacity:0}25%{transform:scale(1);opacity:1}100%{transform:scale(1.15);opacity:0}}
-.fx-seek{width:96px;margin:-30px 0 0 -48px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--text);font-size:13px;font-weight:600}
-.fx-seek svg{width:40px;height:40px}
-.fx-seek.back{animation:seekBack .55s var(--ease) forwards}
-.fx-seek.fwd{animation:seekFwd .55s var(--ease) forwards}
-@keyframes seekBack{0%{transform:translateX(26px);opacity:0}30%{opacity:1}100%{transform:translateX(-26px);opacity:0}}
-@keyframes seekFwd{0%{transform:translateX(-26px);opacity:0}30%{opacity:1}100%{transform:translateX(26px);opacity:0}}
+#fx{position:absolute;inset:0}
+.fx{position:absolute;left:0;top:0;will-change:transform,opacity}
+.fx-ring{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:2px solid var(--ink-3);animation:ring .5s var(--ease) forwards}
+@keyframes ring{from{transform:scale(.4);opacity:.7}to{transform:scale(1.5);opacity:0}}
+.fx-pop{width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;display:grid;place-items:center;color:var(--ink);background:var(--chip);animation:pop .62s var(--ease) forwards}
+.fx-pop svg{width:28px;height:28px}
+@keyframes pop{0%{transform:scale(.92);opacity:0}28%{transform:scale(1);opacity:1}70%{opacity:1}100%{transform:scale(1);opacity:0}}
+.fx-heart{width:84px;height:84px;margin:-42px 0 0 -42px;animation:heart .9s var(--ease) forwards}
+.fx-heart svg{width:100%;height:100%;display:block}
+@keyframes heart{0%{transform:translate3d(0,10px,0) scale(.62);opacity:0}24%{transform:translate3d(0,0,0) scale(1);opacity:1}55%{opacity:1}100%{transform:translate3d(0,-70px,0) scale(1);opacity:0}}
+.fx-seek{width:96px;margin:-30px 0 0 -48px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--coral-ink);font-size:13px;font-weight:600}
+.fx-seek svg{width:36px;height:36px}
+.fx-seek.back{animation:seekBack .5s var(--ease) forwards}
+.fx-seek.fwd{animation:seekFwd .5s var(--ease) forwards}
+@keyframes seekBack{0%{transform:translate3d(20px,0,0);opacity:0}30%{opacity:1}100%{transform:translate3d(-20px,0,0);opacity:0}}
+@keyframes seekFwd{0%{transform:translate3d(-20px,0,0);opacity:0}30%{opacity:1}100%{transform:translate3d(20px,0,0);opacity:0}}
 
-#toast{position:absolute;bottom:14px;left:50%;z-index:4;max-width:88%;padding:9px 16px;border-radius:16px;background:var(--surface-3);border:1px solid var(--border-2);color:var(--text);font-size:13px;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate(-50%,8px);transition:opacity .25s,transform .25s var(--ease)}
-#toast.on{opacity:1;transform:translate(-50%,0)}
-#toast.warn{color:var(--amber);border-color:var(--amber-line);background:#2E2818}
+/* Hold progress ring: two clipped half-arcs rotated in turn (transform only). */
+.hold{width:72px;height:72px;margin:-36px 0 0 -36px;opacity:0;animation:holdIn .1s linear .12s forwards}
+.hold .half{position:absolute;top:0;width:36px;height:72px;overflow:hidden}
+.hold .half.r{left:36px}
+.hold .half.l{left:0}
+.hold .arc{position:absolute;top:0;width:72px;height:72px;border-radius:50%;border:3px solid transparent;transform:rotate(-135deg)}
+.hold .half.r .arc{left:-36px;border-top-color:var(--coral);border-right-color:var(--coral);animation:arcSweep .115s linear .12s forwards}
+.hold .half.l .arc{left:0;border-bottom-color:var(--citrus);border-left-color:var(--citrus);animation:arcSweep .115s linear .235s forwards}
+@keyframes holdIn{to{opacity:1}}
+@keyframes arcSweep{from{transform:rotate(-135deg)}to{transform:rotate(45deg)}}
+.hold.locked{animation:holdOut .22s var(--ease) forwards}
+.hold.locked .arc{animation:none;transform:rotate(45deg)}
+@keyframes holdOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.18)}}
+
+#toast{position:absolute;bottom:14px;left:50%;z-index:4;max-width:88%;padding:9px 16px;border-radius:16px;background:var(--raise);border:1px solid var(--edge);color:var(--ink);font-size:13px;font-weight:500;box-shadow:var(--shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
+#toast.on{opacity:1;transform:translate3d(-50%,0,0)}
+#toast.warn{color:var(--warn)}
 
 /* ── dock ── */
-#dock{flex:none;padding:10px 12px calc(12px + var(--sa-b));display:grid;gap:8px}
-.row{display:grid;gap:8px}
-.r4{grid-template-columns:repeat(4,1fr)}
-.r3{grid-template-columns:repeat(3,1fr)}
-.key{position:relative;height:66px;border-radius:18px;background:var(--surface-1);border:1px solid var(--border);color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:500;transition:background .15s,border-color .2s,color .2s,transform .15s var(--ease)}
-.key svg{width:23px;height:23px}
-.key kbd{position:absolute;top:6px;right:7px;padding:2px 4px;border-radius:4px;background:var(--surface-2);font:600 9.5px/1 ui-monospace,"Roboto Mono",monospace;color:var(--text-3)}
-.r3 .key{height:52px;flex-direction:row;gap:8px;border-radius:26px}
-.r3 .key svg{width:20px;height:20px}
-.press{background:var(--surface-3)!important;transform:scale(.965)}
-#cmtBtn.on{background:var(--indigo-bg);border-color:var(--indigo-line);color:var(--indigo-soft)}
+#dock{flex:none;padding:10px 12px calc(12px + var(--sa-b));display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.key{position:relative;height:60px;border-radius:18px;background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow);color:var(--ink);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:11.5px;font-weight:500;overflow:hidden;transition:transform .15s var(--ease)}
+.key::before{content:"";position:absolute;inset:0;background:var(--coral-soft);opacity:0;transition:opacity .18s var(--ease)}
+.key::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:0;transition:opacity .12s}
+.key > *{position:relative}
+.key svg{width:22px;height:22px}
+.key.on{color:var(--coral-ink)}
+.key.on::before{opacity:1}
+.press{transform:scale(.96)}
+.press::after{opacity:.05}
 #muteBtn .x{display:none}
-#muteBtn.on{background:var(--red-bg);border-color:var(--red-line);color:var(--red)}
 #muteBtn.on .x{display:inline}
 #muteBtn.on .wave{display:none}
-#sleepBtn.on{background:var(--amber-bg);border-color:var(--amber-line);color:var(--amber)}
-#launchBtn.beckon{background:var(--green-bg);border-color:var(--green-line);color:var(--green);animation:beckon 2.4s ease-in-out infinite}
-@keyframes beckon{0%,100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}50%{box-shadow:0 0 0 6px rgba(52,211,153,.16)}}
 
 /* ── sheets ── */
-.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none;transition:visibility 0s .32s}
+.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none;transition:visibility 0s .26s}
 .sheet.open{visibility:visible;pointer-events:auto;transition:visibility 0s}
-.scrim{position:absolute;inset:0;background:rgba(10,11,14,.6);opacity:0;transition:opacity .28s}
+.scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;transition:opacity .22s var(--ease)}
 .sheet.open .scrim{opacity:1}
-.panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 14px 12px;border-radius:28px;background:var(--surface-1);border:1px solid var(--border-2);box-shadow:0 -8px 40px rgba(0,0,0,.35);transform:translateY(112%);transition:transform .32s var(--ease)}
+.panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 14px 12px;border-radius:28px;background:var(--raise);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--shadow);
+  transform:translate3d(0,110%,0);transition:transform .26s var(--ease)}
 .sheet.open .panel{transform:none}
-.grip{width:36px;height:4px;border-radius:2px;background:var(--border-2);margin:0 auto 14px}
-.head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px 14px}
-.head h3{font-size:16px;font-weight:600;color:var(--text)}
-.head .sub{font-size:13px;color:var(--text-2)}
-.head .sub.live{color:var(--amber);font-weight:600}
-.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}
-.chip{height:66px;border-radius:18px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-size:22px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
-.chip small{font-size:11px;font-weight:400;color:var(--text-2)}
-.chip.on{background:var(--amber-bg);border-color:var(--amber-line);color:var(--amber)}
-.chip.on small{color:var(--amber)}
-.opt{width:100%;height:54px;margin-bottom:8px;border-radius:18px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-size:14px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:9px}
+.grip{width:36px;height:4px;border-radius:2px;background:var(--chip-2);margin:0 auto 14px}
+.head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px 12px}
+.head h3{font-size:16px;font-weight:600;color:var(--ink)}
+.head .sub{font-size:13px;color:var(--ink-2)}
+.head .sub.live{color:var(--coral-ink);font-weight:600}
+.opt{width:100%;height:52px;margin-bottom:8px;border-radius:18px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:9px;position:relative;overflow:hidden;transition:transform .15s var(--ease)}
 .opt svg{width:19px;height:19px}
-.opt.danger{background:var(--red-bg);border-color:var(--red-line);color:var(--red)}
-.opt.danger.confirm{background:#E11D48;border-color:#E11D48;color:#fff}
-.opt.muted{color:var(--text-3)}
-.switch-row{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 6px 0 8px;color:var(--text);font-size:14px}
-.switch{width:48px;height:28px;border-radius:14px;background:var(--surface-3);border:1px solid var(--border-2);position:relative;transition:background .2s,border-color .2s}
-.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--text-2);transition:transform .22s var(--ease),background .2s}
-.switch[aria-checked="true"]{background:var(--green);border-color:var(--green)}
-.switch[aria-checked="true"]::after{transform:translateX(20px);background:#fff}
-.cancel{width:100%;height:48px;color:var(--text-2);font-size:14px;font-weight:500;letter-spacing:.1em}
-.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:6px}
-.tile{position:relative;height:78px;border-radius:20px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-size:13px;font-weight:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
-.tile svg{width:23px;height:23px}
-.tile kbd{position:absolute;top:8px;right:10px;padding:2px 4px;border-radius:4px;background:var(--surface-3);font:600 9.5px/1 ui-monospace,"Roboto Mono",monospace;color:var(--text-2)}
+.opt.primary{background:var(--grad);color:#FFFFFF;font-weight:600}
+.opt.ghost{background:transparent;border:1px solid var(--edge);color:var(--ink-2)}
+.opt.ghost.confirm{background:var(--danger);border-color:var(--danger);color:#FFFFFF;font-weight:600}
+.switch-row{display:flex;align-items:center;justify-content:space-between;height:50px;padding:0 6px 0 8px;color:var(--ink);font-size:14px}
+.switch{width:48px;height:28px;border-radius:14px;background:var(--chip-2);position:relative;overflow:hidden}
+.switch::before{content:"";position:absolute;inset:0;background:var(--grad);opacity:0;transition:opacity .2s var(--ease)}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;box-shadow:0 1px 3px rgba(40,34,30,.2);transition:transform .22s var(--ease)}
+.switch[aria-checked="true"]::before{opacity:1}
+.switch[aria-checked="true"]::after{transform:translate3d(20px,0,0)}
+.cancel{width:100%;height:46px;color:var(--ink-2);font-size:14px;font-weight:500;letter-spacing:.1em}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
+.tile{position:relative;height:78px;border-radius:20px;background:var(--chip);color:var(--ink);font-size:12.5px;font-weight:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:transform .15s var(--ease)}
+.tile svg{width:22px;height:22px}
 .gestures{list-style:none;margin:0 2px 8px}
-.gestures li{display:flex;align-items:center;justify-content:space-between;height:44px;border-bottom:1px solid var(--border);font-size:14px}
+.gestures li{display:flex;align-items:center;justify-content:space-between;height:44px;border-bottom:1px solid var(--edge);font-size:14px}
 .gestures li:last-child{border-bottom:0}
-.gestures b{font-weight:500;color:var(--text)}
-.gestures span{color:var(--text-2)}
+.gestures b{font-weight:500;color:var(--ink)}
+.gestures span{color:var(--ink-2)}
+
+/* Sleep dial: a 1–120 minute ruler slid with translate3d under a fixed needle. */
+.dial-read{display:flex;align-items:baseline;justify-content:center;gap:6px;padding:2px 0 10px}
+#dialValue{font:700 44px/1 var(--round);color:var(--ink);letter-spacing:-.01em}
+.dial-read small{font-size:14px;color:var(--ink-2)}
+.dial{position:relative;height:62px;margin:0 -14px 14px;overflow:hidden;touch-action:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#fff 18%,#fff 82%,transparent);mask-image:linear-gradient(90deg,transparent,#fff 18%,#fff 82%,transparent)}
+#ruler{position:absolute;left:50%;top:0;height:62px;will-change:transform;
+  background:
+    repeating-linear-gradient(90deg,var(--tick-major) 0 2px,transparent 2px 60px) 0 0/100% 24px no-repeat,
+    repeating-linear-gradient(90deg,var(--ink-3) 0 1px,transparent 1px 12px) 0 0/100% 13px no-repeat;
+  opacity:.9}
+#ruler.glide{transition:transform .26s var(--ease)}
+#ruler span{position:absolute;top:32px;width:40px;margin-left:-19px;text-align:center;font:500 11.5px/1 var(--round);color:var(--ink-3)}
+.needle{position:absolute;left:50%;top:0;width:3px;height:34px;margin-left:-1px;border-radius:2px;background:var(--grad)}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.chips.three{grid-template-columns:repeat(3,1fr)}
+.chip{position:relative;height:44px;border-radius:22px;background:var(--chip);color:var(--ink);font:600 15px/1 var(--round);display:flex;align-items:center;justify-content:center;gap:2px;overflow:hidden;transition:transform .15s var(--ease)}
+.chip::before{content:"";position:absolute;inset:0;background:var(--coral-soft);box-shadow:inset 0 0 0 1px var(--coral-line);border-radius:inherit;opacity:0;transition:opacity .18s var(--ease)}
+.chip > *{position:relative}
+.chip small{font:500 11px/1 var(--font);color:var(--ink-2)}
+.chip.on{color:var(--coral-ink)}
+.chip.on::before{opacity:1}
+.chip.on small{color:var(--coral-ink)}
+.chip .mark{position:absolute;top:7px;right:10px;width:5px;height:5px;border-radius:50%;background:var(--grad)}
 
 /* ── pairing ── */
 #pair{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;align-items:center;justify-content:center;padding:24px}
 #pair.open{display:flex}
-.card{width:100%;max-width:360px;padding:28px 20px 16px;border-radius:28px;background:var(--surface-1);border:1px solid var(--border-2);text-align:center}
-.card .badge{width:54px;height:54px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber)}
-.card .badge svg{width:23px;height:23px}
-.card h2{font-size:18px;font-weight:600;color:var(--text);margin-bottom:8px}
-.card p{font-size:13.5px;color:var(--text-2);line-height:1.6;margin-bottom:22px}
-#pairInput{width:100%;height:50px;padding:0 16px;border-radius:16px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font:inherit;font-size:14px;outline:0;
+.pair-card{width:100%;max-width:360px;padding:28px 20px 16px;border-radius:28px;background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow);text-align:center}
+.pair-card .badge{width:54px;height:54px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--coral-soft);color:var(--coral-ink)}
+.pair-card .badge svg{width:23px;height:23px}
+.pair-card h2{font-size:18px;font-weight:600;color:var(--ink);margin-bottom:8px}
+.pair-card p{font-size:13.5px;color:var(--ink-2);line-height:1.6;margin-bottom:22px}
+#pairInput{width:100%;height:50px;padding:0 16px;border-radius:16px;background:var(--chip);border:1px solid transparent;color:var(--ink);font:inherit;font-size:14px;outline:0;
   -webkit-user-select:text;user-select:text;touch-action:manipulation}
-#pairInput:focus{border-color:var(--indigo)}
-#pairInput::placeholder{color:var(--text-3)}
+#pairInput:focus{border-color:var(--coral-line)}
+#pairInput::placeholder{color:var(--ink-3)}
 .pair-actions{display:flex;gap:8px;margin-top:10px}
-.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-size:14px;font-weight:600}
-.pair-actions .primary{background:#6366F1;border-color:#6366F1;color:#fff}
-#pairClose{margin-top:10px;width:100%;height:44px;color:var(--text-2);font-size:14px;letter-spacing:.1em}
+.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600}
+.pair-actions .primary{background:var(--grad);color:#FFFFFF}
+#pairClose{margin-top:10px;width:100%;height:44px;color:var(--ink-2);font-size:14px;letter-spacing:.1em}
 
 @media (prefers-reduced-motion:reduce){
-  .fx,#speed.on .halo::after,#launchBtn.beckon{animation-duration:.01s!important;animation-iteration-count:1!important}
+  /* Keep a soft 150ms fade, drop every movement and scale. */
+  *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
+  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip{transition-property:opacity!important}
+  .panel{transform:none!important;opacity:0}
+  .sheet.open .panel{opacity:1}
+  .press{transform:none}
+  #anchor,body.holding #edgeGlow{animation:none!important}
+  .fx-ring,.fx-pop,.fx-heart,.fx-seek.back,.fx-seek.fwd{animation:fade .6s ease forwards!important}
+  .hold{display:none}
+  @keyframes fade{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 }
 </style>
 </head>
@@ -262,95 +389,71 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 <div id="app">
   <header id="bar">
     <div class="bar-left"><i id="dot" class="dot"></i><span id="conn">连接中</span></div>
-    <div class="bar-mid">
-      <span id="volTxt"></span>
-      <span id="hdmiTag" class="tag" hidden>HDMI</span>
-      <span id="sleepTxt" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg><span id="sleepTime"></span></span>
-    </div>
-    <button id="helpBtn" data-cmd="help-sheet" aria-label="手势速查">
+    <button id="sleepPill" data-cmd="sleep-sheet" aria-label="睡前休眠">
+      <i class="seg bridge"></i><i class="seg cap-l"></i><i class="seg cap-r"></i>
+      <span id="sleepTime"></span>
+      <svg class="i moon idle" viewBox="0 0 24 24"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
+      <svg class="i moon lit" viewBox="0 0 24 24"><path class="solid" d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
+    </button>
+    <button class="icon-btn" data-cmd="theme" aria-label="切换深浅色">
+      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path class="solid" d="M12 4a8 8 0 0 1 0 16z"/></svg>
+    </button>
+    <button class="icon-btn" data-cmd="help-sheet" aria-label="手势帮助">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2-2.4 3.6"/><path d="M12 17.2h.01"/></svg>
     </button>
   </header>
 
   <div id="axBanner" hidden>
     <svg class="i" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17h.01"/></svg>
-    <span>请在 Mac 菜单栏「躺刷」中授予辅助功能权限</span>
+    <span>请在 Mac「躺刷」窗口中授权辅助功能</span>
   </div>
 
-  <main id="zone" aria-label="手势区">
-    <div id="lines"></div>
-    <div id="guide" aria-hidden="true">
-      <div class="g g-top">
-        <svg class="i vid-only" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></svg>
-        <svg class="i cmt-only" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
-        <span class="vid-only">上滑 · 下一条</span>
-        <span class="cmt-only">上下拖动 · 滚动评论</span>
-      </div>
-      <div class="g g-mid">
-        <div class="hints"><span><b>轻点</b>暂停</span><span><b>双击</b>点赞</span><span><b>长按</b>2x 倍速</span></div>
-        <div class="seek-hint">
-          <svg class="i" viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/></svg>
-          <span>左右滑 · 快退 / 快进</span>
-          <svg class="i" viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5"/></svg>
-        </div>
-      </div>
-      <div class="g g-bot">
-        <span class="vid-only">下滑 · 上一条</span>
-        <svg class="i vid-only" viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"/></svg>
-      </div>
+  <main id="zone" aria-label="触控板">
+    <div id="ticks"></div>
+    <div id="band"></div>
+    <div id="bandLabel"></div>
+    <div id="edgeGlow"></div>
+    <div id="anchor"></div>
+    <div id="intro" aria-hidden="true">
+      <p><b>上滑</b> 下一条 · <b>下滑</b> 上一条</p>
+      <p><b>轻点</b> 暂停 · <b>双击</b> 点赞 · <b>长按</b> 2× 倍速</p>
+      <p><b>右侧边缘</b> 上下拖 · 音量</p>
     </div>
-    <button id="modePill" data-cmd="comment" aria-pressed="false">
-      <svg class="i vid-only" viewBox="0 0 24 24"><path class="solid" d="M8 5.8v12.4l9.6-6.2z"/></svg>
-      <svg class="i cmt-only" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></svg>
-      <span class="vid-only">刷视频模式</span><em class="vid-only">· 轻触切评论</em>
-      <span class="cmt-only">评论滚屏模式</span><em class="cmt-only">· 轻触返回</em>
+    <button id="modeChip" data-cmd="comment" aria-label="退出评论滚屏">
+      <svg class="i" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>评论滚屏 · 点击返回
     </button>
-    <div id="hint" hidden></div>
+    <button id="notice" hidden></button>
+    <div id="speedTag">2.0× 倍速中</div>
     <div id="rail" aria-hidden="true">
-      <svg class="i ico up" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>
-      <div class="track"><div class="fill"></div></div>
-      <div class="cap">音量</div>
-      <svg class="i ico dn" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
-      <div class="num"></div>
+      <div class="line"><i></i></div>
+      <div class="cap"><div class="well"><div class="fill"></div></div></div>
+      <div class="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
     </div>
-    <div id="speed" aria-hidden="true"><div class="halo"></div><b>2.0<small>x</small></b><span>倍速中 · 松开恢复</span></div>
     <div id="fx"></div>
     <div id="toast" role="status" aria-live="polite"></div>
   </main>
 
   <nav id="dock">
-    <div class="row r4">
-      <button class="key" id="cmtBtn" data-cmd="comment">
-        <svg class="i" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M8 10h8M8 13h5"/></svg>
-        <span>评论</span>
-      </button>
-      <button class="key" data-act="clear_screen">
-        <svg class="i" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M4.5 19.5l15-15"/></svg>
-        <span>清屏</span><kbd>J</kbd>
-      </button>
-      <button class="key" data-act="fullscreen">
-        <svg class="i" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>
-        <span>全屏</span><kbd>H</kbd>
-      </button>
-      <button class="key" id="muteBtn" data-cmd="mute">
-        <svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/><path class="x" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
-        <span id="muteLbl">静音</span>
-      </button>
-    </div>
-    <div class="row r3">
-      <button class="key" id="sleepBtn" data-cmd="sleep-sheet">
-        <svg class="i" viewBox="0 0 24 24"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
-        <span id="sleepLbl">休眠定时</span>
-      </button>
-      <button class="key" id="launchBtn" data-cmd="launch">
-        <svg class="i" viewBox="0 0 24 24"><path d="M13.5 4v10.8a3.3 3.3 0 1 1-3.3-3.3"/><path d="M13.5 4.2c.6 2.4 2.4 3.9 5 4.1"/></svg>
-        <span>打开抖音</span>
-      </button>
-      <button class="key" data-cmd="more-sheet">
-        <svg class="i" viewBox="0 0 24 24"><circle class="solid" cx="6" cy="12" r="1.4"/><circle class="solid" cx="12" cy="12" r="1.4"/><circle class="solid" cx="18" cy="12" r="1.4"/></svg>
-        <span>更多</span>
-      </button>
-    </div>
+    <button class="key" data-cmd="like">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z"/></svg>
+      <span>点赞</span>
+    </button>
+    <button class="key" id="cmtBtn" data-cmd="comment">
+      <svg class="i" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M8 10h8M8 13h5"/></svg>
+      <span>评论</span>
+    </button>
+    <button class="key" data-act="favorite" data-label="已收藏">
+      <svg class="i" viewBox="0 0 24 24"><path d="m12 4.5 2.3 4.7 5.2.8-3.8 3.6.9 5.1L12 16.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/></svg>
+      <span>收藏</span>
+    </button>
+    <button class="key" id="muteBtn" data-cmd="mute">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/><path class="x" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
+      <span id="muteLbl">静音</span>
+    </button>
+    <button class="key" data-cmd="more-sheet">
+      <svg class="i" viewBox="0 0 24 24"><circle class="solid" cx="6" cy="12" r="1.4"/><circle class="solid" cx="12" cy="12" r="1.4"/><circle class="solid" cx="18" cy="12" r="1.4"/></svg>
+      <span>更多</span>
+    </button>
   </nav>
 </div>
 
@@ -358,24 +461,26 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
     <div class="grip"></div>
-    <div class="head"><h3>休眠定时</h3><span id="sleepSub" class="sub">未设置</span></div>
-    <div class="chips">
-      <button class="chip" data-cmd="sleep-timer" data-min="15">15<small>分钟</small></button>
-      <button class="chip" data-cmd="sleep-timer" data-min="30">30<small>分钟</small></button>
-      <button class="chip" data-cmd="sleep-timer" data-min="45">45<small>分钟</small></button>
-      <button class="chip" data-cmd="sleep-timer" data-min="60">60<small>分钟</small></button>
+    <div class="head"><h3>睡前休眠</h3><span id="sleepSub" class="sub"></span></div>
+    <div class="dial-read"><span id="dialValue">30</span><small>分钟</small></div>
+    <div class="dial" id="dial" aria-label="拨动选择分钟">
+      <div id="ruler"></div>
+      <div class="needle"></div>
     </div>
-    <button id="sleepCancelBtn" class="opt" data-cmd="sleep-cancel">
-      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5l7-7"/></svg>关闭定时
-    </button>
-    <button id="sleepNowBtn" class="opt danger" data-cmd="sleep-now">
-      <svg class="i" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span id="sleepNowLbl">立即停播并关屏</span>
-    </button>
+    <div class="chips" id="chips">
+      <button class="chip" data-cmd="sleep-chip" data-min="15">15<small>分</small></button>
+      <button class="chip" data-cmd="sleep-chip" data-min="30">30<small>分</small></button>
+      <button class="chip" data-cmd="sleep-chip" data-min="60">60<small>分</small></button>
+      <button class="chip" id="customChip" data-cmd="sleep-chip" data-min="0" hidden><span id="customMin"></span><small>分</small><i class="mark"></i></button>
+    </div>
+    <button id="sleepMainBtn" class="opt primary" data-cmd="sleep-main"></button>
     <div class="switch-row">
       <span>息屏时退出抖音</span>
       <button id="quitSwitch" class="switch" role="switch" aria-checked="true" data-cmd="toggle-quit" aria-label="息屏时退出抖音"></button>
     </div>
-    <button class="cancel" data-cmd="close">取消</button>
+    <button id="sleepNowBtn" class="opt ghost" data-cmd="sleep-now">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span id="sleepNowLbl">立即停播并关屏</span>
+    </button>
   </div>
 </section>
 
@@ -384,22 +489,25 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   <div class="panel">
     <div class="grip"></div>
     <div class="tiles">
-      <button class="tile" data-act="favorite" data-label="已收藏">
-        <svg class="i" viewBox="0 0 24 24"><path d="m12 4.5 2.3 4.7 5.2.8-3.8 3.6.9 5.1L12 16.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/></svg>收藏<kbd>C</kbd>
+      <button class="tile" data-act="clear_screen" data-label="已清屏">
+        <svg class="i" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M4.5 19.5l15-15"/></svg>清屏
+      </button>
+      <button class="tile" data-act="fullscreen" data-label="全屏">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>全屏
       </button>
       <button class="tile" data-act="web_fullscreen" data-label="网页全屏">
-        <svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 10V8.5h1.5M14.5 8.5H16V10M16 14v1.5h-1.5M9.5 15.5H8V14"/></svg>网页全屏<kbd>Y</kbd>
+        <svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 10V8.5h1.5M14.5 8.5H16V10M16 14v1.5h-1.5M9.5 15.5H8V14"/></svg>网页全屏
       </button>
-      <button class="tile" data-cmd="help-sheet">
-        <svg class="i" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V11m0-.5a1.5 1.5 0 0 1 3 0V15a5 5 0 0 1-5 5h-1.2a5 5 0 0 1-4-2l-2.6-3.5a1.4 1.4 0 0 1 2.1-1.9L9 14"/></svg>手势速查
+      <button class="tile" data-cmd="launch">
+        <svg class="i" viewBox="0 0 24 24"><path d="M13.5 4v10.8a3.3 3.3 0 1 1-3.3-3.3"/><path d="M13.5 4.2c.6 2.4 2.4 3.9 5 4.1"/></svg>打开抖音
       </button>
       <button class="tile" data-cmd="pair">
         <svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>重新配对
       </button>
+      <button class="tile" data-cmd="reconnect">
+        <svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>刷新连接
+      </button>
     </div>
-    <button class="opt" data-cmd="reconnect">
-      <svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>刷新连接
-    </button>
     <button class="cancel" data-cmd="close">取消</button>
   </div>
 </section>
@@ -408,15 +516,15 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
     <div class="grip"></div>
-    <div class="head"><h3>手势速查</h3><span class="sub">在中间触控区操作</span></div>
+    <div class="head"><h3>手势</h3><span class="sub">在触控板上操作</span></div>
     <ul class="gestures">
       <li><b>上滑</b><span>下一条</span></li>
       <li><b>下滑</b><span>上一条</span></li>
       <li><b>轻点</b><span>播放 / 暂停</span></li>
       <li><b>双击</b><span>点赞</span></li>
-      <li><b>长按不放</b><span>2.0x 倍速，松开恢复</span></li>
+      <li><b>长按不放</b><span>2.0× 倍速，松开恢复</span></li>
       <li><b>左滑 / 右滑</b><span>快退 / 快进</span></li>
-      <li><b>右侧音量条上下拖</b><span>Mac 音量</span></li>
+      <li><b>右侧边缘上下拖</b><span>Mac 音量</span></li>
       <li><b>评论模式上下拖</b><span>滚动评论</span></li>
     </ul>
     <button class="cancel" data-cmd="close">知道了</button>
@@ -424,10 +532,10 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 </section>
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
-  <div class="card">
+  <div class="pair-card">
     <div class="badge"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div>
     <h2 id="pairTitle">尚未配对</h2>
-    <p id="pairText">请扫描 Mac 菜单栏「躺刷」中的二维码</p>
+    <p id="pairText">在 Mac「躺刷」窗口点右上角「配对」扫码</p>
     <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
     <div class="pair-actions">
       <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
@@ -443,6 +551,8 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 
   const TOKEN_KEY = 'douyin_remote_token';
   const PREFS_KEY = 'douyin_remote_prefs';
+  const THEME_KEY = 'couchswipe_theme';
+  const INTRO_KEY = 'couchswipe_intro_seen';
   const OFFLINE_MESSAGE = '正在寻找你的 Mac（请确认 Mac 已打开「躺刷」）';
 
   const HOLD_MS = 350;
@@ -453,23 +563,32 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   const SWIPE_H_PX = 44;
   const FLICK_MIN_PX = 24;
   const FLICK_SPEED = 0.45;          // px/ms
-  const EDGE_RATIO = 0.82;           // right 18% is the volume rail
-  const VOLUME_TRAVEL_RATIO = 0.72;  // a drag over 72% of the zone spans 0→100
+  const EDGE_RATIO = 0.89;           // only the outermost 11% drives volume, so thumbs resting near the edge still swipe
+  const VOLUME_TRAVEL_RATIO = 0.72;  // a drag over 72% of the pad spans 0→100
   const VOLUME_STEP_PX = 34;
   const VOLUME_STEP_DELTA = 6;       // HDMI fallback: one notch ≈ one macOS volume key press
   const SCROLL_GAIN = 2.2;           // phone px → 27" screen wheel delta
   const MOMENTUM_DECAY_PER_MS = 0.9955;
+  const TICK_PITCH = 23;             // comment ruler line spacing
+  const RATCHET_PX = TICK_PITCH * 2;
   const SCROLL_STREAM_MS = 50;
   const VOLUME_STREAM_MS = 70;
   const POLL_MS = 3000;
   const REQUEST_TIMEOUT_MS = 3000;
   const FAILURE_TOAST_GAP_MS = 2500;
-  const HAPTIC = { tap: 8, swipe: 14, like: [10, 50, 14], hold: 22, tick: 4, edge: [6, 30, 6], ok: 10, error: [24, 60, 24], heavy: [30, 50, 30] };
+  const INTRO_MS = 2500;
+  const RAIL_COLLAPSE_MS = 500;
+  const DIAL_MIN = 1;
+  const DIAL_MAX = 120;
+  const DIAL_PX = 12;                // px per minute; 5-minute majors every 60px
+  const PRESET_MINUTES = [15, 30, 60];
+  // Fallback patterns when the native bridge has no tuned haptics.
+  const HAPTIC_FALLBACK = { tick: 6, detent: 4, confirm: 14, heart: [10, 50, 14], hold: 22, warn: [24, 60, 24], heavy: [30, 50, 30] };
 
   const ICON = {
-    up: '<svg class="i" viewBox="0 0 48 48"><path d="M14 28l10-10 10 10"/><path d="M18 36l6-6 6 6" opacity=".45"/></svg>',
-    down: '<svg class="i" viewBox="0 0 48 48"><path d="M14 20l10 10 10-10"/><path d="M18 12l6 6 6-6" opacity=".45"/></svg>',
-    heart: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.3s-7.5-4.6-7.5-10.1A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.6c0 5.5-7.5 10.1-7.5 10.1z"/></svg>',
+    heart: '<svg viewBox="0 0 48 48"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF8A6E"/><stop offset="1" stop-color="#F2445A"/></linearGradient></defs>'
+      + '<path fill="url(#hg)" d="M24 41s-15-9.2-15-20.2A8.6 8.6 0 0 1 24 15a8.6 8.6 0 0 1 15 5.8C39 31.8 24 41 24 41z"/>'
+      + '<path fill="#FFFFFF" opacity=".55" d="M15.6 19.4a4.6 4.6 0 0 1 5.6-2.9c.8.3.6 1.4-.2 1.5a3.4 3.4 0 0 0-3.6 2.4c-.3.8-1.5.7-1.8-.1z"/></svg>',
     playPause: '<svg class="i" viewBox="0 0 24 24"><path class="solid" d="M4.5 6.5v11l7.5-5.5z"/><path d="M15.5 7v10M19.5 7v10"/></svg>',
     back: '<svg class="i" viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/></svg>',
     fwd: '<svg class="i" viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5"/></svg>',
@@ -477,19 +596,23 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 
   const $ = (id) => document.getElementById(id);
   const els = {
-    zone: $('zone'), fx: $('fx'), toast: $('toast'), speed: $('speed'), hint: $('hint'), lines: $('lines'),
-    rail: $('rail'), railTrack: document.querySelector('#rail .track'), railFill: document.querySelector('#rail .fill'), railNum: document.querySelector('#rail .num'),
-    dot: $('dot'), conn: $('conn'), volTxt: $('volTxt'), hdmiTag: $('hdmiTag'), sleepTxt: $('sleepTxt'), sleepTime: $('sleepTime'),
-    axBanner: $('axBanner'), modePill: $('modePill'),
-    cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'), sleepBtn: $('sleepBtn'), sleepLbl: $('sleepLbl'), launchBtn: $('launchBtn'),
+    zone: $('zone'), fx: $('fx'), toast: $('toast'), band: $('band'), bandLabel: $('bandLabel'), ticks: $('ticks'),
+    notice: $('notice'), rail: $('rail'), railLevel: document.querySelector('#rail .line i'), railFill: document.querySelector('#rail .fill'),
+    railWell: document.querySelector('#rail .well'), railNum: document.querySelector('#rail .num'), railRoll: $('railRoll'), railStep: $('railStep'),
+    dot: $('dot'), conn: $('conn'), sleepPill: $('sleepPill'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
+    cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
     sleepSheet: $('sleepSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
-    sleepSub: $('sleepSub'), sleepCancelBtn: $('sleepCancelBtn'), sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
+    sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
+    customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
+    sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
     pair: $('pair'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
+    themeColor: document.querySelector('meta[name="theme-color"]'),
   };
 
   const storage = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep in memory */ } },
+    remove(key) { try { localStorage.removeItem(key); } catch { /* storage unavailable */ } },
   };
 
   const prefs = (() => {
@@ -499,6 +622,12 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   const savePrefs = () => storage.set(PREFS_KEY, JSON.stringify(prefs));
 
   const nativeBridge = () => (typeof window.AndroidRemote === 'object' && window.AndroidRemote) ? window.AndroidRemote : null;
+  const callBridge = (name, ...args) => {
+    const bridge = nativeBridge();
+    if (!bridge || typeof bridge[name] !== 'function') return false;
+    try { bridge[name](...args); return true; } catch { return false; }
+  };
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   const state = {
     baseUrl: '',
@@ -510,34 +639,57 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     muted: false,
     volumeAdjustable: true,
     mode: 'video',      // video | comment
-    sleepMinutes: 0,
     pairPending: false,
   };
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-  const buzz = (pattern) => {
-    const bridge = nativeBridge();
-    if (bridge) {
-      try {
-        if (Array.isArray(pattern) && typeof bridge.vibratePattern === 'function') {
-          bridge.vibratePattern(pattern.join(','));
-          return;
-        }
-        if (typeof bridge.vibrate === 'function') {
-          bridge.vibrate(Number(Array.isArray(pattern) ? pattern[0] : pattern) || 10);
-          return;
-        }
-      } catch { /* fallback to web vibration */ }
-    }
-    if (typeof navigator.vibrate !== 'function') return;
-    try { navigator.vibrate(pattern); } catch { /* vibration blocked */ }
-  };
+  const pad2 = (n) => String(n).padStart(2, '0');
   const formatDuration = (sec) => {
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-    const pad = (n) => String(n).padStart(2, '0');
-    return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    return h ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
   };
+  const clockAfter = (minutes) => {
+    const at = new Date(Date.now() + minutes * 60000);
+    return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+  };
+
+  function haptic(kind) {
+    if (callBridge('haptic', kind)) return;
+    const pattern = HAPTIC_FALLBACK[kind] || HAPTIC_FALLBACK.tick;
+    if (Array.isArray(pattern) ? callBridge('vibratePattern', pattern.join(',')) : callBridge('vibrate', pattern)) return;
+    if (typeof navigator.vibrate !== 'function') return;
+    try { navigator.vibrate(pattern); } catch { /* vibration blocked */ }
+  }
+
+  /* ── theme ── */
+
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const explicitTheme = () => document.documentElement.getAttribute('data-theme');
+  const effectiveDark = () => (explicitTheme() ? explicitTheme() === 'dark' : systemDark.matches);
+
+  function syncTheme() {
+    const dark = effectiveDark();
+    els.themeColor.setAttribute('content', dark ? '#0F0F12' : '#F7F6F3');
+    callBridge('setSystemBarStyle', dark);
+    callBridge('setThemePreference', explicitTheme() || 'system');
+  }
+
+  // Toggling back to what the system already shows returns to following the system.
+  function toggleTheme() {
+    const next = effectiveDark() ? 'light' : 'dark';
+    const systemValue = systemDark.matches ? 'dark' : 'light';
+    if (next === systemValue) {
+      document.documentElement.removeAttribute('data-theme');
+      storage.remove(THEME_KEY);
+    } else {
+      document.documentElement.setAttribute('data-theme', next);
+      storage.set(THEME_KEY, next);
+    }
+    haptic('tick');
+    syncTheme();
+  }
+  systemDark.addEventListener('change', syncTheme);
 
   /* ── network ── */
 
@@ -582,20 +734,42 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     lastFailureAt = now;
     const serverMessage = err && err.data && typeof err.data.error === 'string' ? err.data.error : '';
     toast(err && err.kind === 'http' ? (serverMessage || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
-    buzz(HAPTIC.error);
+    haptic('warn');
   }
 
-  function act(action, extra) {
+  let audioSequence = 0;
+  let lastAudioSequence = 0;
+  let pendingVolume = null;
+
+  function act(action, extra, volumeRevision) {
+    const requestSequence = ++audioSequence;
     return api('/api/action', Object.assign({ action }, extra)).then(
-      (data) => { mergeStatus(data); return data; },
-      (err) => { reportFailure(err); return null; },
+      (data) => {
+        const sequence = confirmVolume(volumeRevision) ? lastAudioSequence : requestSequence;
+        mergeStatus(data, sequence);
+        return data;
+      },
+      (err) => {
+        reportFailure(err);
+        if (confirmVolume(volumeRevision)) refreshStatus(true);
+        return null;
+      },
     );
   }
 
+  function confirmVolume(revision) {
+    if (revision !== pendingVolume) return false;
+    pendingVolume = null;
+    // A read started before this write was acknowledged may still carry the pre-write value.
+    lastAudioSequence = ++audioSequence;
+    return true;
+  }
+
   function sleepCommand(body) {
+    const sequence = ++audioSequence;
     return api('/api/sleep', body).then(
-      (data) => { mergeStatus(data); refreshStatus(); return data; },
-      (err) => { reportFailure(err); return null; },
+      (data) => { mergeStatus(data, sequence); refreshStatus(); return data; },
+      (err) => { reportFailure(err); refreshStatus(); return null; },
     );
   }
 
@@ -620,7 +794,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 
   const keepLatest = (_, next) => next;
   const sum = (a, b) => a + b;
-  const volumeStream = createStream(VOLUME_STREAM_MS, (level) => act('volume_set', { level }), keepLatest);
+  const volumeStream = createStream(VOLUME_STREAM_MS, ({ level, revision }) => act('volume_set', { level }, revision), keepLatest);
   const volumeStepStream = createStream(VOLUME_STREAM_MS, (delta) => act('volume_step', { delta }), sum);
   const scrollStream = createStream(SCROLL_STREAM_MS, (deltaY) => {
     const rounded = Math.round(deltaY);
@@ -635,24 +809,31 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     renderStatus();
   }
 
-  function mergeStatus(data) {
+  function mergeStatus(data, audioResponseSequence) {
     if (!data || typeof data !== 'object') return;
     const src = data.status && typeof data.status === 'object' ? data.status : data;
-    const draggingVolume = Boolean(gesture.volume);
-    if (typeof src.volume === 'number' && !draggingVolume) state.volume = Math.round(src.volume);
-    if (typeof src.muted === 'boolean') state.muted = src.muted;
-    if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
-    if (typeof src.sleepTimerRemainingSec === 'number' && state.status) {
-      state.status.sleepTimerRemainingSec = src.sleepTimerRemainingSec;
-      state.statusAt = Date.now();
+    if (pendingVolume === null && audioResponseSequence >= lastAudioSequence) {
+      lastAudioSequence = audioResponseSequence;
+      if (typeof src.volume === 'number') state.volume = Math.round(src.volume);
+      else if (src.volume === null) state.volume = null;
+      if (typeof src.muted === 'boolean') state.muted = src.muted;
+      if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
+    }
+    if (state.status) {
+      if (typeof src.sleepTimerRemainingSec === 'number') {
+        state.status.sleepTimerRemainingSec = src.sleepTimerRemainingSec;
+        state.statusAt = Date.now();
+      }
+      if (typeof src.sleepTimerTotalSec === 'number') state.status.sleepTimerTotalSec = src.sleepTimerTotalSec;
+      if ('customSleepMinutes' in src) state.status.customSleepMinutes = src.customSleepMinutes;
     }
     renderStatus();
   }
 
-  function applyStatus(status) {
+  function applyStatus(status, audioResponseSequence) {
     state.status = Object.assign({}, status);
     state.statusAt = Date.now();
-    mergeStatus(status);
+    mergeStatus(status, audioResponseSequence);
   }
 
   let statusController = null;
@@ -665,14 +846,14 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     }
     const controller = new AbortController();
     statusController = controller;
+    const sequence = ++audioSequence;
     try {
       const data = await api('/api/status', undefined, controller);
-      if (statusController === controller) applyStatus(data);
+      if (statusController === controller) applyStatus(data, sequence);
     } catch { /* reflected by link state */ } finally {
       if (statusController === controller) statusController = null;
     }
   }
-  const pollStatus = refreshStatus;
 
   let pollTimer = 0;
   function startPolling(force) {
@@ -687,6 +868,14 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     if (!s || !(s.sleepTimerRemainingSec > 0)) return 0;
     return Math.max(0, Math.round(s.sleepTimerRemainingSec - (Date.now() - state.statusAt) / 1000));
   }
+  const customSleepMinutes = () => {
+    const value = state.status && state.status.customSleepMinutes;
+    return Number.isInteger(value) && value > 0 ? value : null;
+  };
+  const activeSleepMinutes = () => {
+    const total = state.status && state.status.sleepTimerTotalSec;
+    return sleepRemaining() && total > 0 && total % 60 === 0 ? total / 60 : null;
+  };
 
   function renderStatus() {
     const s = state.status || {};
@@ -694,36 +883,29 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     const isNative = Boolean(nativeBridge());
     els.dot.className = 'dot' + (state.link === 'connecting' ? '' : ' ' + state.link);
     els.conn.textContent = online ? (s.host || 'Mac') : state.link === 'auth' ? '未配对' : state.link === 'off' ? (isNative ? '正在寻找 Mac' : '未连接') : '连接中';
-    els.volTxt.textContent = state.volume === null ? '' : state.muted ? '静音' : `音量 ${state.volume}`;
-    els.hdmiTag.hidden = state.volumeAdjustable !== false;
     els.axBanner.hidden = !(online && s.accessibility === false);
     els.muteBtn.classList.toggle('on', state.muted);
     els.muteLbl.textContent = state.muted ? '已静音' : '静音';
 
     const notRunning = online && s.douyinRunning === false;
-    const hint = state.link === 'off'
-      ? OFFLINE_MESSAGE
-      : notRunning ? '抖音未运行 · 轻点下方「打开抖音」' : online && s.douyinFrontmost === false ? '抖音不在前台' : '';
-    els.hint.textContent = hint;
-    els.hint.hidden = !hint;
-    els.launchBtn.classList.toggle('beckon', notRunning);
+    let notice = '', tone = '';
+    if (state.link === 'off') { notice = OFFLINE_MESSAGE; tone = 'warn'; }
+    else if (notRunning) { notice = '抖音未运行 · 点此打开'; tone = 'action'; }
+    else if (online && s.douyinFrontmost === false) { notice = '抖音不在前台'; }
+    els.notice.textContent = notice;
+    els.notice.className = tone;
+    els.notice.hidden = !notice;
+    els.notice.dataset.cmd = tone === 'action' ? 'launch' : '';
     if (!gesture.volume) renderRailIdle();
     renderSleep();
   }
 
   function renderSleep() {
     const remaining = sleepRemaining();
-    if (!remaining) state.sleepMinutes = 0;
-    els.sleepTxt.hidden = !remaining;
-    els.sleepBtn.classList.toggle('on', Boolean(remaining));
+    els.sleepPill.classList.toggle('on', Boolean(remaining));
+    els.sleepPill.setAttribute('aria-label', remaining ? `睡前休眠 · 剩余 ${formatDuration(remaining)}` : '睡前休眠');
     if (remaining) els.sleepTime.textContent = formatDuration(remaining);
-    els.sleepLbl.textContent = remaining ? `休眠 ${formatDuration(remaining)}` : '休眠定时';
-    els.sleepSub.textContent = remaining ? `剩余 ${formatDuration(remaining)}` : '未设置';
-    els.sleepSub.classList.toggle('live', Boolean(remaining));
-    els.sleepCancelBtn.classList.toggle('muted', !remaining);
-    document.querySelectorAll('.chip[data-min]').forEach((chip) => {
-      chip.classList.toggle('on', Boolean(remaining) && Number(chip.dataset.min) === state.sleepMinutes);
-    });
+    if (els.sleepSheet.classList.contains('open')) renderSleepSheet();
   }
 
   /* ── feedback ── */
@@ -737,23 +919,60 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     toastTimer = setTimeout(() => els.toast.classList.remove('on'), 1700);
   }
 
-  function spawnFx(className, x, y, html) {
+  // `finalAnimation` names the exit animation for effects that run more than one animation on themselves.
+  function spawnFx(className, x, y, html, finalAnimation) {
     const el = document.createElement('div');
     el.className = 'fx ' + className;
     el.style.left = x + 'px';
     el.style.top = y + 'px';
     if (html) el.innerHTML = html;
-    el.addEventListener('animationend', () => el.remove(), { once: true });
+    el.addEventListener('animationend', (e) => {
+      if (e.target === el && (!finalAnimation || e.animationName === finalAnimation)) el.remove();
+    });
     els.fx.appendChild(el);
+    return el;
   }
 
   const zoneSize = () => ({ w: els.zone.clientWidth, h: els.zone.clientHeight });
+  const padCenterX = () => els.zone.clientWidth * EDGE_RATIO / 2;
 
-  function fxSwipe(direction) {
-    const { w, h } = zoneSize();
-    const up = direction === 'up';
-    spawnFx('fx-wave ' + direction, w / 2, up ? h * 0.18 : h * 0.68);
-    spawnFx('fx-swipe ' + direction, w / 2, h * 0.45, (up ? ICON.up : ICON.down) + `<span>${up ? '下一条' : '上一条'}</span>`);
+  let introTimer = 0;
+  function showIntro() {
+    document.body.classList.add('intro');
+    clearTimeout(introTimer);
+    introTimer = setTimeout(() => document.body.classList.remove('intro'), INTRO_MS);
+  }
+  const hideIntro = () => { clearTimeout(introTimer); document.body.classList.remove('intro'); };
+
+  /* ── rolling digits ── */
+
+  function buildRoll(el) {
+    el.innerHTML = '';
+    for (let c = 0; c < 3; c++) {
+      const col = document.createElement('span');
+      col.className = 'col';
+      const strip = document.createElement('span');
+      strip.className = 'strip';
+      for (let d = 0; d <= 9; d++) {
+        const digit = document.createElement('span');
+        digit.textContent = String(d);
+        strip.appendChild(digit);
+      }
+      col.appendChild(strip);
+      el.appendChild(col);
+    }
+  }
+
+  // `instant` lands the first frame on the value itself, so a fresh readout never rolls in from a stale number.
+  function setRoll(el, value, instant) {
+    const n = clamp(Math.round(value), 0, 999);
+    const digits = String(n).padStart(3, '0');
+    if (instant) el.classList.add('instant');
+    el.querySelectorAll('.col').forEach((col, i) => {
+      col.classList.toggle('gone', (i === 0 && n < 100) || (i === 1 && n < 10));
+      col.firstChild.style.transform = `translate3d(0,${-Number(digits[i])}em,0)`;
+    });
+    if (instant) { void el.offsetWidth; el.classList.remove('instant'); }
   }
 
   /* ── video actions ── */
@@ -763,25 +982,24 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     return { x: clientX - r.left, y: clientY - r.top };
   };
 
-  function doNext() { buzz(HAPTIC.swipe); fxSwipe('up'); act('next'); }
-  function doPrev() { buzz(HAPTIC.swipe); fxSwipe('down'); act('prev'); }
+  function doNext() { haptic('confirm'); act('next'); }
+  function doPrev() { haptic('confirm'); act('prev'); }
   function doPlayPause(point) {
-    buzz(HAPTIC.tap);
-    const { w, h } = zoneSize();
+    haptic('tick');
+    const { h } = zoneSize();
     spawnFx('fx-ring', point.x, point.y);
-    spawnFx('fx-pop', w / 2, h * 0.44, ICON.playPause);
+    spawnFx('fx-pop', padCenterX(), h * 0.44, ICON.playPause);
     act('play_pause');
   }
   function doLike(point) {
-    buzz(HAPTIC.like);
-    spawnFx('fx-ring', point.x, point.y);
+    haptic('heart');
     spawnFx('fx-heart', point.x, point.y, ICON.heart);
     act('like');
   }
   function doSeek(forward) {
-    buzz(HAPTIC.swipe);
-    const { w, h } = zoneSize();
-    spawnFx('fx-seek ' + (forward ? 'fwd' : 'back'), w / 2 + (forward ? 70 : -70), h * 0.44, (forward ? ICON.fwd : ICON.back) + `<span>${forward ? '快进' : '快退'}</span>`);
+    haptic('confirm');
+    const { h } = zoneSize();
+    spawnFx('fx-seek ' + (forward ? 'fwd' : 'back'), padCenterX() + (forward ? 64 : -64), h * 0.44, (forward ? ICON.fwd : ICON.back) + `<span>${forward ? '快进' : '快退'}</span>`);
     act(forward ? 'seek_forward' : 'seek_backward');
   }
 
@@ -790,14 +1008,12 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     const comment = mode === 'comment';
     document.body.classList.toggle('mode-comment', comment);
     els.cmtBtn.classList.toggle('on', comment);
-    els.modePill.setAttribute('aria-pressed', String(comment));
   }
 
   function toggleComment() {
     const next = state.mode === 'comment' ? 'video' : 'comment';
     setMode(next);
-    buzz(HAPTIC.tap);
-    toast(next === 'comment' ? '评论区 · 上下拖动翻看' : '回到视频');
+    haptic('tick');
     act('comment').then((data) => { if (data === null) setMode(next === 'comment' ? 'video' : 'comment'); });
   }
 
@@ -805,22 +1021,82 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     const previous = state.muted;
     state.muted = !previous;
     renderStatus();
-    buzz(HAPTIC.tap);
+    haptic('tick');
     act('mute_toggle').then((data) => {
       if (data === null) { state.muted = previous; renderStatus(); return; }
       setTimeout(refreshStatus, 300);
     });
   }
 
+  function likeFromDock() {
+    const { h } = zoneSize();
+    doLike({ x: padCenterX(), y: h * 0.5 });
+  }
+
+  /* ── swipe glow band ── */
+
+  let bandArmed = 0;          // -1 up (next), 1 down (prev), 0 idle
+  let bandResetTimer = 0;
+  const bandOffset = (dy) => {
+    // Rubber-band tension: follows 1:1 at first, then resists toward the pad edge.
+    const limit = els.zone.clientHeight * 0.42;
+    const sign = dy < 0 ? -1 : 1;
+    return sign * limit * (1 - 1 / (Math.abs(dy) * 0.9 / limit + 1));
+  };
+
+  function placeBand(offset, opacity, transitionClass) {
+    els.band.classList.remove('settle', 'fly');
+    if (transitionClass) { void els.band.offsetWidth; els.band.classList.add(transitionClass); }
+    els.band.style.transform = reduceMotion.matches ? 'none' : `translate3d(0,${offset}px,0)`;
+    els.band.style.opacity = String(opacity);
+  }
+
+  function resetBand() {
+    clearTimeout(bandResetTimer);
+    bandArmed = 0;
+    els.bandLabel.classList.remove('on');
+    placeBand(0, 0, null);
+  }
+
+  function dragBand(dy) {
+    clearTimeout(bandResetTimer);
+    const progress = Math.min(1, Math.abs(dy) / SWIPE_V_PX);
+    placeBand(bandOffset(dy), 0.25 + progress * 0.75, null);
+    const armed = Math.abs(dy) >= SWIPE_V_PX ? (dy < 0 ? -1 : 1) : 0;
+    if (armed !== bandArmed) {
+      if (armed) {
+        haptic('detent');
+        els.bandLabel.textContent = armed < 0 ? '下一条' : '上一条';
+      }
+      els.bandLabel.classList.toggle('on', Boolean(armed));
+      bandArmed = armed;
+    }
+  }
+
+  function flyBand(direction) {
+    els.bandLabel.classList.remove('on');
+    bandArmed = 0;
+    const travel = els.zone.clientHeight * 0.62;
+    placeBand(direction < 0 ? -travel : travel, 0, 'fly');
+    bandResetTimer = setTimeout(resetBand, 260);
+  }
+
+  function settleBand() {
+    els.bandLabel.classList.remove('on');
+    bandArmed = 0;
+    placeBand(0, 0, 'settle');
+    bandResetTimer = setTimeout(resetBand, 240);
+  }
+
   /* ── gesture engine ── */
 
   const gesture = {
     id: null, x0: 0, y0: 0, t0: 0, x: 0, y: 0,
-    axis: null, edge: false, holding: false, holdTimer: 0,
-    volume: null, scrolling: false, lastY: 0, samples: [],
+    axis: null, edge: false, holding: false, holdTimer: 0, holdRing: null,
+    volume: null, scrolling: false, swiping: false, lastY: 0, samples: [],
   };
   let tapTimer = 0, secondTap = false, lastTap = { x: 0, y: 0 };
-  let momentumRaf = 0, linesOffset = 0;
+  let momentumRaf = 0, ticksOffset = 0, ratchetTravel = 0, lastRatchetAt = 0;
 
   function pushSample(x, y, t) {
     gesture.samples.push({ x, y, t });
@@ -836,9 +1112,15 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     return dt > 0 ? { vx: (last.x - first.x) / dt, vy: (last.y - first.y) / dt } : { vx: 0, vy: 0 };
   }
 
-  function moveLines(fingerDy) {
-    linesOffset = (linesOffset + fingerDy) % 48;
-    els.lines.style.transform = `translate3d(0,${linesOffset}px,0)`;
+  function moveTicks(fingerDy) {
+    ticksOffset = (ticksOffset + fingerDy) % TICK_PITCH;
+    els.ticks.style.transform = `translate3d(0,${ticksOffset}px,0)`;
+    ratchetTravel += Math.abs(fingerDy);
+    if (ratchetTravel >= RATCHET_PX) {
+      ratchetTravel %= RATCHET_PX;
+      const now = performance.now();
+      if (now - lastRatchetAt > 60) { lastRatchetAt = now; haptic('detent'); }
+    }
   }
 
   function stopMomentum() {
@@ -856,24 +1138,36 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
       v *= Math.pow(MOMENTUM_DECAY_PER_MS, dt);
       if (Math.abs(v) < 0.05) { momentumRaf = 0; return; }
       scrollStream.push(v * dt * SCROLL_GAIN);
-      moveLines(-v * dt);
+      moveTicks(-v * dt);
       momentumRaf = requestAnimationFrame(step);
     };
     momentumRaf = requestAnimationFrame(step);
+  }
+
+  function spawnHoldRing(point) {
+    dropHoldRing();
+    if (reduceMotion.matches) return;
+    gesture.holdRing = spawnFx('hold', point.x, point.y, '<div class="half r"><div class="arc"></div></div><div class="half l"><div class="arc"></div></div>', 'holdOut');
+  }
+  function dropHoldRing() {
+    if (gesture.holdRing) gesture.holdRing.remove();
+    gesture.holdRing = null;
   }
 
   function beginHold() {
     if (gesture.id === null || gesture.axis) return;
     gesture.holding = true;
     secondTap = false;
-    buzz(HAPTIC.hold);
-    els.speed.classList.add('on');
+    gesture.holdRing?.classList.add('locked');
+    hideIntro();
+    haptic('hold');
+    document.body.classList.add('holding');
     act('speed_down');
   }
   function endHold() {
     gesture.holding = false;
-    els.speed.classList.remove('on');
-    buzz(HAPTIC.tap);
+    document.body.classList.remove('holding');
+    haptic('tick');
     act('speed_up');
   }
 
@@ -884,21 +1178,23 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     toast('当前为 HDMI 输出 · 改为按档调节音量', 'warn');
   }
 
+  let railCollapseTimer = 0;
   function beginVolume() {
+    clearTimeout(railCollapseTimer);
     const base = state.volume === null ? 50 : state.volume;
     gesture.volume = {
       base, level: base, anchorY: gesture.y0,
       travel: els.zone.clientHeight * VOLUME_TRAVEL_RATIO,
       stepped: state.volumeAdjustable === false, steps: 0, stepAnchorY: gesture.y0,
-      railH: 0,
+      wellH: 0,
     };
     hdmiNoticeShown = false;
     els.rail.classList.add('on');
     els.rail.classList.toggle('step', gesture.volume.stepped);
-    gesture.volume.railH = els.railTrack.clientHeight;
+    gesture.volume.wellH = els.railWell.clientHeight;
     if (gesture.volume.stepped) noticeHdmi();
-    buzz(HAPTIC.edge);
-    renderRail();
+    haptic('detent');
+    renderRail(true);
   }
 
   function updateVolume() {
@@ -914,8 +1210,8 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
       if (!diff) return;
       v.steps = steps;
       volumeStepStream.push(diff * VOLUME_STEP_DELTA);
-      buzz(HAPTIC.tick);
-      renderRail();
+      haptic('detent');
+      renderRail(false);
       return;
     }
     const raw = v.base + (v.anchorY - gesture.y) / v.travel * 100;
@@ -924,38 +1220,51 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     else if (raw < 0) { v.base = 0; v.anchorY = gesture.y; }
     const level = clamp(Math.round(raw), 0, 100);
     if (level === v.level) return;
-    if (Math.floor(level / 10) !== Math.floor(v.level / 10) || level === 0 || level === 100) buzz(HAPTIC.tick);
+    if (Math.floor(level / 10) !== Math.floor(v.level / 10) || level === 0 || level === 100) haptic('detent');
     v.level = level;
     state.volume = level;
-    volumeStream.push(level);
-    els.volTxt.textContent = state.muted ? '静音' : `音量 ${level}`;
-    renderRail();
+    const revision = ++audioSequence;
+    pendingVolume = revision;
+    volumeStream.push({ level, revision });
+    renderRail(false);
   }
 
-  function renderRail() {
+  function renderRail(instant) {
     const v = gesture.volume;
     if (!v) return;
-    if (v.stepped) {
-      els.railNum.textContent = v.steps > 0 ? `+${v.steps}` : v.steps < 0 ? `−${-v.steps}` : '±0';
+    const stepped = v.stepped;
+    els.railRoll.hidden = stepped;
+    els.railStep.hidden = !stepped;
+    if (stepped) {
+      els.railStep.textContent = v.steps > 0 ? `+${v.steps}` : v.steps < 0 ? `−${-v.steps}` : '±0';
+      els.railNum.style.transform = `translate3d(0,${v.wellH / 2}px,0)`;
       return;
     }
-    const f = v.level / 100;
-    els.railFill.style.transform = `scaleY(${f})`;
-    els.railNum.textContent = String(v.level);
-    els.railNum.style.transform = `translate3d(0,${(1 - f) * v.railH}px,0)`;
+    renderRailVolume(v.level, v.wellH, instant);
   }
 
-  // At rest the lane mirrors the Mac volume so the slider reads correctly before it is touched.
+  function renderRailVolume(level, wellHeight, instant) {
+    const f = level / 100;
+    els.railFill.style.transform = `scaleY(${f})`;
+    setRoll(els.railRoll, level, instant);
+    els.railNum.style.transform = `translate3d(0,${5 + (1 - f) * wellHeight}px,0)`;
+  }
+
+  // At rest the hairline mirrors the Mac volume so the edge reads correctly before it is touched.
   function renderRailIdle() {
-    els.rail.classList.toggle('step', state.volumeAdjustable === false);
+    const level = state.volume ?? 0;
     els.rail.classList.toggle('muted', state.muted);
-    els.railFill.style.transform = `scaleY(${state.volume === null ? 0 : state.volume / 100})`;
+    els.railLevel.style.transform = `scaleY(${state.volumeAdjustable === false ? 0 : level / 100})`;
+    if (els.rail.classList.contains('on') && !els.rail.classList.contains('step')) {
+      renderRailVolume(level, els.railWell.clientHeight, false);
+    }
   }
 
   function endVolume() {
     gesture.volume = null;
     renderStatus();
-    setTimeout(() => { if (!gesture.volume) els.rail.classList.remove('on'); }, 650);
+    clearTimeout(railCollapseTimer);
+    railCollapseTimer = setTimeout(() => { if (!gesture.volume) els.rail.classList.remove('on', 'step'); }, RAIL_COLLAPSE_MS);
     setTimeout(refreshStatus, 450);
   }
 
@@ -969,13 +1278,15 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   function onPointerDown(e) {
     if (gesture.id !== null || !e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('button')) return;
     stopMomentum();
+    resetBand();
     gesture.id = e.pointerId;
     try { els.zone.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     const p = zonePoint(e.clientX, e.clientY);
     Object.assign(gesture, {
       x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: e.timeStamp,
-      axis: null, holding: false, scrolling: false, volume: null, lastY: e.clientY, samples: [],
+      axis: null, holding: false, scrolling: false, swiping: false, volume: null, lastY: e.clientY, samples: [],
       edge: p.x > els.zone.clientWidth * EDGE_RATIO,
     });
     pushSample(e.clientX, e.clientY, e.timeStamp);
@@ -988,6 +1299,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     } else {
       secondTap = false;
     }
+    if (!gesture.edge) spawnHoldRing(p);
     gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
   }
 
@@ -1002,9 +1314,12 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
       const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
       if (Math.hypot(dx, dy) < TAP_SLOP) return;
       clearTimeout(gesture.holdTimer);
+      dropHoldRing();
+      hideIntro();
       gesture.axis = Math.abs(dy) >= Math.abs(dx) ? 'v' : 'h';
       if (gesture.axis === 'v' && gesture.edge) beginVolume();
       else if (gesture.axis === 'v' && state.mode === 'comment') { gesture.scrolling = true; gesture.lastY = gesture.y0; }
+      else if (gesture.axis === 'v') gesture.swiping = true;
     }
 
     if (gesture.volume) { updateVolume(); return; }
@@ -1012,35 +1327,42 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
       const fingerDy = gesture.y - gesture.lastY;
       gesture.lastY = gesture.y;
       scrollStream.push(-fingerDy * SCROLL_GAIN);
-      moveLines(fingerDy);
+      moveTicks(fingerDy);
+      return;
     }
+    if (gesture.swiping) dragBand(gesture.y - gesture.y0);
   }
 
   function onPointerEnd(e, cancelled) {
     if (e.pointerId !== gesture.id) return;
     clearTimeout(gesture.holdTimer);
+    dropHoldRing();
     pushSample(gesture.x, gesture.y, e.timeStamp);
     gesture.id = null;
     if (gesture.holding) { endHold(); return; }
     if (gesture.volume) { endVolume(); return; }
     if (gesture.scrolling) { endScroll(cancelled); return; }
-    if (cancelled) return;
+    if (cancelled) { if (gesture.swiping) settleBand(); return; }
 
     const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
     if (gesture.axis) {
       const { vx, vy } = velocity();
-      if (Math.abs(dy) >= Math.abs(dx)) {
-        if (state.mode === 'comment') return;
-        if (Math.abs(dy) >= SWIPE_V_PX || (Math.abs(dy) >= FLICK_MIN_PX && Math.abs(vy) >= FLICK_SPEED)) {
+      if (gesture.swiping) {
+        const commit = Math.abs(dy) >= SWIPE_V_PX || (Math.abs(dy) >= FLICK_MIN_PX && Math.abs(vy) >= FLICK_SPEED);
+        if (commit) {
+          flyBand(dy < 0 ? -1 : 1);
           if (dy < 0) doNext(); else doPrev();
+        } else {
+          settleBand();
         }
-      } else if (Math.abs(dx) >= SWIPE_H_PX || (Math.abs(dx) >= FLICK_MIN_PX && Math.abs(vx) >= FLICK_SPEED)) {
+      } else if (gesture.axis === 'h' && (Math.abs(dx) >= SWIPE_H_PX || (Math.abs(dx) >= FLICK_MIN_PX && Math.abs(vx) >= FLICK_SPEED))) {
         doSeek(dx > 0);
       }
       return;
     }
 
     if (e.timeStamp - gesture.t0 >= HOLD_MS) return;
+    hideIntro();
     if (secondTap) {
       secondTap = false;
       doLike(zonePoint(gesture.x0, gesture.y0));
@@ -1054,10 +1376,13 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   function abortGesture() {
     if (gesture.id === null) return;
     clearTimeout(gesture.holdTimer);
+    dropHoldRing();
     gesture.id = null;
     if (gesture.holding) endHold();
     if (gesture.volume) endVolume();
+    if (gesture.swiping) settleBand();
     gesture.scrolling = false;
+    gesture.swiping = false;
   }
 
   els.zone.addEventListener('pointerdown', onPointerDown);
@@ -1065,7 +1390,6 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   els.zone.addEventListener('pointerup', (e) => onPointerEnd(e, false));
   els.zone.addEventListener('pointercancel', (e) => onPointerEnd(e, true));
   els.zone.addEventListener('lostpointercapture', (e) => onPointerEnd(e, true));
-  els.modePill.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   /* ── sheets ── */
 
@@ -1080,6 +1404,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   function hideSheets() {
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
     resetSleepNowConfirm();
+    endDialDrag(true);
   }
   function closeSheets() {
     if (!openSheetEl()) return;
@@ -1089,7 +1414,131 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   // Android back gesture closes the sheet instead of leaving the remote.
   window.addEventListener('popstate', hideSheets);
 
-  /* ── sleep ── */
+  /* ── sleep dial ── */
+
+  const dial = { value: 30, shown: 30, touched: false, pointer: null, startX: 0, startValue: 30, samples: [] };
+
+  function buildRuler() {
+    const span = (DIAL_MAX - DIAL_MIN) * DIAL_PX;
+    els.ruler.style.width = span + 2 + 'px';
+    // Majors land on multiples of 5 minutes; the ruler starts at 1, so shift the pattern by 4 minutes.
+    const majorShift = (5 - DIAL_MIN % 5) % 5 * DIAL_PX;
+    els.ruler.style.backgroundPosition = `${majorShift}px 0, 0 0`;
+    const frag = document.createDocumentFragment();
+    for (let m = 10; m <= DIAL_MAX; m += 10) {
+      const label = document.createElement('span');
+      label.textContent = String(m);
+      label.style.left = (m - DIAL_MIN) * DIAL_PX + 'px';
+      frag.appendChild(label);
+    }
+    els.ruler.appendChild(frag);
+  }
+
+  function placeRuler(value, glide) {
+    els.ruler.classList.toggle('glide', Boolean(glide));
+    els.ruler.style.transform = `translate3d(${-(value - DIAL_MIN) * DIAL_PX}px,0,0)`;
+  }
+
+  function setDialValue(minutes, { glide = false, touched = true } = {}) {
+    dial.value = clamp(Math.round(minutes), DIAL_MIN, DIAL_MAX);
+    dial.shown = dial.value;
+    if (touched) dial.touched = true;
+    placeRuler(dial.value, glide);
+    renderSleepSheet();
+  }
+
+  function onDialDown(e) {
+    if (dial.pointer !== null || !e.isPrimary) return;
+    dial.pointer = e.pointerId;
+    try { els.dial.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    // Catch a gliding ruler where it is right now, so grabbing it mid-flight never jumps.
+    let current = dial.shown;
+    try { current = DIAL_MIN - new DOMMatrixReadOnly(getComputedStyle(els.ruler).transform).m41 / DIAL_PX; } catch { /* keep the target */ }
+    dial.shown = current;
+    dial.startX = e.clientX;
+    dial.startValue = current;
+    dial.samples = [{ x: e.clientX, t: e.timeStamp }];
+    placeRuler(current, false);
+  }
+
+  function onDialMove(e) {
+    if (e.pointerId !== dial.pointer) return;
+    dial.samples.push({ x: e.clientX, t: e.timeStamp });
+    if (dial.samples.length > 8) dial.samples.shift();
+    let raw = dial.startValue - (e.clientX - dial.startX) / DIAL_PX;
+    // Soft resistance past either end of the ruler.
+    if (raw < DIAL_MIN) raw = DIAL_MIN - (DIAL_MIN - raw) * 0.3;
+    else if (raw > DIAL_MAX) raw = DIAL_MAX + (raw - DIAL_MAX) * 0.3;
+    placeRuler(raw, false);
+    const whole = clamp(Math.round(raw), DIAL_MIN, DIAL_MAX);
+    dial.shown = raw;
+    if (whole !== dial.value) {
+      haptic(whole % 5 === 0 ? 'detent' : 'tick');
+      dial.value = whole;
+      dial.touched = true;
+      renderSleepSheet();
+    }
+  }
+
+  function endDialDrag(e, cancelled) {
+    if (e.pointerId !== dial.pointer) return;
+    dial.pointer = null;
+    let target = dial.value;
+    const recent = dial.samples.filter(({ t }) => e.timeStamp - t <= 90);
+    dial.samples = [];
+    if (!cancelled && recent.length > 1) {
+      const first = recent[0], last = recent[recent.length - 1];
+      const previous = recent[recent.length - 2];
+      const elapsed = e.timeStamp - first.t;
+      const speed = elapsed > 0 ? (last.x - first.x) / elapsed : 0;
+      if (last.x !== previous.x && Math.abs(speed) >= 0.08) {
+        target = Math.round(dial.shown - speed * 140 / DIAL_PX);
+      }
+    }
+    const before = dial.value;
+    setDialValue(target, { glide: true, touched: dial.touched || target !== before });
+    if (dial.value !== before) haptic('detent');
+  }
+
+  els.dial.addEventListener('pointerdown', onDialDown);
+  els.dial.addEventListener('pointermove', onDialMove);
+  els.dial.addEventListener('pointerup', (e) => endDialDrag(e, false));
+  els.dial.addEventListener('pointercancel', (e) => endDialDrag(e, true));
+  els.dial.addEventListener('lostpointercapture', (e) => endDialDrag(e, true));
+
+  function renderSleepSheet() {
+    const remaining = sleepRemaining();
+    const custom = customSleepMinutes();
+    const active = activeSleepMinutes();
+    els.dialValue.textContent = String(dial.value);
+    els.sleepSub.classList.toggle('live', Boolean(remaining));
+    els.sleepSub.textContent = remaining && !dial.touched
+      ? `已定时 · 预计 ${clockAfter(remaining / 60)} 关屏`
+      : `预计 ${clockAfter(dial.value)} 关屏`;
+    const showCustom = custom !== null && !PRESET_MINUTES.includes(custom);
+    els.customChip.hidden = !showCustom;
+    els.chips.classList.toggle('three', !showCustom);
+    if (showCustom) {
+      els.customChip.dataset.min = String(custom);
+      els.customMin.textContent = String(custom);
+    }
+    els.chips.querySelectorAll('.chip').forEach((chip) => {
+      chip.classList.toggle('on', active !== null && Number(chip.dataset.min) === active);
+    });
+    els.sleepMainBtn.textContent = remaining && !dial.touched ? '取消定时' : `开始定时 · ${dial.value} 分`;
+  }
+
+  function openSleepSheet() {
+    const remaining = sleepRemaining();
+    const total = state.status && state.status.sleepTimerTotalSec;
+    const initial = remaining && total > 0 ? Math.round(total / 60) : (customSleepMinutes() || 30);
+    dial.touched = false;
+    setDialValue(initial, { touched: false });
+    renderQuitSwitch();
+    openSheet(els.sleepSheet);
+  }
+
+  /* ── sleep commands ── */
 
   let sleepNowTimer = 0;
   function resetSleepNowConfirm() {
@@ -1102,25 +1551,32 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   function setLocalSleep(seconds) {
     if (!state.status) state.status = {};
     state.status.sleepTimerRemainingSec = seconds;
+    state.status.sleepTimerTotalSec = seconds;
     state.statusAt = Date.now();
     renderSleep();
   }
 
-  function sleepTimer(minutes) {
-    state.sleepMinutes = minutes;
-    setLocalSleep(minutes * 60);
-    buzz(HAPTIC.ok);
+  function startSleep(minutes) {
+    const value = clamp(Math.round(minutes), 1, 180);
+    setLocalSleep(value * 60);
+    if (!PRESET_MINUTES.includes(value) && state.status) state.status.customSleepMinutes = value;
+    haptic('confirm');
     closeSheets();
-    toast(`${minutes} 分钟后停播${prefs.quitDouyin ? '并退出抖音' : ''}`);
-    sleepCommand({ mode: 'timer', minutes, quitDouyin: prefs.quitDouyin });
+    toast(`${value} 分钟后停播${prefs.quitDouyin ? '并退出抖音' : ''}`);
+    sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin });
   }
 
   function sleepCancel() {
     setLocalSleep(0);
-    buzz(HAPTIC.tap);
+    haptic('tick');
     closeSheets();
     toast('已关闭休眠定时');
     sleepCommand({ mode: 'cancel' });
+  }
+
+  function sleepMain() {
+    if (sleepRemaining() && !dial.touched) sleepCancel();
+    else startSleep(dial.value);
   }
 
   // Two taps guard the irreversible "stop and blank the screen" against a stray thumb.
@@ -1128,13 +1584,13 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     if (!sleepNowTimer) {
       els.sleepNowBtn.classList.add('confirm');
       els.sleepNowLbl.textContent = '再点一次 · 立即停播并关屏';
-      buzz(HAPTIC.edge);
+      haptic('warn');
       sleepNowTimer = setTimeout(resetSleepNowConfirm, 3000);
       return;
     }
     resetSleepNowConfirm();
     setLocalSleep(0);
-    buzz(HAPTIC.heavy);
+    haptic('heavy');
     closeSheets();
     toast('已停播 · 大屏即将关闭');
     sleepCommand({ mode: 'now', quitDouyin: prefs.quitDouyin });
@@ -1147,10 +1603,10 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   /* ── pairing ── */
 
   const PAIR_COPY = {
-    missing: ['尚未配对', '请扫描 Mac 菜单栏「躺刷」中的二维码'],
-    expired: ['配对已失效', '请重新扫描 Mac 菜单栏二维码'],
-    invalid: ['配对码无效', '请核对后重新粘贴，或重新扫描 Mac 菜单栏二维码'],
-    manual: ['重新配对', '扫描 Mac 菜单栏二维码，或在此粘贴配对码'],
+    missing: ['尚未配对', '在 Mac「躺刷」窗口点右上角「配对」扫码'],
+    expired: ['配对已失效', '请在 Mac「躺刷」窗口点「配对」重新扫码'],
+    invalid: ['配对码无效', '请核对后重新粘贴，或在 Mac「躺刷」窗口点「配对」扫码'],
+    manual: ['重新配对', '扫描 Mac「躺刷」窗口里的配对二维码，或在此粘贴配对码'],
   };
 
   function showPair(reason) {
@@ -1161,6 +1617,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     els.pairPaste.hidden = !(navigator.clipboard && typeof navigator.clipboard.readText === 'function');
     abortGesture();
     closeSheets();
+    hideIntro();
     els.pair.classList.add('open');
   }
   function hidePair() {
@@ -1187,15 +1644,11 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   function setToken(token) {
     state.token = token;
     storage.set(TOKEN_KEY, token);
-    const bridge = nativeBridge();
-    if (bridge && typeof bridge.saveToken === 'function') {
-      try { bridge.saveToken(token); } catch { /* ignore bridge write failure */ }
-    }
+    callBridge('saveToken', token);
   }
 
   function applyPairUrlHostIfNative(raw) {
-    const bridge = nativeBridge();
-    if (!bridge) return;
+    if (!nativeBridge()) return;
     const trimmed = String(raw || '').trim();
     if (!/^https?:\/\//i.test(trimmed)) return;
     try {
@@ -1203,16 +1656,14 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
       if (!parsed.hostname) return;
       const port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
       state.baseUrl = `${parsed.protocol}//${parsed.hostname}:${port}`;
-      if (typeof bridge.saveHost === 'function') {
-        try { bridge.saveHost(parsed.hostname, port); } catch { /* ignore */ }
-      }
+      callBridge('saveHost', parsed.hostname, port);
     } catch { /* ignore invalid url */ }
   }
 
   async function submitPair() {
     const raw = els.pairInput.value;
     const token = parseToken(raw);
-    if (!token) { buzz(HAPTIC.error); els.pairInput.focus(); return; }
+    if (!token) { haptic('warn'); els.pairInput.focus(); return; }
     applyPairUrlHostIfNative(raw);
     setToken(token);
     els.pairInput.value = '';
@@ -1220,12 +1671,14 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     state.pairPending = true;
     state.link = 'connecting';
     renderStatus();
+    const sequence = ++audioSequence;
     try {
-      applyStatus(await api('/api/status'));
+      applyStatus(await api('/api/status'), sequence);
       state.pairPending = false;
-      buzz(HAPTIC.ok);
+      haptic('confirm');
       toast('已连接');
       startPolling();
+      maybeShowIntro();
     } catch (err) {
       if (err.kind !== 'auth') { state.pairPending = false; reportFailure(err); startPolling(); }
     }
@@ -1249,31 +1702,37 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   }
 
+  function maybeShowIntro() {
+    if (storage.get(INTRO_KEY) || els.pair.classList.contains('open')) return;
+    storage.set(INTRO_KEY, '1');
+    showIntro();
+  }
+
   /* ── commands ── */
 
   const COMMANDS = {
+    like: () => likeFromDock(),
     comment: toggleComment,
     mute: toggleMute,
-    'sleep-sheet': () => { buzz(HAPTIC.tap); openSheet(els.sleepSheet); },
-    'more-sheet': () => { buzz(HAPTIC.tap); openSheet(els.moreSheet); },
-    'help-sheet': () => { buzz(HAPTIC.tap); openSheet(els.helpSheet); },
+    theme: toggleTheme,
+    'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
+    'more-sheet': () => { haptic('tick'); openSheet(els.moreSheet); },
+    'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
     launch: () => {
-      buzz(HAPTIC.tap);
+      haptic('tick');
+      closeSheets();
       toast('正在大屏拉起抖音…');
       act('launch_douyin').then((data) => { if (data) setTimeout(refreshStatus, 1500); });
     },
-    'sleep-timer': (btn) => sleepTimer(Number(btn.dataset.min)),
-    'sleep-cancel': sleepCancel,
+    'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
+    'sleep-main': sleepMain,
     'sleep-now': sleepNow,
-    'toggle-quit': () => { prefs.quitDouyin = !prefs.quitDouyin; savePrefs(); renderQuitSwitch(); buzz(HAPTIC.tick); },
+    'toggle-quit': () => { prefs.quitDouyin = !prefs.quitDouyin; savePrefs(); renderQuitSwitch(); haptic('tick'); },
     close: closeSheets,
     reconnect: () => {
-      buzz(HAPTIC.tap);
+      haptic('tick');
       closeSheets();
-      const bridge = nativeBridge();
-      if (bridge && typeof bridge.rediscover === 'function') {
-        try { bridge.rediscover(); } catch { /* ignore */ }
-      }
+      callBridge('rediscover');
       if (state.token) {
         state.link = 'connecting';
         renderStatus();
@@ -1293,7 +1752,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
     const target = e.target.closest('[data-cmd],[data-act]');
     if (!target) return;
     if (target.dataset.act) {
-      buzz(HAPTIC.tap);
+      haptic('tick');
       act(target.dataset.act);
       if (target.dataset.label) { toast(target.dataset.label); closeSheets(); }
       return;
@@ -1308,7 +1767,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   let pressed = null;
   const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile,#modePill');
+    const btn = e.target.closest('.key,.chip,.opt,.tile');
     if (btn) { pressed = btn; btn.classList.add('press'); }
   }, true);
   document.addEventListener('pointerup', release, true);
@@ -1380,7 +1839,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
         renderStatus();
       }
       if (!pollTimer) startPolling(true);
-      else pollStatus(true);
+      else refreshStatus(true);
     }
   }
 
@@ -1406,6 +1865,9 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
 
   /* ── boot ── */
 
+  buildRoll(els.railRoll);
+  buildRuler();
+  syncTheme();
   captureTokenFromUrl();
   state.token = storage.get(TOKEN_KEY) || '';
   const bridge = nativeBridge();
@@ -1415,7 +1877,7 @@ body.mode-comment #modePill em{color:var(--indigo-soft);opacity:.75}
   renderQuitSwitch();
   setMode('video');
   renderStatus();
-  if (state.token) startPolling(); else onUnauthorized();
+  if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
   requestWakeLock();
 })();
 </script>

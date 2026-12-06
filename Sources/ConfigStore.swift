@@ -5,8 +5,12 @@ struct AppConfig: Codable, Equatable {
     var port: Int
     var token: String
     var quitDouyinOnSleep: Bool
+    /// Last non-preset sleep duration someone started, offered as the fourth preset on both clients.
+    var customSleepMinutes: Int?
 
     static let defaultPort = 17890
+    static let sleepMinutesRange = 1...180
+    static let presetSleepMinutes = [15, 30, 60]
 }
 
 final class ConfigStore: ObservableObject {
@@ -24,7 +28,8 @@ final class ConfigStore: ObservableObject {
             let initial = AppConfig(
                 port: 0,
                 token: ConfigStore.generateHexToken(),
-                quitDouyinOnSleep: true
+                quitDouyinOnSleep: true,
+                customSleepMinutes: nil
             )
             self.backingConfig = initial
             self.config = initial
@@ -58,6 +63,10 @@ final class ConfigStore: ObservableObject {
         queue.sync { backingConfig.quitDouyinOnSleep }
     }
 
+    var customSleepMinutes: Int? {
+        queue.sync { backingConfig.customSleepMinutes }
+    }
+
     func verifyToken(_ candidate: String?) -> Bool {
         guard let candidate = candidate, !candidate.isEmpty else { return false }
         let expected = token
@@ -67,30 +76,29 @@ final class ConfigStore: ObservableObject {
     @discardableResult
     func resetToken() -> String {
         let newToken = ConfigStore.generateHexToken()
-        let updated: AppConfig = queue.sync {
-            var next = backingConfig
-            next.token = newToken
-            backingConfig = next
-            persistIfNeeded(next)
-            return next
-        }
-        DispatchQueue.main.async {
-            self.config = updated
-        }
+        update { $0.token = newToken }
         return newToken
     }
 
     func setQuitDouyinOnSleep(_ enabled: Bool) {
-        let updated: AppConfig = queue.sync {
-            if backingConfig.quitDouyinOnSleep == enabled {
-                return backingConfig
-            }
+        update { $0.quitDouyinOnSleep = enabled }
+    }
+
+    func setCustomSleepMinutes(_ minutes: Int?) {
+        let normalized = minutes.flatMap { AppConfig.sleepMinutesRange.contains($0) ? $0 : nil }
+        update { $0.customSleepMinutes = normalized }
+    }
+
+    private func update(_ mutate: (inout AppConfig) -> Void) {
+        let updated: AppConfig? = queue.sync {
             var next = backingConfig
-            next.quitDouyinOnSleep = enabled
+            mutate(&next)
+            guard next != backingConfig else { return nil }
             backingConfig = next
             persistIfNeeded(next)
             return next
         }
+        guard let updated else { return }
         DispatchQueue.main.async {
             self.config = updated
         }
@@ -148,6 +156,10 @@ final class ConfigStore: ObservableObject {
                 normalized.token = generateHexToken()
                 dirty = true
             }
+            if let minutes = normalized.customSleepMinutes, !AppConfig.sleepMinutesRange.contains(minutes) {
+                normalized.customSleepMinutes = nil
+                dirty = true
+            }
             if sourceURL == cfgURL {
                 if dirty {
                     writeConfig(normalized, to: cfgURL, directory: dirURL)
@@ -161,7 +173,8 @@ final class ConfigStore: ObservableObject {
         let created = AppConfig(
             port: AppConfig.defaultPort,
             token: generateHexToken(),
-            quitDouyinOnSleep: true
+            quitDouyinOnSleep: true,
+            customSleepMinutes: nil
         )
         if sourceURL == cfgURL {
             writeConfig(created, to: cfgURL, directory: dirURL)
