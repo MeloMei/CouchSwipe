@@ -1,0 +1,704 @@
+package com.melomei.couchswipe;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.util.Log;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+
+public final class MainActivity extends Activity {
+
+    private static final String TAG = "CouchSwipe";
+    private static final String PREFS_NAME = "couchswipe";
+    private static final String KEY_HOST = "host";
+    private static final String KEY_LOCAL_HOST = "local_host";
+    private static final String KEY_PORT = "port";
+    private static final String KEY_TOKEN = "token";
+    private static final int DEFAULT_PORT = 17890;
+
+    private static final String SERVICE_TYPE = "_http._tcp.";
+    private static final int BG_COLOR = 0xFF121318;
+    private static final String LOCAL_ASSET_URL = "file:///android_asset/web/index.html";
+
+    private SharedPreferences prefs;
+    private WebView webView;
+    private boolean pageLoaded = false;
+    private boolean pendingConfigPush = false;
+
+    private NsdManager nsdManager;
+    private WifiManager.MulticastLock multicastLock;
+    private NsdManager.DiscoveryListener discoveryListener;
+    private boolean discoveryActive = false;
+
+    // Stored as Object so class loading stays safe on API < 33/34.
+    private Object backInvokedCallback;
+    private final List<Object> activeInfoCallbacks = new ArrayList<>();
+
+    // Serialized resolve queue for API < 34 fallback.
+    private final Queue<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
+    private boolean resolvingLegacy = false;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG_COLOR);
+        applySystemBarInsets(root);
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(BG_COLOR);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccessFromFileURLs(true);
+        settings.setAllowUniversalAccessFromFileURLs(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                Log.i(TAG, "WebView loaded: " + url);
+                if (pendingConfigPush) {
+                    pendingConfigPush = false;
+                    pushConfigToWebView();
+                }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request != null && request.getUrl() != null) {
+                    String scheme = request.getUrl().getScheme();
+                    if ("file".equals(scheme)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                if (consoleMessage != null) {
+                    Log.d(TAG + "Web", consoleMessage.messageLevel() + " L" + consoleMessage.lineNumber()
+                            + ": " + consoleMessage.message());
+                }
+                return true;
+            }
+        });
+
+        webView.addJavascriptInterface(new RemoteBridge(), "AndroidRemote");
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(root);
+        configureWindow();
+
+        registerBackHandler();
+        webView.loadUrl(LOCAL_ASSET_URL);
+    }
+
+    private void configureWindow() {
+        Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        window.setStatusBarColor(BG_COLOR);
+        window.setNavigationBarColor(BG_COLOR);
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            window.getDecorView();
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
+        }
+    }
+
+    private void applySystemBarInsets(FrameLayout root) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                );
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+    }
+
+    private void registerBackHandler() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            OnBackInvokedCallback callback = this::handleBackAction;
+            backInvokedCallback = callback;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    callback
+            );
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBackAction();
+    }
+
+    private void handleBackAction() {
+        if (webView == null || !pageLoaded) {
+            finish();
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){ return Boolean(window.__handleNativeBack && window.__handleNativeBack()); })()",
+                value -> {
+                    if (!"true".equals(value)) {
+                        finish();
+                    }
+                }
+        );
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
+        startDiscovery();
+    }
+
+    @Override
+    protected void onPause() {
+        stopDiscovery();
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopDiscovery();
+        if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (OnBackInvokedCallback) backInvokedCallback
+                );
+            } catch (Throwable ignored) {
+            }
+            backInvokedCallback = null;
+        }
+        if (webView != null) {
+            webView.removeJavascriptInterface("AndroidRemote");
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    /* ── mDNS discovery ── */
+
+    private void acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifi != null) {
+                    multicastLock = wifi.createMulticastLock("com.melomei.couchswipe.nsd");
+                    multicastLock.setReferenceCounted(false);
+                }
+            }
+            if (multicastLock != null && !multicastLock.isHeld()) {
+                multicastLock.acquire();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to acquire MulticastLock: " + t.getMessage());
+        }
+    }
+
+    private void releaseMulticastLock() {
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) {
+                multicastLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startDiscovery() {
+        if (nsdManager == null || discoveryActive) {
+            return;
+        }
+        acquireMulticastLock();
+
+        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+            @Override
+            public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+                Log.w(TAG, "NSD startDiscoveryFailed code=" + errorCode);
+                discoveryActive = false;
+                releaseMulticastLock();
+            }
+
+            @Override
+            public void onStopDiscoveryFailed(String serviceType, int errorCode) {
+                Log.w(TAG, "NSD stopDiscoveryFailed code=" + errorCode);
+                discoveryActive = false;
+            }
+
+            @Override
+            public void onDiscoveryStarted(String regType) {
+                Log.i(TAG, "NSD discovery started: " + regType);
+            }
+
+            @Override
+            public void onServiceFound(NsdServiceInfo serviceInfo) {
+                if (serviceInfo == null) {
+                    return;
+                }
+                String rawName = serviceInfo.getServiceName();
+                String decodedName = decodeDnsSdName(rawName);
+                if (!matchesTargetService(decodedName)) {
+                    return;
+                }
+                Log.i(TAG, "NSD matched service: " + decodedName);
+                runOnUiThread(() -> resolveMatchedService(serviceInfo));
+            }
+
+            @Override
+            public void onServiceLost(NsdServiceInfo serviceInfo) {
+                if (serviceInfo != null) {
+                    String decoded = decodeDnsSdName(serviceInfo.getServiceName());
+                    if (matchesTargetService(decoded)) {
+                        Log.i(TAG, "NSD service lost: " + decoded);
+                    }
+                }
+            }
+
+            @Override
+            public void onDiscoveryStopped(String serviceType) {
+                Log.i(TAG, "NSD discovery stopped: " + serviceType);
+                discoveryActive = false;
+            }
+        };
+
+        discoveryListener = listener;
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
+            discoveryActive = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "discoverServices threw: " + t.getMessage());
+            discoveryListener = null;
+            discoveryActive = false;
+            releaseMulticastLock();
+        }
+    }
+
+    private void stopDiscovery() {
+        unregisterAllServiceInfoCallbacks();
+        resolveQueue.clear();
+        resolvingLegacy = false;
+
+        if (nsdManager != null && discoveryListener != null) {
+            try {
+                nsdManager.stopServiceDiscovery(discoveryListener);
+            } catch (Throwable ignored) {
+            }
+        }
+        discoveryListener = null;
+        discoveryActive = false;
+        releaseMulticastLock();
+    }
+
+    private void resolveMatchedService(NsdServiceInfo serviceInfo) {
+        if (nsdManager == null || !discoveryActive) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            registerApi34ServiceInfoCallback(serviceInfo);
+        } else {
+            resolveQueue.add(serviceInfo);
+            pumpLegacyResolveQueue();
+        }
+    }
+
+    private void registerApi34ServiceInfoCallback(NsdServiceInfo serviceInfo) {
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
+            @Override
+            public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
+                Log.w(TAG, "NSD ServiceInfoCallback registration failed: " + errorCode);
+            }
+
+            @Override
+            public void onServiceUpdated(NsdServiceInfo resolved) {
+                if (resolved == null) {
+                    return;
+                }
+                InetAddress addr = pickBestAddress(resolved.getHostAddresses());
+                int port = resolved.getPort();
+                if (addr != null && port > 0) {
+                    onDiscoveredEndpoint(addr.getHostAddress(), port);
+                }
+            }
+
+            @Override
+            public void onServiceLost() {
+                Log.i(TAG, "NSD resolved service lost");
+            }
+
+            @Override
+            public void onServiceInfoCallbackUnregistered() {
+            }
+        };
+
+        try {
+            nsdManager.registerServiceInfoCallback(serviceInfo, getMainExecutor(), callback);
+            activeInfoCallbacks.add(callback);
+        } catch (Throwable t) {
+            Log.w(TAG, "registerServiceInfoCallback failed: " + t.getMessage());
+        }
+    }
+
+    private void unregisterAllServiceInfoCallbacks() {
+        if (Build.VERSION.SDK_INT >= 34 && nsdManager != null) {
+            for (Object cb : activeInfoCallbacks) {
+                try {
+                    nsdManager.unregisterServiceInfoCallback((NsdManager.ServiceInfoCallback) cb);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        activeInfoCallbacks.clear();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pumpLegacyResolveQueue() {
+        if (resolvingLegacy || !discoveryActive || nsdManager == null) {
+            return;
+        }
+        NsdServiceInfo next = resolveQueue.poll();
+        if (next == null) {
+            return;
+        }
+        resolvingLegacy = true;
+        try {
+            nsdManager.resolveService(next, new NsdManager.ResolveListener() {
+                @Override
+                public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
+                    Log.w(TAG, "NSD resolveFailed code=" + errorCode);
+                    runOnUiThread(() -> {
+                        resolvingLegacy = false;
+                        pumpLegacyResolveQueue();
+                    });
+                }
+
+                @Override
+                public void onServiceResolved(NsdServiceInfo resolved) {
+                    InetAddress host = resolved != null ? resolved.getHost() : null;
+                    int port = resolved != null ? resolved.getPort() : 0;
+                    runOnUiThread(() -> {
+                        if (host != null && isUsableAddress(host) && port > 0) {
+                            onDiscoveredEndpoint(host.getHostAddress(), port);
+                        }
+                        resolvingLegacy = false;
+                        pumpLegacyResolveQueue();
+                    });
+                }
+            });
+        } catch (Throwable t) {
+            resolvingLegacy = false;
+            Log.w(TAG, "resolveService threw: " + t.getMessage());
+        }
+    }
+
+    private static boolean isUsableAddress(InetAddress addr) {
+        return addr != null
+                && !addr.isLoopbackAddress()
+                && !addr.isLinkLocalAddress()
+                && !addr.isAnyLocalAddress()
+                && !addr.isMulticastAddress();
+    }
+
+    private static InetAddress pickBestAddress(List<InetAddress> addresses) {
+        if (addresses == null || addresses.isEmpty()) {
+            return null;
+        }
+        InetAddress fallback = null;
+        for (InetAddress addr : addresses) {
+            if (!isUsableAddress(addr)) {
+                continue;
+            }
+            if (addr instanceof Inet4Address) {
+                return addr;
+            }
+            if (fallback == null) {
+                fallback = addr;
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean matchesTargetService(String name) {
+        return name.contains("CouchSwipe") || name.contains("躺刷");
+    }
+
+    // Android's mDNS stack can return decimal-escaped UTF-8 sequences like \230\138\150 for CJK names.
+    private static String decodeDnsSdName(String raw) {
+        if (raw == null || raw.indexOf('\\') < 0) {
+            return raw == null ? "" : raw;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length());
+        int i = 0;
+        int n = raw.length();
+        while (i < n) {
+            char c = raw.charAt(i);
+            if (c == '\\' && i + 3 < n
+                    && isAsciiDigit(raw.charAt(i + 1))
+                    && isAsciiDigit(raw.charAt(i + 2))
+                    && isAsciiDigit(raw.charAt(i + 3))) {
+                int val = (raw.charAt(i + 1) - '0') * 100
+                        + (raw.charAt(i + 2) - '0') * 10
+                        + (raw.charAt(i + 3) - '0');
+                if (val <= 255) {
+                    out.write(val);
+                    i += 4;
+                    continue;
+                }
+            }
+            if (c == '\\' && i + 1 < n) {
+                byte[] escaped = String.valueOf(raw.charAt(i + 1)).getBytes(StandardCharsets.UTF_8);
+                out.write(escaped, 0, escaped.length);
+                i += 2;
+                continue;
+            }
+            byte[] bytes = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            out.write(bytes, 0, bytes.length);
+            i++;
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private void onDiscoveredEndpoint(String host, int port) {
+        if (host == null || host.isEmpty() || port <= 0 || port > 65535) {
+            return;
+        }
+        // Strip IPv6 scope id if present, and bracket IPv6 addresses in URLs later.
+        int zoneIdx = host.indexOf('%');
+        String cleanHost = zoneIdx >= 0 ? host.substring(0, zoneIdx) : host;
+
+        String prevHost = prefs.getString(KEY_HOST, "");
+        int prevPort = prefs.getInt(KEY_PORT, DEFAULT_PORT);
+        if (!cleanHost.equals(prevHost) || port != prevPort) {
+            prefs.edit()
+                    .putString(KEY_HOST, cleanHost)
+                    .putInt(KEY_PORT, port)
+                    .apply();
+            Log.i(TAG, "Updated Mac endpoint via NSD: " + cleanHost + ":" + port);
+        } else {
+            Log.i(TAG, "Confirmed Mac endpoint via NSD: " + cleanHost + ":" + port);
+        }
+
+        if (pageLoaded) {
+            pushConfigToWebView();
+        } else {
+            pendingConfigPush = true;
+        }
+    }
+
+    /* ── config & JS bridge ── */
+
+    private String buildConfigJson() {
+        String host = prefs.getString(KEY_HOST, "");
+        String localHost = prefs.getString(KEY_LOCAL_HOST, "");
+        int port = prefs.getInt(KEY_PORT, DEFAULT_PORT);
+        if (port <= 0 || port > 65535) {
+            port = DEFAULT_PORT;
+        }
+        String token = prefs.getString(KEY_TOKEN, "");
+
+        String chosenHost = (host != null && !host.trim().isEmpty())
+                ? host.trim()
+                : (localHost != null ? localHost.trim() : "");
+        String baseUrl = "";
+        if (!chosenHost.isEmpty()) {
+            String urlHost = chosenHost.contains(":") && !chosenHost.startsWith("[")
+                    ? "[" + chosenHost + "]"
+                    : chosenHost;
+            baseUrl = "http://" + urlHost + ":" + port;
+        }
+
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("baseUrl", baseUrl);
+            obj.put("host", chosenHost);
+            obj.put("localHost", localHost == null ? "" : localHost.trim());
+            obj.put("port", port);
+            obj.put("token", token == null ? "" : token.trim());
+        } catch (Throwable ignored) {
+        }
+        return obj.toString();
+    }
+
+    private void pushConfigToWebView() {
+        runOnUiThread(() -> {
+            if (webView == null || !pageLoaded) {
+                pendingConfigPush = true;
+                return;
+            }
+            String jsArg = JSONObject.quote(buildConfigJson());
+            webView.evaluateJavascript(
+                    "window.__applyNativeRemoteConfig && window.__applyNativeRemoteConfig(" + jsArg + ");",
+                    null
+            );
+        });
+    }
+
+    private Vibrator getVibrator() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return vm != null ? vm.getDefaultVibrator() : null;
+        }
+        return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    private final class RemoteBridge {
+
+        @JavascriptInterface
+        public String getConfigJson() {
+            return buildConfigJson();
+        }
+
+        @JavascriptInterface
+        public void saveToken(String token) {
+            if (token == null) {
+                return;
+            }
+            String trimmed = token.trim();
+            if (!trimmed.isEmpty()) {
+                prefs.edit().putString(KEY_TOKEN, trimmed).apply();
+            }
+        }
+
+        @JavascriptInterface
+        public void saveHost(String host, int port) {
+            if (host == null) {
+                return;
+            }
+            String trimmed = host.trim();
+            if (trimmed.isEmpty()) {
+                return;
+            }
+            int validPort = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
+            prefs.edit()
+                    .putString(KEY_HOST, trimmed)
+                    .putInt(KEY_PORT, validPort)
+                    .apply();
+            Log.i(TAG, "Saved manual Mac endpoint: " + trimmed + ":" + validPort);
+        }
+
+        @JavascriptInterface
+        public void vibrate(long ms) {
+            try {
+                Vibrator v = getVibrator();
+                if (v == null || !v.hasVibrator()) {
+                    return;
+                }
+                long duration = Math.max(1L, Math.min(500L, ms));
+                v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void vibratePattern(String csv) {
+            if (csv == null || csv.trim().isEmpty()) {
+                return;
+            }
+            try {
+                Vibrator v = getVibrator();
+                if (v == null || !v.hasVibrator()) {
+                    return;
+                }
+                String[] parts = csv.split(",");
+                // Web Vibration API starts with vibrate duration; Android createWaveform starts with delay.
+                long[] timings = new long[parts.length + 1];
+                timings[0] = 0L;
+                for (int i = 0; i < parts.length; i++) {
+                    long val = Long.parseLong(parts[i].trim());
+                    timings[i + 1] = Math.max(1L, Math.min(500L, val));
+                }
+                v.vibrate(VibrationEffect.createWaveform(timings, -1));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void rediscover() {
+            runOnUiThread(() -> {
+                stopDiscovery();
+                startDiscovery();
+            });
+        }
+    }
+}

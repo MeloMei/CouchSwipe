@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "躺刷",
+  "short_name": "躺刷",
+  "description": "用手机遥控 Mac 大屏上的抖音",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait",
+  "background_color": "#121318",
+  "theme_color": "#121318",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
