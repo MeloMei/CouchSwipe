@@ -81,12 +81,53 @@ private func assertCondition(_ condition: Bool, _ message: String) throws {
     }
 }
 
+private func checkDouyinLaunchEnvironment() throws {
+    let flag = "ELECTRON_RUN_AS_NODE"
+    let initial = ProcessInfo.processInfo.environment
+    try assertCondition(getenv(flag) == nil && initial[flag] == nil, "进程入口应清除 Electron 的 Node 模式")
+    try assertCondition(setenv(flag, "1", 1) == 0, "无法模拟 Electron 调用方")
+    defer { unsetenv(flag) }
+
+    let configuration = DouyinController.douyinLaunchConfiguration()
+    try assertCondition(getenv(flag) == nil && ProcessInfo.processInfo.environment == initial,
+                        "拉起抖音应只清除 ELECTRON_RUN_AS_NODE")
+    try assertCondition(configuration.environment.isEmpty, "启动配置应保留系统默认的 GUI 环境")
+}
+
+private func checkDouyinWindowWait() throws {
+    var pid = 1
+    var exited = false
+    var lookups = 0
+    let stopped: Result<Int, DouyinWindowError> = DouyinController.waitForWindow(
+        of: &pid, until: Date().addingTimeInterval(0.3), isTerminated: { _ in exited },
+        runningApp: { lookups += 1; return nil },
+        findWindow: { _ in exited = true; return nil }
+    )
+    try assertCondition(stopped == .failure(.exited) && lookups == 1 &&
+                        DouyinWindowError.exited.rawValue == "抖音启动后意外退出，请重试",
+                        "抖音在等待窗口时退出，应复查进程并报告启动后退出")
+
+    let handoff = DouyinController.waitForWindow(
+        of: &pid, until: Date().addingTimeInterval(0.3), isTerminated: { $0 == 1 },
+        runningApp: { 2 }, findWindow: { $0 == 2 ? "推荐窗口" : nil }
+    )
+    try assertCondition(handoff == .success("推荐窗口") && pid == 2, "推荐流应使用接替进程的窗口和 PID")
+
+    let timeout: Result<Int, DouyinWindowError> = DouyinController.waitForWindow(
+        of: &pid, until: .distantPast, isTerminated: { _ in false },
+        runningApp: { lookups += 1; return nil }, findWindow: { _ in nil }
+    )
+    try assertCondition(timeout == .failure(.notReady) && lookups == 1, "进程存活但窗口超时，应报告窗口尚未就绪")
+}
+
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
     let server = HttpServer(configStore: configStore, controller: controller, enableBonjour: false)
 
     do {
+        try checkDouyinLaunchEnvironment()
+        try checkDouyinWindowWait()
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -279,6 +320,8 @@ private func runSmokeTestMode() -> Never {
                 "feedClassification": true,
                 "launchDryRunAndReceipt": true,
                 "coldLaunchPendingAndFailure": true,
+                "douyinLaunchEnvironment": true,
+                "windowWaitExitHandoffAndTimeout": true,
                 "actionDryRun": true
             ]
         ])
@@ -536,6 +579,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 // MARK: - Entry Point
 
+// Electron hosts set this for their own helpers. CouchSwipe launches GUI applications.
+unsetenv("ELECTRON_RUN_AS_NODE")
 let arguments = CommandLine.arguments
 if arguments.contains("--check") {
     runCheckMode()

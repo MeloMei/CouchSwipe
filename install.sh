@@ -108,5 +108,5 @@ touch "$APP_DIR"
 echo "安装完成: $APP_DIR"
 
 if [ "$LAUNCH_AFTER_INSTALL" = true ]; then
-  open -g "$APP_DIR"
+  env -u ELECTRON_RUN_AS_NODE open -g "$APP_DIR"
 fi

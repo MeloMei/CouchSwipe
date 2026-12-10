@@ -42,6 +42,11 @@ enum DouyinFeedState: String {
     case recommend, discover, other, unknown
 }
 
+enum DouyinWindowError: String, Error {
+    case exited = "抖音启动后意外退出，请重试"
+    case notReady = "抖音窗口尚未就绪，请重试"
+}
+
 struct DouyinFeedSnapshot {
     var state: DouyinFeedState = .unknown
     var opening = false
@@ -141,7 +146,7 @@ final class DouyinController {
 
     func douyinRunningApp() -> NSRunningApplication? {
         guard !isDryRunSmokeTest else { return nil }
-        return NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID).first
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).first { !$0.isTerminated }
     }
 
     func currentLocalHost() -> String {
@@ -785,11 +790,14 @@ final class DouyinController {
     }
 
     private func hasDouyinWindow(_ app: NSRunningApplication) -> Bool {
-        let pid = app.processIdentifier
-        guard isAccessibilityTrusted() else { return douyinWindowBounds(pid: pid) != nil }
-        let element = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(element, 0.15)
-        return focusedOrFirstWindow(axApp: element) != nil
+        guard isAccessibilityTrusted() else { return douyinWindowBounds(pid: app.processIdentifier) != nil }
+        return douyinWindow(for: app, timeout: 0.15) != nil
+    }
+
+    private func douyinWindow(for app: NSRunningApplication, timeout: Float) -> AXUIElement? {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, timeout)
+        return focusedOrFirstWindow(axApp: element)
     }
 
     @discardableResult
@@ -801,8 +809,9 @@ final class DouyinController {
         if cold {
             (app, error) = openDouyin(until: deadline)
         }
-        if error == nil, let app {
-            (state, error) = enterRecommendation(app: app, windowDeadline: deadline, cold: cold)
+        if error == nil, var target = app {
+            (state, error) = enterRecommendation(app: &target, windowDeadline: deadline, cold: cold)
+            app = target
         }
         let pid = douyinRunningApp()?.processIdentifier
         if pid == nil { state = .notRunning }
@@ -819,12 +828,19 @@ final class DouyinController {
         return ActionOutcome(ok: error == nil, error: error)
     }
 
-    private func openDouyin(until deadline: Date) -> (NSRunningApplication?, String?) {
-        if isDryRunSmokeTest { return (nil, "自检模拟抖音未能启动") }
-        guard isDouyinInstalled() else { return (nil, "未在 /Applications 找到抖音.app") }
+    static func douyinLaunchConfiguration() -> NSWorkspace.OpenConfiguration {
+        // OpenConfiguration.environment adds overrides. Leave the GUI defaults to Launch Services.
+        unsetenv("ELECTRON_RUN_AS_NODE")
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         config.createsNewApplicationInstance = false
+        return config
+    }
+
+    private func openDouyin(until deadline: Date) -> (NSRunningApplication?, String?) {
+        if isDryRunSmokeTest { return (nil, "自检模拟抖音未能启动") }
+        guard isDouyinInstalled() else { return (nil, "未在 /Applications 找到抖音.app") }
+        let config = Self.douyinLaunchConfiguration()
         let done = DispatchSemaphore(value: 0)
         var result: (NSRunningApplication?, String?) = (nil, nil)
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: Self.douyinAppPath), configuration: config) { app, err in
@@ -837,19 +853,47 @@ final class DouyinController {
         return result
     }
 
-    private func enterRecommendation(app: NSRunningApplication, windowDeadline: Date, cold: Bool) -> (DouyinFeedState, String?) {
-        if app.isHidden { app.unhide() }
-        app.activate(options: [.activateAllWindows])
-        guard isAccessibilityTrusted() else { return (.unknown, "请先在 Mac 授予辅助功能权限") }
+    static func waitForWindow<App, Window>(
+        of app: inout App, until deadline: Date?, isTerminated: (App) -> Bool,
+        runningApp: () -> App?, findWindow: (App) -> Window?
+    ) -> Result<Window, DouyinWindowError> {
+        var window = findWindow(app)
+        while true {
+            if isTerminated(app) {
+                guard let liveApp = runningApp() else { return .failure(.exited) }
+                app = liveApp
+                window = findWindow(app)
+            }
+            if let window { return .success(window) }
+            guard let deadline, Date() < deadline else { return .failure(.notReady) }
+            Thread.sleep(forTimeInterval: 0.1)
+            window = findWindow(app)
+        }
+    }
 
+    private func enterRecommendation(app: inout NSRunningApplication, windowDeadline: Date, cold: Bool) -> (DouyinFeedState, String?) {
+        func activate(_ target: NSRunningApplication) {
+            if target.isHidden { target.unhide() }
+            target.activate(options: [.activateAllWindows])
+        }
+        activate(app)
+        guard isAccessibilityTrusted() else { return (.unknown, "请先在 Mac 授予辅助功能权限") }
+        let windowResult = Self.waitForWindow(
+            of: &app, until: cold ? windowDeadline : nil, isTerminated: \.isTerminated,
+            runningApp: {
+                guard let replacement = self.douyinRunningApp() else { return nil }
+                activate(replacement)
+                return replacement
+            },
+            findWindow: { self.douyinWindow(for: $0, timeout: 0.2) }
+        )
+        let window: AXUIElement
+        switch windowResult {
+        case .success(let found): window = found
+        case .failure(let error): return (error == .exited ? .notRunning : .unknown, error.rawValue)
+        }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2)
-        var window = focusedOrFirstWindow(axApp: axApp)
-        while cold && window == nil && !app.isTerminated && Date() < windowDeadline {
-            Thread.sleep(forTimeInterval: 0.1)
-            window = focusedOrFirstWindow(axApp: axApp)
-        }
-        guard let window else { return (.unknown, "抖音窗口尚未就绪，请重试") }
         AXUIElementSetMessagingTimeout(window, 0.2)
         AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
