@@ -489,6 +489,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   <div class="panel">
     <div class="grip"></div>
     <div class="tiles">
+      <button class="tile" id="launchTile" data-cmd="launch">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path id="launchIcon" d="M7 4.5v15l12-7.5z"/></svg>
+        <span id="launchLabel">一键开刷</span>
+      </button>
       <button class="tile" data-act="clear_screen" data-label="已清屏">
         <svg class="i" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M4.5 19.5l15-15"/></svg>清屏
       </button>
@@ -497,9 +501,6 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       </button>
       <button class="tile" data-act="web_fullscreen" data-label="网页全屏">
         <svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 10V8.5h1.5M14.5 8.5H16V10M16 14v1.5h-1.5M9.5 15.5H8V14"/></svg>网页全屏
-      </button>
-      <button class="tile" data-cmd="launch">
-        <svg class="i" viewBox="0 0 24 24"><path d="M13.5 4v10.8a3.3 3.3 0 1 1-3.3-3.3"/><path d="M13.5 4.2c.6 2.4 2.4 3.9 5 4.1"/></svg>打开抖音
       </button>
       <button class="tile" data-cmd="pair">
         <svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>重新配对
@@ -601,6 +602,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     railWell: document.querySelector('#rail .well'), railNum: document.querySelector('#rail .num'), railRoll: $('railRoll'), railStep: $('railStep'),
     dot: $('dot'), conn: $('conn'), sleepPill: $('sleepPill'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
+    launchTile: $('launchTile'), launchIcon: $('launchIcon'), launchLabel: $('launchLabel'),
     sleepSheet: $('sleepSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
@@ -640,6 +642,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     volumeAdjustable: true,
     mode: 'video',      // video | comment
     pairPending: false,
+    watching: false,
   };
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -697,10 +700,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     constructor(kind, data) { super(kind); this.kind = kind; this.data = data; }
   }
 
-  async function api(path, body, externalController) {
+  async function api(path, body, externalController, timeout = REQUEST_TIMEOUT_MS) {
     if (!state.token) { onUnauthorized(); throw new ApiError('auth'); }
     const controller = externalController || new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeout);
     const headers = { 'X-Auth-Token': state.token };
     if (body) headers['Content-Type'] = 'application/json';
     try {
@@ -719,6 +722,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       if (!res.ok || (data && data.ok === false)) throw new ApiError('http', data);
       return data || {};
     } catch (err) {
+      if (externalController && externalController.signal.aborted && externalController !== statusController) {
+        throw new ApiError('cancelled');
+      }
       if (!(err instanceof ApiError)) { setLink('off'); throw new ApiError('network'); }
       throw err;
     } finally {
@@ -746,7 +752,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return api('/api/action', Object.assign({ action }, extra)).then(
       (data) => {
         const sequence = confirmVolume(volumeRevision) ? lastAudioSequence : requestSequence;
-        mergeStatus(data, sequence);
+        mergeStatus(data, requestSequence, sequence);
         return data;
       },
       (err) => {
@@ -809,7 +815,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     renderStatus();
   }
 
-  function mergeStatus(data, audioResponseSequence) {
+  let lastStatusSequence = 0;
+  function mergeStatus(data, sequence, audioResponseSequence = sequence) {
     if (!data || typeof data !== 'object') return;
     const src = data.status && typeof data.status === 'object' ? data.status : data;
     if (pendingVolume === null && audioResponseSequence >= lastAudioSequence) {
@@ -819,21 +826,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       if (typeof src.muted === 'boolean') state.muted = src.muted;
       if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
     }
-    if (state.status) {
-      if (typeof src.sleepTimerRemainingSec === 'number') {
-        state.status.sleepTimerRemainingSec = src.sleepTimerRemainingSec;
-        state.statusAt = Date.now();
-      }
-      if (typeof src.sleepTimerTotalSec === 'number') state.status.sleepTimerTotalSec = src.sleepTimerTotalSec;
-      if ('customSleepMinutes' in src) state.status.customSleepMinutes = src.customSleepMinutes;
+    // A slower heartbeat must not restore the page or opening flag from before the action receipt.
+    if (sequence >= lastStatusSequence) {
+      lastStatusSequence = sequence;
+      state.status = Object.assign(state.status || {}, src);
+      if (typeof src.sleepTimerRemainingSec === 'number') state.statusAt = Date.now();
     }
     renderStatus();
-  }
-
-  function applyStatus(status, audioResponseSequence) {
-    state.status = Object.assign({}, status);
-    state.statusAt = Date.now();
-    mergeStatus(status, audioResponseSequence);
   }
 
   let statusController = null;
@@ -849,7 +848,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const sequence = ++audioSequence;
     try {
       const data = await api('/api/status', undefined, controller);
-      if (statusController === controller) applyStatus(data, sequence);
+      if (statusController === controller) {
+        mergeStatus(data, sequence);
+      }
     } catch { /* reflected by link state */ } finally {
       if (statusController === controller) statusController = null;
     }
@@ -887,15 +888,22 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.muteBtn.classList.toggle('on', state.muted);
     els.muteLbl.textContent = state.muted ? '已静音' : '静音';
 
-    const notRunning = online && s.douyinRunning === false;
+    const opening = state.watching || s.douyinOpening === true;
     let notice = '', tone = '';
     if (state.link === 'off') { notice = OFFLINE_MESSAGE; tone = 'warn'; }
-    else if (notRunning) { notice = '抖音未运行 · 点此打开'; tone = 'action'; }
-    else if (online && s.douyinFrontmost === false) { notice = '抖音不在前台'; }
+    else if (online && opening) { notice = '正在打开并进入推荐流…'; }
+    else if (online && s.douyinRunning === false) { notice = '抖音未运行 · 点此一键开刷'; tone = 'action'; }
+    else if (online && s.douyinFeedState === 'discover') { notice = '抖音在精选页 · 点此切到推荐'; tone = 'action'; }
+    else if (online && s.douyinFeedState === 'other') { notice = '抖音不在推荐流 · 点此切回推荐'; tone = 'action'; }
+    else if (online && s.douyinFrontmost === false) { notice = '抖音不在前台 · 点此切回大屏'; tone = 'action'; }
     els.notice.textContent = notice;
     els.notice.className = tone;
     els.notice.hidden = !notice;
+    els.notice.disabled = tone !== 'action';
     els.notice.dataset.cmd = tone === 'action' ? 'launch' : '';
+    els.launchTile.disabled = opening;
+    els.launchLabel.textContent = opening ? '开刷中…' : s.douyinRunning ? '切回推荐' : '一键开刷';
+    els.launchIcon.setAttribute('d', s.douyinRunning ? 'M9 5l-5 5 5 5M5 10h9a5 5 0 0 1 0 10' : 'M7 4.5v15l12-7.5z');
     if (!gesture.volume) renderRailIdle();
     renderSleep();
   }
@@ -1673,7 +1681,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     renderStatus();
     const sequence = ++audioSequence;
     try {
-      applyStatus(await api('/api/status'), sequence);
+      mergeStatus(await api('/api/status'), sequence);
       state.pairPending = false;
       haptic('confirm');
       toast('已连接');
@@ -1710,6 +1718,57 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   /* ── commands ── */
 
+  async function startWatching() {
+    if (state.watching || state.status?.douyinOpening) return;
+    const requestSequence = ++audioSequence;
+    state.watching = true;
+    haptic('tick');
+    closeSheets();
+    renderStatus();
+    try {
+      // A warm switch can include both renderer readiness and the AXPress confirmation window.
+      const data = await api('/api/action', { action: 'launch_douyin' }, undefined, 9000);
+      mergeStatus(data, ++audioSequence, requestSequence);
+      let result = data.status || {};
+      if (data.pending || result.douyinOpening) {
+        toast('正在打开并切到推荐流…');
+        const deadline = Date.now() + 23000;
+        do {
+          await new Promise((done) => setTimeout(done, 700));
+          if (state.link === 'auth') return;
+          await refreshStatus();
+          if (state.link === 'ok' && state.status?.douyinOpening === false) {
+            result = state.status;
+            break;
+          }
+        } while (Date.now() < deadline);
+        if (state.link !== 'ok' || result.douyinOpening !== false) {
+          haptic('warn');
+          toast('尚未确认进入推荐流，请查看 Mac 状态', 'warn');
+          return;
+        }
+      }
+      if (result.douyinFeedState === 'recommend' && !result.douyinFeedError) {
+        haptic('confirm');
+        toast('已进入推荐流');
+      } else {
+        haptic('warn');
+        toast(result.douyinFeedError || '已打开抖音，请确认是否已进入推荐流', 'warn');
+      }
+    } catch (err) {
+      if (err.data?.status) {
+        mergeStatus(err.data, ++audioSequence, requestSequence);
+        haptic('warn');
+        toast(err.data.status.douyinFeedError || err.data.error || '未能确认进入推荐流', 'warn');
+      } else {
+        reportFailure(err);
+      }
+    } finally {
+      state.watching = false;
+      renderStatus();
+    }
+  }
+
   const COMMANDS = {
     like: () => likeFromDock(),
     comment: toggleComment,
@@ -1718,12 +1777,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
     'more-sheet': () => { haptic('tick'); openSheet(els.moreSheet); },
     'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
-    launch: () => {
-      haptic('tick');
-      closeSheets();
-      toast('正在大屏拉起抖音…');
-      act('launch_douyin').then((data) => { if (data) setTimeout(refreshStatus, 1500); });
-    },
+    launch: startWatching,
     'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
     'sleep-main': sleepMain,
     'sleep-now': sleepNow,

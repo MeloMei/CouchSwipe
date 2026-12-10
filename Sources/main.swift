@@ -132,6 +132,22 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(statusJSON["accessibility"] is Bool, "/api/status 缺少 accessibility")
         try assertCondition(statusJSON["douyinRunning"] is Bool, "/api/status 缺少 douyinRunning")
         try assertCondition(statusJSON["douyinFrontmost"] is Bool, "/api/status 缺少 douyinFrontmost")
+        try assertCondition((statusJSON["douyinFeedState"] as? String).flatMap(DouyinFeedState.init(rawValue:)) != nil, "/api/status 推荐流状态无效")
+        try assertCondition(statusJSON["douyinOpening"] as? Bool == false, "初始开刷状态应为 false")
+        try assertCondition(statusJSON["douyinFeedError"] is NSNull, "初始开刷错误应为 null")
+        let feedCases: [(String?, Bool, DouyinFeedState)] = [
+            ("https://www.douyin.com/?recommend=1", false, .recommend),
+            ("https://www.douyin.com/?recommend=1&from_nav=1", false, .recommend),
+            ("https://www.douyin.com/jingxuan", false, .discover),
+            ("https://www.douyin.com/follow", false, .other),
+            ("https://www.douyin.com/?recommend=10", false, .other),
+            ("about:blank", false, .unknown), (nil, false, .unknown),
+            ("https://www.douyin.com/", true, .recommend)
+        ]
+        for (url, hasSlideList, expected) in feedCases {
+            try assertCondition(DouyinController.classifyFeedState(urlString: url, hasSlideList: hasSlideList) == expected,
+                                "页面分类错误：\(url ?? "nil")，应为 \(expected.rawValue)")
+        }
         try assertCondition(statusJSON["volumeAdjustable"] is Bool, "/api/status 缺少 volumeAdjustable")
         try assertCondition((statusJSON["sleepTimerRemainingSec"] as? Int) == 0, "初始 sleepTimerRemainingSec 应为 0")
         try assertCondition((statusJSON["sleepTimerTotalSec"] as? Int) == 0, "初始 sleepTimerTotalSec 应为 0")
@@ -223,6 +239,28 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(actResp.statusCode == 200 && (actResp.json?["ok"] as? Bool) == true, "POST /api/action dry-run 失败")
         try assertCondition(controller.remoteActivity().actionLabel == "上滑 · 下一条", "/api/action 应记录动作回执")
 
+        for action in ["launch_douyin", "start_watching"] {
+            let launch = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
+                                             headers: ["X-Auth-Token": token], bodyObject: ["action": action])
+            try assertCondition(launch.statusCode == 200 && launch.json?["ok"] as? Bool == true, "\(action) dry-run 失败")
+            let accepted = launch.json?["status"] as? [String: Any]
+            try assertCondition(launch.json?["pending"] as? Bool == true && accepted?["douyinOpening"] as? Bool == true,
+                                "冷启动应先返回进行中的回执")
+            try assertCondition(accepted?["douyinFeedError"] is NSNull, "重试时应清除上次错误")
+            let deadline = Date().addingTimeInterval(2)
+            var finished: [String: Any] = [:]
+            repeat {
+                let poll = try performSyncHTTP(url: URL(string: "\(base)/api/status")!, headers: ["X-Auth-Token": token])
+                finished = poll.json ?? [:]
+                if finished["douyinOpening"] as? Bool == false { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            } while Date() < deadline
+            try assertCondition(finished["douyinOpening"] as? Bool == false &&
+                                finished["douyinFeedState"] as? String == DouyinFeedState.notRunning.rawValue &&
+                                finished["douyinFeedError"] as? String == "自检模拟抖音未能启动", "模拟启动失败应回传真实状态和原因")
+            try assertCondition(controller.remoteActivity().actionLabel == "一键开刷", "\(action) 应记录开刷回执")
+        }
+
         printJSON([
             "ok": true,
             "boundPort": port,
@@ -237,6 +275,10 @@ private func runSmokeTestMode() -> Never {
                 "statusReportsSleepTotalAndCustom": true,
                 "remoteHeartbeatAndReceipt": true,
                 "staticWebRoutes200": true,
+                "feedStatusFields": true,
+                "feedClassification": true,
+                "launchDryRunAndReceipt": true,
+                "coldLaunchPendingAndFailure": true,
                 "actionDryRun": true
             ]
         ])
