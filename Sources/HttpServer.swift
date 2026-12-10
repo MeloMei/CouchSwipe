@@ -291,7 +291,7 @@ final class HttpServer {
                     return
                 }
                 let outcome = controller.handleAction(payload: payload)
-                let status = controller.statusDictionary(boundPort: boundPort)
+                let status = controller.statusDictionary(boundPort: boundPort, pendingFeed: outcome.pendingFeed)
                 if outcome.ok, let label = HttpServer.actionReceipt(payload: payload, status: status) {
                     controller.recordRemoteAction(label)
                 }
@@ -299,6 +299,7 @@ final class HttpServer {
                     "ok": outcome.ok,
                     "status": status
                 ]
+                if outcome.pending { response["pending"] = true }
                 if let err = outcome.error {
                     response["error"] = err
                 }
@@ -357,7 +358,7 @@ final class HttpServer {
         case "speed_down": return "2.0× 倍速"
         case "speed_up": return "恢复 1.0×"
         case "scroll": return "滚动评论"
-        case "launch_douyin": return "打开抖音"
+        case "launch_douyin", "start_watching": return "一键开刷"
         case "mute_toggle":
             return (status["muted"] as? Bool) == true ? "静音" : "取消静音"
         case "volume_set", "volume_step", "volume_up", "volume_down":

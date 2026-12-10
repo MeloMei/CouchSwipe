@@ -37,9 +37,32 @@ struct DisplaySummary {
     }
 }
 
+enum DouyinFeedState: String {
+    case notRunning = "not_running"
+    case recommend, discover, other, unknown
+}
+
+enum DouyinWindowError: String, Error {
+    case exited = "抖音启动后意外退出，请重试"
+    case notReady = "抖音窗口尚未就绪，请重试"
+}
+
+struct DouyinFeedSnapshot {
+    var state: DouyinFeedState = .unknown
+    var opening = false
+    var error: String?
+
+    var fields: [String: Any] {
+        ["douyinFeedState": state.rawValue, "douyinOpening": opening, "douyinFeedError": error as Any? ?? NSNull()]
+    }
+}
+
 struct ActionOutcome {
     let ok: Bool
     let error: String?
+    // The receipt describes the instant the request was accepted, even if the worker has since finished.
+    var pendingFeed: DouyinFeedSnapshot? = nil
+    var pending: Bool { pendingFeed != nil }
 }
 
 /// What the phone last did, read by the Mac window for its connection light and action receipt.
@@ -87,6 +110,14 @@ final class DouyinController {
     private var audioRefreshPending = false
     private let audioQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
 
+    private let feedQueue = DispatchQueue(label: "com.melomei.couchswipe.feed", qos: .userInitiated)
+    private var enhancedPID: pid_t? // Only accessed on feedQueue.
+    private var feed = DouyinFeedSnapshot()
+    private var feedPID: pid_t?
+    private var feedUpdatedAt = Date.distantPast
+    private var feedRefreshPending = false
+    private var launchGeneration: UInt64 = 0
+
     var onStateDidChange: (() -> Void)?
 
     init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false) {
@@ -114,7 +145,8 @@ final class DouyinController {
     }
 
     func douyinRunningApp() -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID).first
+        guard !isDryRunSmokeTest else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).first { !$0.isTerminated }
     }
 
     func currentLocalHost() -> String {
@@ -324,9 +356,13 @@ final class DouyinController {
         return remaining > 0 ? (remaining, sleepTotalSec) : (0, 0)
     }
 
-    func statusDictionary(boundPort: Int? = nil, forceAudioRefresh: Bool = false) -> [String: Any] {
+    func statusDictionary(boundPort: Int? = nil, forceAudioRefresh: Bool = false, pendingFeed: DouyinFeedSnapshot? = nil) -> [String: Any] {
         let app = douyinRunningApp()
-        let audio = currentAudioState(forceRefresh: forceAudioRefresh)
+        let audio = pendingFeed == nil ? currentAudioState(forceRefresh: forceAudioRefresh) : cachedAudioStateNonBlocking()
+        let trusted = isAccessibilityTrusted()
+        let pid = app?.processIdentifier
+        refreshFeedStateAsync(for: pid, trusted: trusted)
+        let snapshot = pendingFeed ?? cachedFeedStateNonBlocking(for: pid, trusted: trusted)
         let quitOnSleep = configStore.quitDouyinOnSleep
         let effectivePort = boundPort ?? configStore.port
         let sleep = sleepTimerSnapshot()
@@ -334,7 +370,7 @@ final class DouyinController {
 
         var dict: [String: Any] = [
             "ok": true,
-            "accessibility": isAccessibilityTrusted(),
+            "accessibility": trusted,
             "douyinRunning": app != nil,
             "douyinFrontmost": app?.isActive ?? false,
             "muted": audio.muted,
@@ -353,15 +389,23 @@ final class DouyinController {
         } else {
             dict["volume"] = NSNull()
         }
+        dict.merge(snapshot.fields) { _, new in new }
         return dict
     }
 
     func checkReportDictionary() -> [String: Any] {
         let audio = currentAudioState(forceRefresh: true)
+        let pid = douyinRunningApp()?.processIdentifier
+        let trusted = isAccessibilityTrusted()
+        let snapshot = feedQueue.sync {
+            var snapshot = cachedFeedStateNonBlocking(for: pid, trusted: trusted)
+            snapshot.state = probeFeedState(pid: pid, trusted: trusted)
+            return snapshot
+        }
         var dict: [String: Any] = [
-            "accessibility": isAccessibilityTrusted(),
+            "accessibility": trusted,
             "douyinInstalled": isDouyinInstalled(),
-            "douyinRunning": douyinRunningApp() != nil,
+            "douyinRunning": pid != nil,
             "displays": listDisplays().map { $0.toDictionary() },
             "audioDevice": audio.audioDevice,
             "muted": audio.muted,
@@ -375,6 +419,7 @@ final class DouyinController {
         } else {
             dict["volume"] = NSNull()
         }
+        dict.merge(snapshot.fields) { _, new in new }
         return dict
     }
 
@@ -385,9 +430,11 @@ final class DouyinController {
             return ActionOutcome(ok: false, error: "缺少 action 参数")
         }
 
-        if isDryRunSmokeTest {
-            return ActionOutcome(ok: true, error: nil)
+        if action == "launch_douyin" || action == "start_watching" {
+            actionQueue.async { self.releaseSpeedHoldIfNeededLocked() }
+            return startWatching()
         }
+        if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
 
         return actionQueue.sync {
             if action != "speed_down" && action != "speed_up" {
@@ -395,8 +442,6 @@ final class DouyinController {
             }
 
             switch action {
-            case "launch_douyin":
-                return performLaunchDouyinLocked()
             case "next":
                 return sendDouyinKeystrokeLocked(125)
             case "prev":
@@ -651,7 +696,7 @@ final class DouyinController {
             return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权"
         }
         guard let app = douyinRunningApp() else {
-            return "抖音未运行，请先点「打开抖音」"
+            return "抖音未运行，请先点「一键开刷」"
         }
 
         if app.isHidden {
@@ -674,73 +719,343 @@ final class DouyinController {
         return nil
     }
 
-    private func performLaunchDouyinLocked() -> ActionOutcome {
-        guard isDouyinInstalled() else {
-            return ActionOutcome(ok: false, error: "未在 /Applications 找到抖音.app")
+    static func classifyFeedState(urlString: String?, hasSlideList: Bool = false) -> DouyinFeedState {
+        if hasSlideList { return .recommend }
+        guard let urlString, let url = URLComponents(string: urlString),
+              ["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false else {
+            return .unknown
         }
+        if url.queryItems?.contains(where: { $0.name == "recommend" && $0.value == "1" }) == true {
+            return .recommend
+        }
+        return url.path.contains("/jingxuan") ? .discover : .other
+    }
 
-        if let existing = douyinRunningApp() {
-            if existing.isHidden { existing.unhide() }
-            let axApp = AXUIElementCreateApplication(existing.processIdentifier)
-            AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            raiseMainWindow(axApp: axApp)
-            existing.activate(options: [.activateAllWindows])
-            if isAccessibilityTrusted() {
-                moveDouyinWindowToExternalDisplayIfPresent(pid: existing.processIdentifier)
+    func cachedFeedStateNonBlocking(for pid: pid_t?, trusted: Bool) -> DouyinFeedSnapshot {
+        stateLock.withLock {
+            var snapshot = feed
+            if pid != feedPID { snapshot.error = nil }
+            if pid == nil { snapshot.state = .notRunning }
+            else if pid != feedPID || !trusted { snapshot.state = .unknown }
+            return snapshot
+        }
+    }
+
+    func refreshFeedStateAsync(for pid: pid_t?, trusted: Bool) {
+        guard !isDryRunSmokeTest else { return }
+        let generation: UInt64? = stateLock.withLock {
+            guard !feed.opening, !feedRefreshPending,
+                  feedPID != pid || Date().timeIntervalSince(feedUpdatedAt) >= 2 else { return nil }
+            feedRefreshPending = true
+            return launchGeneration
+        }
+        guard let generation else { return }
+        feedQueue.async {
+            let state = self.probeFeedState(pid: pid, trusted: trusted)
+            let changed = self.stateLock.withLock {
+                self.feedRefreshPending = false
+                guard self.launchGeneration == generation else { return false }
+                let changed = self.feed.state != state || self.feedPID != pid
+                if self.feedPID != pid || (state == .recommend && self.feed.state != .recommend) { self.feed.error = nil }
+                self.feed.state = state
+                self.feedPID = pid
+                self.feedUpdatedAt = Date()
+                return changed
             }
-            notifyStateChanged()
-            return ActionOutcome(ok: true, error: nil)
+            if changed { self.notifyStateChanged() }
         }
+    }
 
-        let appURL = URL(fileURLWithPath: DouyinController.douyinAppPath)
+    private func startWatching() -> ActionOutcome {
+        let app = douyinRunningApp()
+        let pid = app?.processIdentifier
+        let (accepted, generation): (DouyinFeedSnapshot, UInt64?) = stateLock.withLock {
+            guard !feed.opening else { return (feed, nil) }
+            launchGeneration &+= 1
+            if pid == nil { feed.state = .notRunning }
+            else if pid != feedPID { feed.state = .unknown }
+            feedPID = pid
+            feed.opening = true
+            feed.error = nil
+            return (feed, launchGeneration)
+        }
+        guard let generation else { return ActionOutcome(ok: true, error: nil, pendingFeed: accepted) }
+        notifyStateChanged()
+
+        if let app, hasDouyinWindow(app) {
+            return feedQueue.sync { finishWatching(app: app, generation: generation, cold: false) }
+        }
+        feedQueue.async { self.finishWatching(app: app, generation: generation, cold: true) }
+        return ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
+    }
+
+    private func hasDouyinWindow(_ app: NSRunningApplication) -> Bool {
+        guard isAccessibilityTrusted() else { return douyinWindowBounds(pid: app.processIdentifier) != nil }
+        return douyinWindow(for: app, timeout: 0.15) != nil
+    }
+
+    private func douyinWindow(for app: NSRunningApplication, timeout: Float) -> AXUIElement? {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, timeout)
+        return focusedOrFirstWindow(axApp: element)
+    }
+
+    @discardableResult
+    private func finishWatching(app: NSRunningApplication?, generation: UInt64, cold: Bool) -> ActionOutcome {
+        let deadline = Date().addingTimeInterval(10)
+        var app = app
+        var state = DouyinFeedState.unknown
+        var error: String?
+        if cold {
+            (app, error) = openDouyin(until: deadline)
+        }
+        if error == nil, var target = app {
+            (state, error) = enterRecommendation(app: &target, windowDeadline: deadline, cold: cold)
+            app = target
+        }
+        let pid = douyinRunningApp()?.processIdentifier
+        if pid == nil { state = .notRunning }
+        else if pid != app?.processIdentifier { state = .unknown }
+        if state != .recommend && error == nil { error = "未能确认推荐流，请重试" }
+
+        stateLock.withLock {
+            guard generation == launchGeneration else { return }
+            feed = DouyinFeedSnapshot(state: state, opening: false, error: error)
+            feedPID = pid
+            feedUpdatedAt = Date()
+        }
+        notifyStateChanged()
+        return ActionOutcome(ok: error == nil, error: error)
+    }
+
+    static func douyinLaunchConfiguration() -> NSWorkspace.OpenConfiguration {
+        // OpenConfiguration.environment adds overrides. Leave the GUI defaults to Launch Services.
+        unsetenv("ELECTRON_RUN_AS_NODE")
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         config.createsNewApplicationInstance = false
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var launchedApp: NSRunningApplication?
-        var openError: Error?
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { app, err in
-            launchedApp = app
-            openError = err
-            semaphore.signal()
-        }
-        _ = semaphore.wait(timeout: .now() + 5.0)
-
-        if let err = openError {
-            return ActionOutcome(ok: false, error: "启动抖音失败: \(err.localizedDescription)")
-        }
-
-        let deadline = Date().addingTimeInterval(3.5)
-        var targetPID = launchedApp?.processIdentifier ?? 0
-        while Date() < deadline {
-            if targetPID == 0, let running = douyinRunningApp() {
-                targetPID = running.processIdentifier
-            }
-            if targetPID != 0, douyinWindowBounds(pid: targetPID) != nil {
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.12)
-        }
-
-        if targetPID != 0 && isAccessibilityTrusted() {
-            moveDouyinWindowToExternalDisplayIfPresent(pid: targetPID)
-        }
-        notifyStateChanged()
-        return ActionOutcome(ok: true, error: nil)
+        return config
     }
 
-    private func moveDouyinWindowToExternalDisplayIfPresent(pid: pid_t) {
-        let displays = listDisplays()
-        guard let external = displays.first(where: { !$0.builtin }) else {
-            return
+    private func openDouyin(until deadline: Date) -> (NSRunningApplication?, String?) {
+        if isDryRunSmokeTest { return (nil, "自检模拟抖音未能启动") }
+        guard isDouyinInstalled() else { return (nil, "未在 /Applications 找到抖音.app") }
+        let config = Self.douyinLaunchConfiguration()
+        let done = DispatchSemaphore(value: 0)
+        var result: (NSRunningApplication?, String?) = (nil, nil)
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: Self.douyinAppPath), configuration: config) { app, err in
+            result = (app, err?.localizedDescription)
+            done.signal()
         }
-        let targetRect = externalQuartzWorkArea(display: external)
-        let axApp = AXUIElementCreateApplication(pid)
-        guard let window = focusedOrFirstWindow(axApp: axApp) else {
-            return
+        guard done.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success else {
+            return (nil, "未能及时打开抖音，请重试")
+        }
+        return result
+    }
+
+    static func waitForWindow<App, Window>(
+        of app: inout App, until deadline: Date?, isTerminated: (App) -> Bool,
+        runningApp: () -> App?, findWindow: (App) -> Window?
+    ) -> Result<Window, DouyinWindowError> {
+        var window = findWindow(app)
+        while true {
+            if isTerminated(app) {
+                guard let liveApp = runningApp() else { return .failure(.exited) }
+                app = liveApp
+                window = findWindow(app)
+            }
+            if let window { return .success(window) }
+            guard let deadline, Date() < deadline else { return .failure(.notReady) }
+            Thread.sleep(forTimeInterval: 0.1)
+            window = findWindow(app)
+        }
+    }
+
+    private func enterRecommendation(app: inout NSRunningApplication, windowDeadline: Date, cold: Bool) -> (DouyinFeedState, String?) {
+        func activate(_ target: NSRunningApplication) {
+            if target.isHidden { target.unhide() }
+            target.activate(options: [.activateAllWindows])
+        }
+        activate(app)
+        guard isAccessibilityTrusted() else { return (.unknown, "请先在 Mac 授予辅助功能权限") }
+        let windowResult = Self.waitForWindow(
+            of: &app, until: cold ? windowDeadline : nil, isTerminated: \.isTerminated,
+            runningApp: {
+                guard let replacement = self.douyinRunningApp() else { return nil }
+                activate(replacement)
+                return replacement
+            },
+            findWindow: { self.douyinWindow(for: $0, timeout: 0.2) }
+        )
+        let window: AXUIElement
+        switch windowResult {
+        case .success(let found): window = found
+        case .failure(let error): return (error == .exited ? .notRunning : .unknown, error.rawValue)
+        }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.2)
+        AXUIElementSetMessagingTimeout(window, 0.2)
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        let target = moveDouyinWindowToExternalDisplayIfPresent(window: window)
+        let result = switchToRecommendation(app: app, axApp: axApp, window: window, cold: cold)
+        guard result.0 == .recommend else { return result }
+
+        // A fullscreen window can reject a move even though its feed is ready.
+        let deadline = Date().addingTimeInterval(0.4)
+        repeat {
+            if app.isActive && (target.map { windowIsOnDisplay(window, bounds: $0) } ?? true) {
+                return (.recommend, nil)
+            }
+            Thread.sleep(forTimeInterval: 0.06)
+        } while Date() < deadline
+        return (.recommend, app.isActive ? "推荐流已就绪，未能确认窗口在大屏" : "推荐流已就绪，未能唤起抖音到前台")
+    }
+
+    private func switchToRecommendation(app: NSRunningApplication, axApp: AXUIElement, window: AXUIElement,
+                                        cold: Bool) -> (DouyinFeedState, String?) {
+        configureElectron(axApp, pid: app.processIdentifier)
+        var retriedAccessibility = false
+        func currentPage(until deadline: Date) -> AXUIElement? {
+            let page = businessWebArea(in: window, until: deadline)
+            if page == nil && !retriedAccessibility {
+                configureElectron(axApp, pid: app.processIdentifier, force: true)
+                retriedAccessibility = true
+            }
+            return page
         }
 
+        var state = DouyinFeedState.unknown
+        let deadline = Date().addingTimeInterval(cold ? 8 : 1.2)
+        repeat {
+            if app.isTerminated { return (.notRunning, "抖音已退出") }
+            let page = currentPage(until: deadline)
+            state = page.map { pageState($0, until: deadline) } ?? .unknown
+            if state == .recommend { return (state, nil) }
+            if let page, state != .unknown, let link = recommendationLink(in: page, until: deadline) {
+                guard AXUIElementPerformAction(link, kAXPressAction as CFString) == .success else {
+                    return (state, "未能点击「推荐」，请重试")
+                }
+                let confirmationDeadline = Date().addingTimeInterval(cold ? 3 : 2.5)
+                repeat {
+                    if app.isTerminated { return (.notRunning, "抖音已退出") }
+                    state = currentPage(until: confirmationDeadline).map { pageState($0, until: confirmationDeadline) } ?? .unknown
+                    if state == .recommend { return (state, nil) }
+                    Thread.sleep(forTimeInterval: 0.1)
+                } while Date() < confirmationDeadline
+                return (state, "已点击「推荐」，但未能确认进入推荐流")
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return (state, state == .unknown ? "未能读取抖音页面，请重试" : "找不到「推荐」入口，请手动切换")
+    }
+
+    private func configureElectron(_ app: AXUIElement, pid: pid_t, force: Bool = false) {
+        guard force || enhancedPID != pid else { return }
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        // Douyin 8.8.1 exposes its Electron DOM even when this setter returns kAXErrorNotImplemented.
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        enhancedPID = pid
+    }
+
+    private func probeFeedState(pid: pid_t?, trusted: Bool) -> DouyinFeedState {
+        guard let pid else {
+            enhancedPID = nil
+            return .notRunning
+        }
+        guard trusted else { return .unknown }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        configureElectron(app, pid: pid)
+        guard let window = focusedOrFirstWindow(axApp: app) else { return .unknown }
+        let deadline = Date().addingTimeInterval(0.35)
+        guard let page = businessWebArea(in: window, until: deadline) else {
+            configureElectron(app, pid: pid, force: true)
+            return .unknown
+        }
+        return pageState(page, until: deadline)
+    }
+
+    private func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private func urlString(of element: AXUIElement) -> String? {
+        let value = attribute(kAXURLAttribute, of: element)
+        return (value as? URL)?.absoluteString ?? value as? String
+    }
+
+    private enum AXVisit { case match, children, skip }
+
+    // Limit both traversal and allocation even when the Electron document contains thousands of nodes.
+    private func findElement(in root: AXUIElement, limit: Int, until deadline: Date,
+                             visit: (AXUIElement) -> AXVisit) -> AXUIElement? {
+        var queue = [root]
+        var index = 0
+        while index < queue.count && Date() < deadline {
+            let element = queue[index]
+            index += 1
+            AXUIElementSetMessagingTimeout(element, 0.15)
+            switch visit(element) {
+            case .match: return element
+            case .skip: continue
+            case .children:
+                var values: CFArray?
+                if queue.count < limit,
+                   AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, 0, limit - queue.count, &values) == .success,
+                   let children = values as? [AXUIElement] {
+                    queue.append(contentsOf: children)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func businessWebArea(in window: AXUIElement, until deadline: Date) -> AXUIElement? {
+        findElement(in: window, limit: 72, until: deadline) { node in
+            guard attribute(kAXRoleAttribute, of: node) as? String == "AXWebArea" else { return .children }
+            return Self.classifyFeedState(urlString: urlString(of: node)) == .unknown ? .skip : .match
+        }
+    }
+
+    private func pageState(_ page: AXUIElement, until deadline: Date) -> DouyinFeedState {
+        let url = urlString(of: page)
+        let state = Self.classifyFeedState(urlString: url)
+        guard state == .other || state == .discover else { return state }
+        let slideList = findElement(in: page, limit: 48, until: deadline) { node in
+            switch attribute("AXDOMIdentifier", of: node) as? String {
+            case "slidelist", "recommend-slidelist": return .match
+            case "douyin-navigation": return .skip
+            default: return .children
+            }
+        }
+        return Self.classifyFeedState(urlString: url, hasSlideList: slideList != nil)
+    }
+
+    private func recommendationLink(in page: AXUIElement, until deadline: Date) -> AXUIElement? {
+        guard let navigation = findElement(in: page, limit: 100, until: deadline, visit: { node in
+            attribute("AXDOMIdentifier", of: node) as? String == "douyin-navigation" ? .match : .children
+        }) else { return nil }
+
+        return findElement(in: navigation, limit: 180, until: deadline) { node in
+            guard attribute(kAXRoleAttribute, of: node) as? String == "AXLink" else { return .children }
+            if attribute(kAXDescriptionAttribute, of: node) as? String == "推荐" ||
+                Self.classifyFeedState(urlString: urlString(of: node)) == .recommend { return .match }
+            if let parent = attribute(kAXParentAttribute, of: node), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                let classes = attribute("AXDOMClassList", of: parent as! AXUIElement) as? [String]
+                if classes?.contains("tab-recommend") == true { return .match }
+            }
+            return .skip
+        }
+    }
+
+    private func moveDouyinWindowToExternalDisplayIfPresent(window: AXUIElement) -> CGRect? {
+        let displays = listDisplays()
+        guard let external = displays.first(where: { !$0.builtin }) else { return nil }
+        let targetRect = externalQuartzWorkArea(display: external)
         var origin = CGPoint(x: targetRect.origin.x, y: targetRect.origin.y)
         var size = CGSize(width: targetRect.size.width, height: targetRect.size.height)
 
@@ -754,6 +1069,18 @@ final class DouyinController {
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
         }
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        return CGDisplayBounds(external.id)
+    }
+
+    private func windowIsOnDisplay(_ window: AXUIElement, bounds: CGRect) -> Bool {
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard let origin = attribute(kAXPositionAttribute, of: window), CFGetTypeID(origin) == AXValueGetTypeID(),
+              let dimensions = attribute(kAXSizeAttribute, of: window), CFGetTypeID(dimensions) == AXValueGetTypeID(),
+              AXValueGetValue(origin as! AXValue, .cgPoint, &position),
+              AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return false }
+        let frame = CGRect(origin: position, size: size)
+        return bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
     private func externalQuartzWorkArea(display: DisplaySummary) -> CGRect {

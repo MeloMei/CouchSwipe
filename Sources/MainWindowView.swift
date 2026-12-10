@@ -14,8 +14,9 @@ struct ActionReceipt: Equatable {
 final class MainWindowViewModel: ObservableObject {
     @Published var accessibilityTrusted = false
     @Published var douyinRunning = false
-    @Published var launchingDouyin = false
-    @Published var douyinLaunchError: String?
+    @Published var douyinFeedState = DouyinFeedState.unknown
+    @Published var douyinOpening = false
+    @Published var douyinFeedError: String?
     @Published var audioDevice = "默认音频"
     @Published var volume: Int?
     @Published var muted = false
@@ -123,10 +124,13 @@ final class MainWindowViewModel: ObservableObject {
         let audio = controller.cachedAudioStateNonBlocking()
 
         accessibilityTrusted = controller.isAccessibilityTrusted()
-        douyinRunning = controller.douyinRunningApp() != nil
-        if douyinRunning {
-            douyinLaunchError = nil
-        }
+        let pid = controller.douyinRunningApp()?.processIdentifier
+        douyinRunning = pid != nil
+        let feed = controller.cachedFeedStateNonBlocking(for: pid, trusted: accessibilityTrusted)
+        douyinFeedState = feed.state
+        douyinOpening = feed.opening
+        douyinFeedError = feed.error
+        controller.refreshFeedStateAsync(for: pid, trusted: accessibilityTrusted)
         lanIP = controller.currentLANIPv4()
         localHost = controller.currentLocalHost()
         audioDevice = audio.audioDevice
@@ -175,23 +179,12 @@ final class MainWindowViewModel: ObservableObject {
         controller.openAccessibilitySettings()
     }
 
-    func recheckPermissions() {
-        refreshSnapshot(refreshAudioInBackground: true)
-    }
-
     func openDouyin() {
-        guard !launchingDouyin else { return }
-        launchingDouyin = true
-        douyinLaunchError = nil
-        let controller = controller
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let outcome = controller.handleAction(payload: ["action": "launch_douyin"])
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.launchingDouyin = false
-                self.douyinLaunchError = outcome.error
-                self.refreshSnapshot(refreshAudioInBackground: false)
-            }
+        guard !douyinOpening else { return }
+        douyinOpening = true
+        douyinFeedError = nil
+        DispatchQueue.global(qos: .userInitiated).async { [controller] in
+            _ = controller.handleAction(payload: ["action": "launch_douyin"])
         }
     }
 
@@ -646,16 +639,28 @@ private struct StatusCard: View {
 
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(viewModel.douyinRunning ? palette.online : palette.ink3.opacity(0.6))
+                        .fill(douyinPresentation.dot)
                         .frame(width: 7, height: 7)
                         .frame(width: 14)
-                    Text(viewModel.douyinRunning ? "抖音 · 运行中" : "抖音未运行")
+                    Text(douyinPresentation.status)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(viewModel.douyinRunning ? palette.ink : palette.ink2)
                     Spacer(minLength: 8)
-                    douyinTrailing
+                    Button(douyinPresentation.action, action: viewModel.openDouyin)
+                        .buttonStyle(PillButtonStyle(kind: douyinPresentation.style, height: 24, fontSize: 11.5))
+                        .disabled(viewModel.douyinOpening)
                 }
                 .frame(height: 24)
+
+                if let error = viewModel.douyinFeedError {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.danger)
+                        .lineLimit(1)
+                        .help(error)
+                        .padding(.leading, 22)
+                        .padding(.top, 5)
+                }
 
                 if !viewModel.accessibilityTrusted {
                     accessibilityRow
@@ -683,27 +688,25 @@ private struct StatusCard: View {
                 .background(palette.control, in: Capsule())
                 .id(receipt.label)
                 .transition(Motion.swap(reduceMotion))
+            } else if !viewModel.phoneConnected {
+                Button(action: viewModel.showPairing) {
+                    Label("扫码连接", systemImage: "qrcode")
+                }
+                .buttonStyle(PillButtonStyle(kind: .quiet, height: 22, fontSize: 11.5))
+                .transition(Motion.swap(reduceMotion))
             }
         }
         .animation(Motion.standard(reduceMotion), value: viewModel.receipt?.label)
     }
 
-    @ViewBuilder
-    private var douyinTrailing: some View {
-        if !viewModel.douyinRunning {
-            HStack(spacing: 6) {
-                if let error = viewModel.douyinLaunchError {
-                    Text("打开失败")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.danger)
-                        .help(error)
-                }
-                Button(action: viewModel.openDouyin) {
-                    Text(viewModel.launchingDouyin ? "正在打开…" : "打开抖音")
-                }
-                .buttonStyle(PillButtonStyle(kind: .primary, height: 24, fontSize: 11.5))
-                .disabled(viewModel.launchingDouyin)
-            }
+    private var douyinPresentation: (status: String, dot: Color, action: String, style: PillButtonStyle.Kind) {
+        if viewModel.douyinOpening { return ("正在进入推荐流…", palette.amberText, "开刷中…", .quiet) }
+        if !viewModel.douyinRunning { return ("抖音未运行", palette.ink3, "一键开刷", .primary) }
+        switch viewModel.douyinFeedState {
+        case .recommend: return ("抖音 · 推荐流就绪", palette.online, "回到大屏", .quiet)
+        case .discover: return ("抖音 · 在精选页", palette.amberText, "切回推荐", .primary)
+        case .other: return ("抖音 · 非推荐页", palette.amberText, "切回推荐", .primary)
+        case .unknown, .notRunning: return ("抖音 · 运行中", palette.online, "切到推荐", .quiet)
         }
     }
 
@@ -715,8 +718,6 @@ private struct StatusCard: View {
             Text("辅助功能未授权")
                 .font(.system(size: 12, weight: .medium))
             Spacer(minLength: 6)
-            Button("重新检测", action: viewModel.recheckPermissions)
-                .buttonStyle(PillButtonStyle(kind: .text, height: 22, fontSize: 11.5))
             Button("前往授权", action: viewModel.openAccessibilitySettings)
                 .buttonStyle(PillButtonStyle(kind: .amber, height: 22, fontSize: 11.5))
         }
@@ -1538,12 +1539,15 @@ private struct WarmSwitchStyle: ToggleStyle {
 
 /// Fixed states rendered by `--render-preview` so the window can be reviewed without opening it.
 enum MainWindowPreviewScene: CaseIterable {
-    case dark, light, sleepActive, pairing
+    case dark, light, discover, opening, feedError, sleepActive, pairing
 
     var fileName: String {
         switch self {
         case .dark: return "mac-dark.png"
         case .light: return "mac-light.png"
+        case .discover: return "mac-discover.png"
+        case .opening: return "mac-opening.png"
+        case .feedError: return "mac-feed-error.png"
         case .sleepActive: return "mac-sleep-active.png"
         case .pairing: return "mac-pairing.png"
         }
@@ -1559,6 +1563,7 @@ enum MainWindowPreviewScene: CaseIterable {
         viewModel.localHost = "Living-Room-Mac.local"
         viewModel.accessibilityTrusted = true
         viewModel.douyinRunning = true
+        viewModel.douyinFeedState = .recommend
         viewModel.audioDevice = "MacBook Pro 扬声器"
         viewModel.volume = 45
         viewModel.volumeAdjustable = true
@@ -1568,7 +1573,19 @@ enum MainWindowPreviewScene: CaseIterable {
         switch self {
         case .dark:
             break
+        case .discover:
+            viewModel.douyinFeedState = .discover
+            viewModel.receipt = nil
+        case .opening:
+            viewModel.douyinOpening = true
+            viewModel.douyinFeedState = .unknown
+            viewModel.receipt = ActionReceipt(label: "一键开刷", at: Date())
+        case .feedError:
+            viewModel.douyinFeedState = .other
+            viewModel.douyinFeedError = "找不到「推荐」入口，请手动切换"
+            viewModel.receipt = nil
         case .light:
+            viewModel.douyinFeedState = .notRunning
             viewModel.douyinRunning = false
             viewModel.accessibilityTrusted = false
             viewModel.phoneConnected = false
