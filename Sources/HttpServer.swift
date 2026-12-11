@@ -344,6 +344,7 @@ final class HttpServer {
     private static func actionReceipt(payload: [String: Any], status: [String: Any]) -> String? {
         guard let action = payload["action"] as? String else { return nil }
         switch action {
+        case "quit_douyin": return "退出抖音"
         case "next": return "上滑 · 下一条"
         case "prev": return "下滑 · 上一条"
         case "play_pause": return "播放 / 暂停"
@@ -379,7 +380,7 @@ final class HttpServer {
         case "cancel":
             return "取消定时"
         case "now":
-            return "立即关屏"
+            return "锁屏关屏"
         default:
             return nil
         }
