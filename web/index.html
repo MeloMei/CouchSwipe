@@ -395,6 +395,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       <svg class="i moon idle" viewBox="0 0 24 24"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
       <svg class="i moon lit" viewBox="0 0 24 24"><path class="solid" d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
     </button>
+    <button class="icon-btn" data-cmd="power-sheet" aria-label="收工关屏" aria-controls="powerSheet">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 5.5a8 8 0 1 0 10 0"/></svg>
+    </button>
     <button class="icon-btn" data-cmd="theme" aria-label="切换深浅色">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path class="solid" d="M12 4a8 8 0 0 1 0 16z"/></svg>
     </button>
@@ -479,8 +482,21 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       <button id="quitSwitch" class="switch" role="switch" aria-checked="true" data-cmd="toggle-quit" aria-label="息屏时退出抖音"></button>
     </div>
     <button id="sleepNowBtn" class="opt ghost" data-cmd="sleep-now">
-      <svg class="i" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span id="sleepNowLbl">立即停播并关屏</span>
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span id="sleepNowLbl">立即停播并锁屏关屏</span>
     </button>
+  </div>
+</section>
+
+<section id="powerSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="powerTitle">
+  <div class="scrim" data-cmd="close"></div>
+  <div class="panel">
+    <div class="grip"></div>
+    <div class="head"><h3 id="powerTitle">收工</h3><span class="sub">关闭大屏 · 保持 Mac 后台运行</span></div>
+    <button class="opt primary" data-cmd="power-lock">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>退出抖音并锁屏关屏
+    </button>
+    <button class="opt ghost" data-cmd="quit-douyin">仅退出抖音</button>
+    <button class="cancel" data-cmd="close">取消</button>
   </div>
 </section>
 
@@ -576,6 +592,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   const VOLUME_STREAM_MS = 70;
   const POLL_MS = 3000;
   const REQUEST_TIMEOUT_MS = 3000;
+  // Finishing up can wait for an in-flight cold launch, graceful quit, and display sleep.
+  const POWER_TIMEOUT_MS = 35000;
   const FAILURE_TOAST_GAP_MS = 2500;
   const INTRO_MS = 2500;
   const RAIL_COLLAPSE_MS = 500;
@@ -603,7 +621,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     dot: $('dot'), conn: $('conn'), sleepPill: $('sleepPill'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
     launchTile: $('launchTile'), launchIcon: $('launchIcon'), launchLabel: $('launchLabel'),
-    sleepSheet: $('sleepSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
+    sleepSheet: $('sleepSheet'), powerSheet: $('powerSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
     sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
@@ -749,7 +767,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   function act(action, extra, volumeRevision) {
     const requestSequence = ++audioSequence;
-    return api('/api/action', Object.assign({ action }, extra)).then(
+    const timeout = action === 'quit_douyin' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    return api('/api/action', Object.assign({ action }, extra), undefined, timeout).then(
       (data) => {
         const sequence = confirmVolume(volumeRevision) ? lastAudioSequence : requestSequence;
         mergeStatus(data, requestSequence, sequence);
@@ -773,7 +792,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   function sleepCommand(body) {
     const sequence = ++audioSequence;
-    return api('/api/sleep', body).then(
+    const timeout = body.mode === 'now' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    return api('/api/sleep', body, undefined, timeout).then(
       (data) => { mergeStatus(data, sequence); refreshStatus(); return data; },
       (err) => { reportFailure(err); refreshStatus(); return null; },
     );
@@ -1553,7 +1573,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     clearTimeout(sleepNowTimer);
     sleepNowTimer = 0;
     els.sleepNowBtn.classList.remove('confirm');
-    els.sleepNowLbl.textContent = '立即停播并关屏';
+    els.sleepNowLbl.textContent = '立即停播并锁屏关屏';
   }
 
   function setLocalSleep(seconds) {
@@ -1591,17 +1611,26 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function sleepNow() {
     if (!sleepNowTimer) {
       els.sleepNowBtn.classList.add('confirm');
-      els.sleepNowLbl.textContent = '再点一次 · 立即停播并关屏';
+      els.sleepNowLbl.textContent = '再点一次 · 立即锁屏关屏';
       haptic('warn');
       sleepNowTimer = setTimeout(resetSleepNowConfirm, 3000);
       return;
     }
-    resetSleepNowConfirm();
-    setLocalSleep(0);
-    haptic('heavy');
+    lockAndSleepDisplay(prefs.quitDouyin);
+  }
+
+  function lockAndSleepDisplay(quitDouyin) {
     closeSheets();
-    toast('已停播 · 大屏即将关闭');
-    sleepCommand({ mode: 'now', quitDouyin: prefs.quitDouyin });
+    haptic('heavy');
+    setLocalSleep(0);
+    toast(quitDouyin ? '正在退出抖音并锁屏关屏' : '正在停播并锁屏关屏');
+    sleepCommand({ mode: 'now', quitDouyin });
+  }
+
+  async function quitDouyin() {
+    closeSheets();
+    haptic('confirm');
+    if (await act('quit_douyin')) toast('已退出抖音');
   }
 
   function renderQuitSwitch() {
@@ -1775,6 +1804,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     mute: toggleMute,
     theme: toggleTheme,
     'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
+    'power-sheet': () => { haptic('tick'); openSheet(els.powerSheet); },
+    'power-lock': () => lockAndSleepDisplay(true),
+    'quit-douyin': quitDouyin,
     'more-sheet': () => { haptic('tick'); openSheet(els.moreSheet); },
     'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
     launch: startWatching,

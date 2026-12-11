@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreAudio
 import CoreGraphics
+import Darwin
 import Foundation
 import SystemConfiguration
 import os
@@ -144,9 +145,13 @@ final class DouyinController {
         FileManager.default.fileExists(atPath: DouyinController.douyinAppPath)
     }
 
+    private func runningDouyinApps() -> [NSRunningApplication] {
+        guard !isDryRunSmokeTest else { return [] }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).filter { !$0.isTerminated }
+    }
+
     func douyinRunningApp() -> NSRunningApplication? {
-        guard !isDryRunSmokeTest else { return nil }
-        return NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).first { !$0.isTerminated }
+        runningDouyinApps().first
     }
 
     func currentLocalHost() -> String {
@@ -430,13 +435,10 @@ final class DouyinController {
             return ActionOutcome(ok: false, error: "缺少 action 参数")
         }
 
-        if action == "launch_douyin" || action == "start_watching" {
-            actionQueue.async { self.releaseSpeedHoldIfNeededLocked() }
-            return startWatching()
-        }
-        if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
-
+        if action == "launch_douyin" || action == "start_watching" { return startWatching() }
         return actionQueue.sync {
+            if action == "quit_douyin" { return quitDouyinLocked() }
+            if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
             if action != "speed_down" && action != "speed_up" {
                 releaseSpeedHoldIfNeededLocked()
             }
@@ -519,23 +521,32 @@ final class DouyinController {
             return ActionOutcome(ok: false, error: "不支持的休眠模式: \(mode)")
         }
 
+        let requestedQuitDouyin: Bool?
         if let raw = payload["quitDouyin"] {
             guard let quit = raw as? Bool else {
                 return ActionOutcome(ok: false, error: "无效的 quitDouyin 参数")
             }
-            configStore.setQuitDouyinOnSleep(quit)
+            requestedQuitDouyin = quit
         } else if let raw = payload["sleepAction"] {
             guard let action = raw as? String, action == "quit" || action == "mute" else {
                 return ActionOutcome(ok: false, error: "不支持的休眠操作")
             }
-            configStore.setQuitDouyinOnSleep(action == "quit")
+            requestedQuitDouyin = action == "quit"
+        } else {
+            requestedQuitDouyin = nil
+        }
+
+        if mode == "timer", let quit = requestedQuitDouyin {
+            configStore.setQuitDouyinOnSleep(quit)
         }
 
         switch request {
         case .cancel: cancelSleepTimer()
         case .minutes(let minutes): startSleepTimer(minutes: minutes)
         case .seconds(let seconds): startSleepTimer(seconds: seconds)
-        case .now: scheduleSleepNow(after: .milliseconds(250))
+        case .now:
+            return executeSleepSequence(quitDouyin: requestedQuitDouyin ?? configStore.quitDouyinOnSleep,
+                                        generation: cancelSleepTimer())
         }
         return ActionOutcome(ok: true, error: nil)
     }
@@ -595,7 +606,7 @@ final class DouyinController {
         stateLock.unlock()
 
         notifyStateChanged()
-        if expired && !isDryRunSmokeTest {
+        if expired {
             executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation)
         }
         return expired
@@ -620,55 +631,112 @@ final class DouyinController {
     }
 
     func triggerSleepNowFromUI() {
-        scheduleSleepNow(after: .milliseconds(150))
-    }
-
-    private func scheduleSleepNow(after delay: DispatchTimeInterval) {
         let generation = cancelSleepTimer()
-        if isDryRunSmokeTest { return }
         let quitDouyin = configStore.quitDouyinOnSleep
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.executeSleepSequence(quitDouyin: quitDouyin, generation: generation)
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.executeSleepSequence(quitDouyin: quitDouyin, generation: generation)
         }
     }
 
     @discardableResult
-    private func whileSleepIsCurrent(_ generation: UInt64, _ action: () throws -> Void) rethrows -> Bool {
+    private func whileSleepIsCurrent(_ generation: UInt64?, _ action: () throws -> Void) rethrows -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard sleepGeneration == generation else { return false }
+        guard generation == nil || sleepGeneration == generation else { return false }
         try action()
         return true
     }
 
-    private func executeSleepSequence(quitDouyin: Bool, generation: UInt64) {
-        guard actionQueue.sync(execute: {
-            whileSleepIsCurrent(generation) { releaseSpeedHoldIfNeededLocked() }
-        }) else { return }
+    private func isSleepCurrent(_ generation: UInt64?) -> Bool {
+        whileSleepIsCurrent(generation, {})
+    }
 
-        if quitDouyin {
-            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID)
-            for app in runningApps {
-                whileSleepIsCurrent(generation) { app.terminate() }
-            }
-        } else {
-            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: DouyinController.douyinBundleID)
-            if let app = runningApps.first {
-                let hasPlaybackAssertion = douyinHoldsPlaybackAssertion(pid: app.processIdentifier)
-                if hasPlaybackAssertion && isAccessibilityTrusted() {
-                    actionQueue.sync {
-                        if stateLock.withLock({ sleepGeneration == generation }), ensureDouyinFocusedLocked() == nil {
-                            whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: []) }
-                        }
+    private static let sleepCancelled = ActionOutcome(ok: false, error: "收工操作已取消")
+
+    private func quitDouyinLocked(generation: UInt64? = nil) -> ActionOutcome {
+        guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return Self.sleepCancelled }
+
+        // Finish any previously accepted launch before collecting instances, even on a cold start.
+        return feedQueue.sync {
+            var targets = Set<NSRunningApplication>()
+            func requestExit(force: Bool, wait: Duration) -> Bool {
+                targets.formUnion(runningDouyinApps())
+                guard whileSleepIsCurrent(generation, {
+                    for app in targets where !app.isTerminated {
+                        if force { app.forceTerminate() } else { app.terminate() }
                     }
-                }
-            }
-            _ = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted true"], timeoutSec: 2.0, sleepGeneration: generation)
-            refreshAudioAsync()
-        }
+                }) else { return false }
 
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(300)) {
-            _ = self.runProcess("/usr/bin/pmset", arguments: ["displaysleepnow"], timeoutSec: 3.0, sleepGeneration: generation)
+                let deadline = ContinuousClock.now + wait
+                while isSleepCurrent(generation) {
+                    if targets.allSatisfy(\.isTerminated) && douyinRunningApp() == nil { return true }
+                    if ContinuousClock.now >= deadline { break }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                return false
+            }
+
+            guard requestExit(force: false, wait: .seconds(2)) || requestExit(force: true, wait: .milliseconds(500)) else {
+                return isSleepCurrent(generation) ? ActionOutcome(ok: false, error: "未能确认抖音已退出，请重试") : Self.sleepCancelled
+            }
+            enhancedPID = nil
+            stateLock.withLock {
+                launchGeneration &+= 1
+                feed = DouyinFeedSnapshot(state: .notRunning)
+                feedPID = nil
+                feedUpdatedAt = Date()
+            }
+            notifyStateChanged()
+            return ActionOutcome(ok: true, error: nil)
+        }
+    }
+
+    // Keep login.framework loaded for the lifetime of the resolved function pointer.
+    private static let lockScreenSymbol: UnsafeMutableRawPointer? = {
+        guard let login = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY) else { return nil }
+        return dlsym(login, "SACLockScreenImmediate")
+    }()
+
+    static func canResolveLockScreenSymbol() -> Bool {
+        lockScreenSymbol != nil
+    }
+
+    private func lockScreenImmediately() -> Bool {
+        if let symbol = Self.lockScreenSymbol {
+            let lock = unsafeBitCast(symbol, to: (@convention(c) () -> Int32).self)
+            return lock() == 0
+        }
+        return isAccessibilityTrusted() && postKeyboardTap(keyCode: 12, flags: [.maskControl, .maskCommand])
+    }
+
+    @discardableResult
+    private func executeSleepSequence(quitDouyin: Bool, generation: UInt64) -> ActionOutcome {
+        actionQueue.sync {
+            if quitDouyin {
+                let quit = quitDouyinLocked(generation: generation)
+                guard quit.ok else { return quit }
+            } else if !isDryRunSmokeTest {
+                guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return Self.sleepCancelled }
+                if let app = douyinRunningApp(), douyinHoldsPlaybackAssertion(pid: app.processIdentifier),
+                   isAccessibilityTrusted(), isSleepCurrent(generation), ensureDouyinFocusedLocked() == nil {
+                    whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: []) }
+                }
+                _ = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted true"], timeoutSec: 2.0, sleepGeneration: generation)
+                refreshAudioAsync()
+            }
+
+            if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
+            var locked = false
+            guard whileSleepIsCurrent(generation, { locked = lockScreenImmediately() }) else { return Self.sleepCancelled }
+            guard locked else { return ActionOutcome(ok: false, error: "未能触发锁屏，请检查 Mac 辅助功能权限") }
+
+            // The lock-screen transition can wake a display that was blanked too early.
+            Thread.sleep(forTimeInterval: 0.45)
+            let result = runProcess("/usr/bin/pmset", arguments: ["displaysleepnow"], timeoutSec: 3, sleepGeneration: generation)
+            guard result.exitCode == 0 else {
+                return isSleepCurrent(generation) ? ActionOutcome(ok: false, error: "已触发锁屏，未能关闭显示器") : Self.sleepCancelled
+            }
+            return ActionOutcome(ok: true, error: nil)
         }
     }
 
@@ -751,9 +819,10 @@ final class DouyinController {
         }
         guard let generation else { return }
         feedQueue.async {
+            defer { self.stateLock.withLock { self.feedRefreshPending = false } }
+            guard self.stateLock.withLock({ self.launchGeneration == generation }) else { return }
             let state = self.probeFeedState(pid: pid, trusted: trusted)
             let changed = self.stateLock.withLock {
-                self.feedRefreshPending = false
                 guard self.launchGeneration == generation else { return false }
                 let changed = self.feed.state != state || self.feedPID != pid
                 if self.feedPID != pid || (state == .recommend && self.feed.state != .recommend) { self.feed.error = nil }
@@ -767,26 +836,38 @@ final class DouyinController {
     }
 
     private func startWatching() -> ActionOutcome {
-        let app = douyinRunningApp()
-        let pid = app?.processIdentifier
-        let (accepted, generation): (DouyinFeedSnapshot, UInt64?) = stateLock.withLock {
-            guard !feed.opening else { return (feed, nil) }
-            launchGeneration &+= 1
-            if pid == nil { feed.state = .notRunning }
-            else if pid != feedPID { feed.state = .unknown }
-            feedPID = pid
-            feed.opening = true
-            feed.error = nil
-            return (feed, launchGeneration)
-        }
-        guard let generation else { return ActionOutcome(ok: true, error: nil, pendingFeed: accepted) }
-        notifyStateChanged()
+        var warmWork: DispatchWorkItem?
+        var warmResult: ActionOutcome?
+        // Order launch and quit requests, but let other inputs through while the feed is opening.
+        let receipt = actionQueue.sync {
+            releaseSpeedHoldIfNeededLocked()
+            let app = douyinRunningApp()
+            let pid = app?.processIdentifier
+            let (accepted, generation): (DouyinFeedSnapshot, UInt64?) = stateLock.withLock {
+                guard !feed.opening else { return (feed, nil) }
+                launchGeneration &+= 1
+                if pid == nil { feed.state = .notRunning }
+                else if pid != feedPID { feed.state = .unknown }
+                feedPID = pid
+                feed.opening = true
+                feed.error = nil
+                return (feed, launchGeneration)
+            }
+            let pending = ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
+            guard let generation else { return pending }
+            notifyStateChanged()
 
-        if let app, hasDouyinWindow(app) {
-            return feedQueue.sync { finishWatching(app: app, generation: generation, cold: false) }
+            if let app, hasDouyinWindow(app) {
+                let work = DispatchWorkItem { warmResult = self.finishWatching(app: app, generation: generation, cold: false) }
+                warmWork = work
+                feedQueue.async(execute: work)
+            } else {
+                feedQueue.async { self.finishWatching(app: app, generation: generation, cold: true) }
+            }
+            return pending
         }
-        feedQueue.async { self.finishWatching(app: app, generation: generation, cold: true) }
-        return ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
+        warmWork?.wait()
+        return warmResult ?? receipt
     }
 
     private func hasDouyinWindow(_ app: NSRunningApplication) -> Bool {

@@ -984,10 +984,10 @@ private struct SleepCard: View {
                 Button(action: viewModel.triggerSleepNow) {
                     ZStack {
                         if viewModel.confirmingSleepNow {
-                            Label("再点一次确认关屏", systemImage: "exclamationmark.circle.fill")
+                            Label(viewModel.quitDouyinOnSleep ? "再点一次 · 退出抖音并锁屏" : "再点一次 · 静音并锁屏", systemImage: "exclamationmark.circle.fill")
                                 .transition(Motion.swap(reduceMotion))
                         } else {
-                            Label("立即停播关屏", systemImage: "power")
+                            Label("立即锁屏关屏", systemImage: "power")
                                 .transition(Motion.swap(reduceMotion))
                         }
                     }

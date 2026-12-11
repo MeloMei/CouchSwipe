@@ -302,6 +302,23 @@ private func runSmokeTestMode() -> Never {
             try assertCondition(controller.remoteActivity().actionLabel == "一键开刷", "\(action) 应记录开刷回执")
         }
 
+        let quit = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
+                                       headers: ["X-Auth-Token": token], bodyObject: ["action": "quit_douyin"])
+        let quitStatus = quit.json?["status"] as? [String: Any]
+        try assertCondition(quit.statusCode == 200 && quit.json?["ok"] as? Bool == true &&
+                            controller.remoteActivity().actionLabel == "退出抖音", "退出抖音应成功并记录回执")
+        try assertCondition(quitStatus?["douyinRunning"] as? Bool == false &&
+                            quitStatus?["douyinFeedState"] as? String == DouyinFeedState.notRunning.rawValue &&
+                            quitStatus?["douyinOpening"] as? Bool == false && quitStatus?["douyinFeedError"] is NSNull,
+                            "抖音未运行时退出应清除上次开刷状态")
+
+        configStore.setQuitDouyinOnSleep(false)
+        let power = try postSleep(["mode": "now", "quitDouyin": true])
+        try assertCondition(power["ok"] as? Bool == true && controller.remoteActivity().actionLabel == "锁屏关屏",
+                            "立即收工应成功并记录锁屏关屏回执")
+        let powerStatus = power["status"] as? [String: Any]
+        try assertCondition(powerStatus?["sleepAction"] as? String == "mute", "立即收工不应改写 Mac 的息屏偏好")
+
         printJSON([
             "ok": true,
             "boundPort": port,
@@ -322,7 +339,11 @@ private func runSmokeTestMode() -> Never {
                 "coldLaunchPendingAndFailure": true,
                 "douyinLaunchEnvironment": true,
                 "windowWaitExitHandoffAndTimeout": true,
-                "actionDryRun": true
+                "actionDryRun": true,
+                "quitDouyinDryRunAndReceipt": true,
+                "lockAndDisplaySleepDryRunAndReceipt": true,
+                "sleepNowPreservesSleepAction": true,
+                "canResolveLockScreenSymbol": DouyinController.canResolveLockScreenSymbol()
             ]
         ])
         exit(0)
