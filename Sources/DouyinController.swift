@@ -160,9 +160,21 @@ struct RemoteActivity {
 final class DouyinController {
     static let douyinBundleID = "com.bytedance.douyin.desktop"
     static let douyinAppPath = "/Applications/抖音.app"
+    static let fallbackAppVersion = "1.2.0"
+
+    static var currentAppVersion: String {
+        if let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return raw
+        }
+        return fallbackAppVersion
+    }
+
+    var appVersion: String { Self.currentAppVersion }
 
     private let configStore: ConfigStore
-    private let isDryRunSmokeTest: Bool
+    let isDryRunSmokeTest: Bool
 
     // Serial queue for input synthesis, focus orchestration, and watchdog timing.
     private let actionQueue = DispatchQueue(label: "com.melomei.couchswipe.action")
@@ -468,6 +480,7 @@ final class DouyinController {
 
         var dict: [String: Any] = [
             "ok": true,
+            "appVersion": appVersion,
             "accessibility": trusted,
             "douyinRunning": app != nil,
             "douyinFrontmost": app?.isActive ?? false,
@@ -501,6 +514,7 @@ final class DouyinController {
             return snapshot
         }
         var dict: [String: Any] = [
+            "appVersion": appVersion,
             "accessibility": trusted,
             "douyinInstalled": isDouyinInstalled(),
             "douyinRunning": pid != nil,

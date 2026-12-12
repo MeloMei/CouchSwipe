@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private WebView webView;
+    private UpdateManager updates;
     private boolean pageLoaded = false;
     private boolean pendingConfigPush = false;
 
@@ -90,6 +91,7 @@ public final class MainActivity extends Activity {
         root = new FrameLayout(this);
         applySystemBarInsets(root);
 
+        updates = new UpdateManager(this, this::pushUpdateState);
         webView = new WebView(this);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
+                updates.publish();
                 Log.i(TAG, "WebView loaded: " + url);
                 if (pendingConfigPush) {
                     pendingConfigPush = false;
@@ -267,11 +270,13 @@ public final class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
         }
+        updates.onResume();
         startDiscovery();
     }
 
     @Override
     protected void onPause() {
+        updates.onPause();
         stopDiscovery();
         if (webView != null) {
             webView.onPause();
@@ -281,6 +286,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        updates.close();
         stopDiscovery();
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {
@@ -661,6 +667,16 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void pushUpdateState(String json) {
+        if (webView == null || !pageLoaded) return;
+        webView.post(() -> {
+            if (webView == null) return;
+            String payload = json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+            webView.evaluateJavascript(
+                    "window.__onNativeUpdateState && window.__onNativeUpdateState(" + payload + ");", null);
+        });
+    }
+
     private Vibrator getVibrator() {
         if (Build.VERSION.SDK_INT >= 31) {
             VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -769,6 +785,26 @@ public final class MainActivity extends Activity {
     }
 
     private final class RemoteBridge {
+
+        @JavascriptInterface
+        public void checkAppUpdate(boolean manual) {
+            runOnUiThread(() -> updates.checkAppUpdate(manual));
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallUpdate() {
+            runOnUiThread(updates::downloadAndInstallUpdate);
+        }
+
+        @JavascriptInterface
+        public void openReleasePage(String url) {
+            runOnUiThread(() -> updates.openReleasePage(url));
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            return updates.getAppVersion();
+        }
 
         @JavascriptInterface
         public String getConfigJson() {

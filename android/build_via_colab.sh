@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$SCRIPT_DIR/build"
-APK_OUT="$BUILD_DIR/CouchSwipe.apk"
+source "$SCRIPT_DIR/sign_apk.sh"
+use_jdk17
+# Colab only needs the unsigned build inputs.
+export -n COUCHSWIPE_KEYSTORE COUCHSWIPE_KEYSTORE_PASS
 
 if ! command -v colab >/dev/null; then
   echo '请先安装 google-colab-cli。' >&2
@@ -33,7 +36,19 @@ trap cleanup EXIT
 
 mkdir -p "$STAGE_DIR/source/android" "$STAGE_DIR/source/web"
 cp "$SCRIPT_DIR/"{AndroidManifest.xml,build_local.sh} "$STAGE_DIR/source/android/"
-cp -R "$SCRIPT_DIR/"{src,res} "$STAGE_DIR/source/android/"
+# The unsigned builder needs the JDK checks, never the signing code or credentials.
+declare -f try_jdk17 use_jdk17 > "$STAGE_DIR/source/android/sign_apk.sh"
+(
+  cd "$PROJECT_DIR"
+  while IFS= read -r -d '' file; do
+    mkdir -p "$STAGE_DIR/source/$(dirname "$file")"
+    cp "$file" "$STAGE_DIR/source/$file"
+  done < <(find android/src android/res -type f \
+    \( -name '*.java' -o -name '*.xml' -o -name '*.png' \) ! -name '._*' -print0)
+  if [[ -f VERSION ]]; then
+    cp VERSION "$STAGE_DIR/source/"
+  fi
+)
 cp "$PROJECT_DIR/web/"{index.html,icon.svg,manifest.webmanifest} "$STAGE_DIR/source/web/"
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude='._*' --exclude='.DS_Store' \
   -czf "$SRC_TAR" -C "$STAGE_DIR/source" .
@@ -78,14 +93,21 @@ if not sdkmanager.exists():
 
 run(sdkmanager, "--licenses", env=env, input=b"y\n" * 64)
 run(sdkmanager, "platforms;android-34", "build-tools;35.0.0", env=env)
-run("bash", work / "android/build_local.sh", env=env)
+run("bash", work / "android/build_local.sh", "--unsigned", env=env)
 PYEOF
 
 started=true
 colab --config "$COLAB_CFG" new -s "$SESSION"
 colab --config "$COLAB_CFG" upload -s "$SESSION" "$SRC_TAR" /content/couchswipe-source.tar.gz
 colab --config "$COLAB_CFG" exec -s "$SESSION" --timeout 0 -f "$REMOTE_PY"
-colab --config "$COLAB_CFG" download -s "$SESSION" /content/couchswipe/android/build/CouchSwipe.apk "$STAGE_DIR/CouchSwipe.apk"
+unsigned_apk="$BUILD_DIR/CouchSwipe-unsigned.apk"
 mkdir -p "$BUILD_DIR"
-mv -f "$STAGE_DIR/CouchSwipe.apk" "$APK_OUT"
-printf 'APK 已生成：%s\n' "$APK_OUT"
+colab --config "$COLAB_CFG" download -s "$SESSION" /content/couchswipe/android/build/CouchSwipe-unsigned.apk "$STAGE_DIR/CouchSwipe-unsigned.apk"
+mv -f "$STAGE_DIR/CouchSwipe-unsigned.apk" "$unsigned_apk"
+printf '已下载未签名 APK：%s\n' "$unsigned_apk"
+if ! find_apksigner >/dev/null && [[ ! -s "$APKSIGNER_JAR" ]]; then
+  mkdir -p "$(dirname "$APKSIGNER_JAR")"
+  colab --config "$COLAB_CFG" download -s "$SESSION" /content/android-sdk/build-tools/35.0.0/lib/apksigner.jar "$STAGE_DIR/apksigner.jar"
+  mv -f "$STAGE_DIR/apksigner.jar" "$APKSIGNER_JAR"
+fi
+sign_apk "$unsigned_apk"

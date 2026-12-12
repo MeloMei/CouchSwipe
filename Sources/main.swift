@@ -259,6 +259,138 @@ private func checkRecommendMediaCardDetection() throws {
     )
 }
 
+private func checkOTAUpdateEngine() throws {
+    try assertCondition(
+        UpdateManager.isVersionNewer("1.10.0", than: "1.2.0") &&
+        !UpdateManager.isVersionNewer("1.2.0", than: "1.10.0"),
+        "SemVer 比较应按数字而非字典序"
+    )
+    for invalid in ["", "latest", "1.3", "1.3.0.1", "1.3.0abc", "1.3.0-beta.1", "1.3.0+build",
+                    "v1.3.0", "01.3.0", "1..0", "1.3.0 "] {
+        try assertCondition(UpdateManager.parseSemVer(invalid) == nil, "应用版本必须是纯数字三段版本号：\(invalid)")
+    }
+    try assertCondition(
+        UpdateManager.matchesRelease("1.3.0", target: "1.3.0", current: "1.2.0") &&
+        !UpdateManager.matchesRelease("1.4.0", target: "1.3.0", current: "1.2.0") &&
+        !UpdateManager.matchesRelease("1.3.0abc", target: "1.3.0", current: "1.2.0") &&
+        !UpdateManager.matchesRelease("1.3.0", target: "1.3.0", current: "1.3.0"),
+        "更新包必须精确匹配发布版本且高于当前版本"
+    )
+
+    func releaseData(
+        tag: String = "v1.3.0",
+        draft: Bool = false,
+        prerelease: Bool = false,
+        assetName: String = UpdateManager.expectedAssetName,
+        url: String
+    ) throws -> Data {
+        let obj: [String: Any] = [
+            "tag_name": tag,
+            "draft": draft,
+            "prerelease": prerelease,
+            "html_url": "https://github.com/MeloMei/CouchSwipe/releases/tag/\(tag)",
+            "assets": [["name": assetName, "browser_download_url": url]]
+        ]
+        return try JSONSerialization.data(withJSONObject: obj, options: [])
+    }
+
+    func parse(_ data: Data) -> ReleaseCheckResult {
+        UpdateManager.parseGitHubRelease(data: data, currentVersion: "1.2.0")
+    }
+
+    let assetURL = "https://github.com/MeloMei/CouchSwipe/releases/download/v1.3.0/CouchSwipe-macOS-arm64.zip"
+    let validGitHub = try releaseData(url: assetURL)
+    let validCDN = try releaseData(tag: "1.3.0", url: "https://objects.githubusercontent.com/github-production-release-asset/123/CouchSwipe-macOS-arm64.zip")
+    for data in [validGitHub, validCDN] {
+        guard case .available(let info) = parse(data), info.version == "1.3.0" else {
+            throw UpdateManager.makeError("合法 GitHub 更新包应兼容带 v 和不带 v 的正式版本")
+        }
+    }
+
+    let draft = try releaseData(draft: true, url: assetURL)
+    let prerelease = try releaseData(prerelease: true, url: assetURL)
+    let sameVersion = try releaseData(tag: "v1.2.0", url: assetURL)
+    for data in [draft, prerelease, sameVersion] {
+        try assertCondition(parse(data) == .upToDate, "草稿、预发布或相同版本必须跳过")
+    }
+
+    let missingAsset = try releaseData(assetName: "CouchSwipe.apk", url: assetURL)
+    guard case .invalidRelease = parse(missingAsset) else {
+        throw UpdateManager.makeError("新版缺少 macOS 更新包不能报已是最新")
+    }
+    for tag in ["v1.3.0abc", "v1.3.0-beta.1", "vv1.3.0"] {
+        guard case .invalidRelease = parse(try releaseData(tag: tag, url: assetURL)) else {
+            throw UpdateManager.makeError("非法正式版本标签必须拒绝：\(tag)")
+        }
+    }
+    for badURL in [
+        "http://github.com/MeloMei/CouchSwipe/releases/download/v1.3.0/CouchSwipe-macOS-arm64.zip",
+        "https://evil.example.com/CouchSwipe-macOS-arm64.zip",
+        "https://evilgithubusercontent.com/CouchSwipe-macOS-arm64.zip"
+    ] {
+        guard case .invalidRelease = parse(try releaseData(url: badURL)) else {
+            throw UpdateManager.makeError("新版下载地址不可信时应明确提示异常：\(badURL)")
+        }
+    }
+
+    var requests = [UpdateManager.ReleaseResponse]()
+    let manager = UpdateManager(currentVersion: "1.2.0") { _, complete in requests.append(complete) }
+    let ok = HTTPURLResponse(url: UpdateManager.latestReleaseAPIURL, statusCode: 200, httpVersion: nil, headerFields: nil)
+    manager.checkForUpdates(manual: false)
+    manager.checkForUpdates(manual: true)
+    try assertCondition(requests.count == 1, "手动检查应复用进行中的自动检查")
+    requests.removeFirst()(sameVersion, ok, nil)
+    try assertCondition(manager.state == .upToDate, "升级成手动检查后必须展示已是最新")
+
+    manager.checkForUpdates(manual: true)
+    requests.removeFirst()(validGitHub, ok, nil)
+    try assertCondition(manager.state.candidate?.version == "1.3.0", "应保存本轮候选版本")
+    manager.checkForUpdates(manual: true)
+    try assertCondition(manager.state.candidate == nil, "开始新检查时必须清空旧候选")
+    requests.removeFirst()(nil, nil, URLError(.notConnectedToInternet))
+    guard case .checkFailed = manager.state, manager.state.candidate == nil else {
+        throw UpdateManager.makeError("检查失败不能保留可安装的旧候选")
+    }
+    manager.retry()
+    try assertCondition(requests.count == 1 && manager.state == .checking(manual: true), "检查失败后重试只能重新检查")
+    requests.removeFirst()(missingAsset, ok, nil)
+    guard case .checkFailed = manager.state, manager.releasePageURL == UpdateManager.releasesPageURL else {
+        throw UpdateManager.makeError("缺包时应提示检查失败并提供发布页")
+    }
+
+    let dryRunManager = UpdateManager(isDryRunSmokeTest: true)
+    dryRunManager.checkForUpdates(manual: true)
+    dryRunManager.installUpdate()
+    try assertCondition(dryRunManager.state == .idle, "smoke-test dry-run 下绝不能发起更新请求或变更状态")
+
+    if case .success = UpdateManager.verifyWritableAppBundle(bundleURL: URL(fileURLWithPath: "/tmp/CouchSwipe")) {
+        throw NSError(domain: "SmokeTest", code: 4, userInfo: [NSLocalizedDescriptionKey: "非 .app 路径必须拒绝原地替换"])
+    }
+
+    // Exercise the actual filesystem swap while keeping Launch Services out of the smoke test.
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("CouchSwipeSwap-\(UUID().uuidString)")
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let target = root.appendingPathComponent("躺刷.app")
+    let staged = root.appendingPathComponent(".staged.app")
+    func hasOldBundle(_ url: URL) -> Bool {
+        fm.fileExists(atPath: url.appendingPathComponent("old").path)
+    }
+    try fm.createDirectory(at: target.appendingPathComponent("old"), withIntermediateDirectories: true)
+    for launchSucceeds in [false, true] {
+        try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+        var launches = [Bool]()
+        let installed = UpdateManager.swapAndRelaunch(target: target, staged: staged) { app in
+            launches.append(hasOldBundle(app))
+            return hasOldBundle(app) || (launchSucceeds && hasOldBundle(staged))
+        }
+        try assertCondition(installed == launchSucceeds && launches == (launchSucceeds ? [false] : [false, true]) &&
+                            hasOldBundle(target) == !launchSucceeds && !fm.fileExists(atPath: staged.path),
+                            "新版存活前必须保留旧版，启动失败应原子换回并拉起旧版")
+    }
+}
+
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
@@ -269,6 +401,7 @@ private func runSmokeTestMode() -> Never {
         try checkDouyinWindowWait()
         try checkDouyinCommentsParsing()
         try checkRecommendMediaCardDetection()
+        try checkOTAUpdateEngine()
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -318,6 +451,10 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(statusResp.statusCode == 200, "有效 token /api/status 应返回 200，实际为 \(statusResp.statusCode)")
         let statusJSON = statusResp.json ?? [:]
         try assertCondition((statusJSON["ok"] as? Bool) == true, "/api/status ok 应为 true")
+        try assertCondition((statusJSON["appVersion"] as? String) == controller.appVersion && !controller.appVersion.isEmpty,
+                            "/api/status 缺少或错误的 appVersion")
+        try assertCondition((controller.checkReportDictionary()["appVersion"] as? String) == controller.appVersion,
+                            "--check 缺少 appVersion")
         try assertCondition((statusJSON["port"] as? Int) == port, "/api/status port 不匹配")
         try assertCondition(statusJSON["host"] is String, "/api/status 缺少 host")
         try assertCondition(statusJSON["ip"] is String, "/api/status 缺少 ip")
@@ -554,7 +691,9 @@ private func runSmokeTestMode() -> Never {
                 "quitDouyinDryRunAndReceipt": true,
                 "lockAndDisplaySleepDryRunAndReceipt": true,
                 "sleepNowPreservesSleepAction": true,
-                "canResolveLockScreenSymbol": DouyinController.canResolveLockScreenSymbol()
+                "canResolveLockScreenSymbol": DouyinController.canResolveLockScreenSymbol(),
+                "otaUpdateUnitTests": true,
+                "statusReportsAppVersion": true
             ]
         ])
         exit(0)
@@ -758,11 +897,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func checkForUpdatesFromMenu() {
+        viewModel.checkForUpdatesManually()
+        showMainWindow()
+    }
+
     private func buildMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于躺刷", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updateItem = appMenu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "")
+        updateItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏躺刷", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -814,7 +960,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 // Electron hosts set this for their own helpers. CouchSwipe launches GUI applications.
 unsetenv("ELECTRON_RUN_AS_NODE")
 let arguments = CommandLine.arguments
-if arguments.contains("--check") {
+if arguments.dropFirst().first == "--install-staged-update" {
+    guard arguments.count == 4, let oldPID = pid_t(arguments[2]), let stagingID = UUID(uuidString: arguments[3]) else {
+        exit(2)
+    }
+    exit(UpdateManager.installStagedUpdate(oldPID: oldPID, stagingID: stagingID) ? EXIT_SUCCESS : EXIT_FAILURE)
+} else if arguments.contains("--check") {
     runCheckMode()
 } else if arguments.contains("--smoke-test") {
     runSmokeTestMode()
