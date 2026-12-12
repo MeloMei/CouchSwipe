@@ -2462,9 +2462,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const target = e.target.closest('[data-cmd],[data-act]');
     if (!target) return;
     if (target.dataset.act) {
+      const label = target.dataset.label;
       haptic('tick');
-      act(target.dataset.act);
-      if (target.dataset.label) { toast(target.dataset.label); closeSheets(); }
+      if (label) closeSheets();
+      act(target.dataset.act).then((data) => { if (data && label) toast(label); });
       return;
     }
     const command = COMMANDS[target.dataset.cmd];

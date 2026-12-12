@@ -43,6 +43,22 @@ enum DouyinFeedState: String {
     case recommend, discover, other, unknown
 }
 
+enum RecommendMediaCardKind: Equatable { case video, livePreview, unknown }
+
+private extension DispatchTime {
+    var secondsRemaining: TimeInterval {
+        (Double(uptimeNanoseconds) - Double(DispatchTime.now().uptimeNanoseconds)) / 1e9
+    }
+
+    // AX timeouts apply to a single element and a single message, not the whole traversal.
+    func prepareAX(_ element: AXUIElement, cap: TimeInterval = 0.15) -> Bool {
+        let remaining = secondsRemaining
+        return remaining > 0 &&
+            AXUIElementSetMessagingTimeout(element, Float(min(remaining, cap))) == .success &&
+            DispatchTime.now() < self
+    }
+}
+
 enum DouyinWindowError: String, Error {
     case exited = "抖音启动后意外退出，请重试"
     case notReady = "抖音窗口尚未就绪，请重试"
@@ -180,6 +196,8 @@ final class DouyinController {
     private var feedUpdatedAt = Date.distantPast
     private var feedRefreshPending = false
     private var launchGeneration: UInt64 = 0
+    private var manualNavigationGeneration: UInt64 = 0
+    private typealias WatchGeneration = (launch: UInt64, manual: UInt64)
 
     var onStateDidChange: (() -> Void)?
 
@@ -515,6 +533,10 @@ final class DouyinController {
             let snapshot = commentsSnapshot(command, payload: payload)
             return ActionOutcome(ok: snapshot.error == nil, error: snapshot.error, commentsSnapshot: snapshot)
         }
+        // Cancel pending automatic input as soon as the request arrives, even if actionQueue is busy.
+        if action == "next" || action == "prev" {
+            stateLock.withLock { manualNavigationGeneration &+= 1 }
+        }
         return actionQueue.sync {
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
@@ -538,7 +560,7 @@ final class DouyinController {
             case "clear_screen":
                 return sendDouyinKeystrokeLocked(38)
             case "fullscreen":
-                return sendDouyinKeystrokeLocked(4)
+                return handleFullscreenLocked()
             case "web_fullscreen":
                 return sendDouyinKeystrokeLocked(16)
             case "seek_forward":
@@ -838,11 +860,11 @@ final class DouyinController {
 
     // MARK: - Douyin Focus & Launch
 
-    private func ensureDouyinFocusedLocked() -> String? {
+    private func ensureDouyinFocusedLocked(_ target: NSRunningApplication? = nil, until deadline: DispatchTime? = nil) -> String? {
         guard isAccessibilityTrusted() else {
             return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权"
         }
-        guard let app = douyinRunningApp() else {
+        guard let app = target ?? douyinRunningApp() else {
             return "抖音未运行，请先点「一键开刷」"
         }
 
@@ -850,18 +872,24 @@ final class DouyinController {
             app.unhide()
         }
         if !app.isActive {
+            let end = deadline ?? .distantFuture
+            guard DispatchTime.now() < end else { return "抖音未切到前台，请重试" }
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            raiseMainWindow(axApp: axApp)
+            if deadline?.prepareAX(axApp) != false {
+                AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            }
+            if let window = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline?.prepareAX(window) != false {
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            }
+            guard DispatchTime.now() < end else { return app.isActive ? nil : "抖音未切到前台，请重试" }
             app.activate(options: [.activateAllWindows])
 
-            let deadline = Date().addingTimeInterval(0.32)
-            while Date() < deadline {
-                if app.isActive { break }
-                Thread.sleep(forTimeInterval: 0.015)
+            let focusDeadline = min(end, .now() + .milliseconds(320))
+            while !app.isActive && DispatchTime.now() < focusDeadline {
+                Thread.sleep(forTimeInterval: max(0, min(0.015, focusDeadline.secondsRemaining)))
             }
             // Give Electron's renderer a brief beat to settle focus before posting keystrokes.
-            Thread.sleep(forTimeInterval: 0.03)
+            Thread.sleep(forTimeInterval: max(0, min(0.03, end.secondsRemaining)))
         }
         return nil
     }
@@ -917,12 +945,13 @@ final class DouyinController {
     private func startWatching() -> ActionOutcome {
         var warmWork: DispatchWorkItem?
         var warmResult: ActionOutcome?
+        let manual = stateLock.withLock { manualNavigationGeneration }
         // Order launch and quit requests, but let other inputs through while the feed is opening.
         let receipt = actionQueue.sync {
             releaseSpeedHoldIfNeededLocked()
             let app = douyinRunningApp()
             let pid = app?.processIdentifier
-            let (accepted, generation): (DouyinFeedSnapshot, UInt64?) = stateLock.withLock {
+            let (accepted, generation): (DouyinFeedSnapshot, WatchGeneration?) = stateLock.withLock {
                 guard !feed.opening else { return (feed, nil) }
                 launchGeneration &+= 1
                 if pid == nil { feed.state = .notRunning }
@@ -930,7 +959,7 @@ final class DouyinController {
                 feedPID = pid
                 feed.opening = true
                 feed.error = nil
-                return (feed, launchGeneration)
+                return (feed, (launchGeneration, manual))
             }
             let pending = ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
             guard let generation else { return pending }
@@ -961,7 +990,7 @@ final class DouyinController {
     }
 
     @discardableResult
-    private func finishWatching(app: NSRunningApplication?, generation: UInt64, cold: Bool) -> ActionOutcome {
+    private func finishWatching(app: NSRunningApplication?, generation: WatchGeneration, cold: Bool) -> ActionOutcome {
         let deadline = Date().addingTimeInterval(10)
         var app = app
         var state = DouyinFeedState.unknown
@@ -970,7 +999,7 @@ final class DouyinController {
             (app, error) = openDouyin(until: deadline)
         }
         if error == nil, var target = app {
-            (state, error) = enterRecommendation(app: &target, windowDeadline: deadline, cold: cold)
+            (state, error) = enterRecommendation(app: &target, windowDeadline: deadline, cold: cold, generation: generation)
             app = target
         }
         let pid = douyinRunningApp()?.processIdentifier
@@ -979,7 +1008,7 @@ final class DouyinController {
         if state != .recommend && error == nil { error = "未能确认推荐流，请重试" }
 
         stateLock.withLock {
-            guard generation == launchGeneration else { return }
+            guard generation.launch == launchGeneration else { return }
             feed = DouyinFeedSnapshot(state: state, opening: false, error: error)
             feedPID = pid
             feedUpdatedAt = Date()
@@ -1031,7 +1060,8 @@ final class DouyinController {
         }
     }
 
-    private func enterRecommendation(app: inout NSRunningApplication, windowDeadline: Date, cold: Bool) -> (DouyinFeedState, String?) {
+    private func enterRecommendation(app: inout NSRunningApplication, windowDeadline: Date, cold: Bool,
+                                     generation: WatchGeneration) -> (DouyinFeedState, String?) {
         func activate(_ target: NSRunningApplication) {
             if target.isHidden { target.unhide() }
             target.activate(options: [.activateAllWindows])
@@ -1064,12 +1094,14 @@ final class DouyinController {
 
         // A fullscreen window can reject a move even though its feed is ready.
         let deadline = Date().addingTimeInterval(0.4)
+        var ready: Bool
         repeat {
-            if app.isActive && (target.map { windowIsOnDisplay(window, bounds: $0) } ?? true) {
-                return (.recommend, nil)
-            }
+            ready = app.isActive && (target.map { windowIsOnDisplay(window, bounds: $0) } ?? true)
+            if ready { break }
             Thread.sleep(forTimeInterval: 0.06)
         } while Date() < deadline
+        skipInitialLivePreviewsIfNeeded(app: app, window: window, generation: generation, until: .now() + .milliseconds(400))
+        if ready && app.isActive { return (.recommend, nil) }
         return (.recommend, app.isActive ? "推荐流已就绪，未能确认窗口在大屏" : "推荐流已就绪，未能唤起抖音到前台")
     }
 
@@ -1077,9 +1109,9 @@ final class DouyinController {
                                         cold: Bool) -> (DouyinFeedState, String?) {
         configureElectron(axApp, pid: app.processIdentifier)
         var retriedAccessibility = false
-        func currentPage(until deadline: Date) -> AXUIElement? {
+        func currentPage(until deadline: DispatchTime) -> AXUIElement? {
             let page = businessWebArea(in: window, until: deadline)
-            if page == nil && !retriedAccessibility {
+            if page == nil && !retriedAccessibility && DispatchTime.now() < deadline {
                 configureElectron(axApp, pid: app.processIdentifier, force: true)
                 retriedAccessibility = true
             }
@@ -1087,7 +1119,7 @@ final class DouyinController {
         }
 
         var state = DouyinFeedState.unknown
-        let deadline = Date().addingTimeInterval(cold ? 8 : 1.2)
+        let deadline = DispatchTime.now() + (cold ? 8.0 : 1.2)
         repeat {
             if app.isTerminated { return (.notRunning, "抖音已退出") }
             let page = currentPage(until: deadline)
@@ -1097,26 +1129,32 @@ final class DouyinController {
                 guard AXUIElementPerformAction(link, kAXPressAction as CFString) == .success else {
                     return (state, "未能点击「推荐」，请重试")
                 }
-                let confirmationDeadline = Date().addingTimeInterval(cold ? 3 : 2.5)
+                let confirmationDeadline = DispatchTime.now() + (cold ? 3.0 : 2.5)
                 repeat {
                     if app.isTerminated { return (.notRunning, "抖音已退出") }
                     state = currentPage(until: confirmationDeadline).map { pageState($0, until: confirmationDeadline) } ?? .unknown
                     if state == .recommend { return (state, nil) }
                     Thread.sleep(forTimeInterval: 0.1)
-                } while Date() < confirmationDeadline
+                } while DispatchTime.now() < confirmationDeadline
                 return (state, "已点击「推荐」，但未能确认进入推荐流")
             }
             Thread.sleep(forTimeInterval: 0.1)
-        } while Date() < deadline
+        } while DispatchTime.now() < deadline
         return (state, state == .unknown ? "未能读取抖音页面，请重试" : "找不到「推荐」入口，请手动切换")
     }
 
     private func configureElectron(_ app: AXUIElement, pid: pid_t, force: Bool = false) {
         guard force || enhancedPID != pid else { return }
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        // Douyin 8.8.1 exposes its Electron DOM even when this setter returns kAXErrorNotImplemented.
-        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        enableElectronAccessibility(app)
         enhancedPID = pid
+    }
+
+    private func enableElectronAccessibility(_ app: AXUIElement, until deadline: DispatchTime? = nil) {
+        // Douyin 8.8.1 exposes its Electron DOM even when this setter returns kAXErrorNotImplemented.
+        for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            guard deadline?.prepareAX(app) != false else { return }
+            AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue)
+        }
     }
 
     private func probeFeedState(pid: pid_t?, trusted: Bool) -> DouyinFeedState {
@@ -1129,7 +1167,7 @@ final class DouyinController {
         AXUIElementSetMessagingTimeout(app, 0.2)
         configureElectron(app, pid: pid)
         guard let window = focusedOrFirstWindow(axApp: app) else { return .unknown }
-        let deadline = Date().addingTimeInterval(0.35)
+        let deadline = DispatchTime.now() + .milliseconds(350)
         guard let page = businessWebArea(in: window, until: deadline) else {
             configureElectron(app, pid: pid, force: true)
             return .unknown
@@ -1137,34 +1175,35 @@ final class DouyinController {
         return pageState(page, until: deadline)
     }
 
-    private func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+    private func attribute(_ name: String, of element: AXUIElement, until deadline: DispatchTime? = nil) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        guard deadline?.prepareAX(element) != false,
+              AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              DispatchTime.now() < (deadline ?? .distantFuture) else { return nil }
         return value
     }
 
-    private func urlString(of element: AXUIElement) -> String? {
-        let value = attribute(kAXURLAttribute, of: element)
+    private func urlString(of element: AXUIElement, until deadline: DispatchTime) -> String? {
+        let value = attribute(kAXURLAttribute, of: element, until: deadline)
         return (value as? URL)?.absoluteString ?? value as? String
     }
 
     private enum AXVisit { case match, children, skip }
 
     // Limit both traversal and allocation even when the Electron document contains thousands of nodes.
-    private func findElement(in root: AXUIElement, limit: Int, until deadline: Date,
+    private func findElement(in root: AXUIElement, limit: Int, until deadline: DispatchTime,
                              visit: (AXUIElement) -> AXVisit) -> AXUIElement? {
         var queue = [root]
         var index = 0
-        while index < queue.count && Date() < deadline {
+        while index < queue.count && DispatchTime.now() < deadline {
             let element = queue[index]
             index += 1
-            AXUIElementSetMessagingTimeout(element, 0.15)
             switch visit(element) {
-            case .match: return element
+            case .match: return DispatchTime.now() < deadline ? element : nil
             case .skip: continue
             case .children:
                 var values: CFArray?
-                if queue.count < limit,
+                if queue.count < limit, deadline.prepareAX(element),
                    AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, 0, limit - queue.count, &values) == .success,
                    let children = values as? [AXUIElement] {
                     queue.append(contentsOf: children)
@@ -1174,38 +1213,40 @@ final class DouyinController {
         return nil
     }
 
-    private func businessWebArea(in window: AXUIElement, until deadline: Date) -> AXUIElement? {
+    private func businessWebArea(in window: AXUIElement, until deadline: DispatchTime) -> AXUIElement? {
         findElement(in: window, limit: 72, until: deadline) { node in
-            guard attribute(kAXRoleAttribute, of: node) as? String == "AXWebArea" else { return .children }
-            return Self.classifyFeedState(urlString: urlString(of: node)) == .unknown ? .skip : .match
+            guard attribute(kAXRoleAttribute, of: node, until: deadline) as? String == "AXWebArea" else { return .children }
+            return Self.classifyFeedState(urlString: urlString(of: node, until: deadline)) == .unknown ? .skip : .match
         }
     }
 
-    private func pageState(_ page: AXUIElement, until deadline: Date) -> DouyinFeedState {
-        let url = urlString(of: page)
-        let state = Self.classifyFeedState(urlString: url)
-        guard state == .other || state == .discover else { return state }
-        let slideList = findElement(in: page, limit: 48, until: deadline) { node in
-            switch attribute("AXDOMIdentifier", of: node) as? String {
+    private func slideList(in page: AXUIElement, until deadline: DispatchTime) -> AXUIElement? {
+        findElement(in: page, limit: 48, until: deadline) { node in
+            switch attribute("AXDOMIdentifier", of: node, until: deadline) as? String {
             case "slidelist", "recommend-slidelist": return .match
             case "douyin-navigation": return .skip
             default: return .children
             }
         }
-        return Self.classifyFeedState(urlString: url, hasSlideList: slideList != nil)
     }
 
-    private func recommendationLink(in page: AXUIElement, until deadline: Date) -> AXUIElement? {
+    private func pageState(_ page: AXUIElement, until deadline: DispatchTime) -> DouyinFeedState {
+        let url = urlString(of: page, until: deadline), state = Self.classifyFeedState(urlString: url)
+        guard state == .other || state == .discover else { return state }
+        return Self.classifyFeedState(urlString: url, hasSlideList: slideList(in: page, until: deadline) != nil)
+    }
+
+    private func recommendationLink(in page: AXUIElement, until deadline: DispatchTime) -> AXUIElement? {
         guard let navigation = findElement(in: page, limit: 100, until: deadline, visit: { node in
-            attribute("AXDOMIdentifier", of: node) as? String == "douyin-navigation" ? .match : .children
+            attribute("AXDOMIdentifier", of: node, until: deadline) as? String == "douyin-navigation" ? .match : .children
         }) else { return nil }
 
         return findElement(in: navigation, limit: 180, until: deadline) { node in
-            guard attribute(kAXRoleAttribute, of: node) as? String == "AXLink" else { return .children }
-            if attribute(kAXDescriptionAttribute, of: node) as? String == "推荐" ||
-                Self.classifyFeedState(urlString: urlString(of: node)) == .recommend { return .match }
-            if let parent = attribute(kAXParentAttribute, of: node), CFGetTypeID(parent) == AXUIElementGetTypeID() {
-                let classes = attribute("AXDOMClassList", of: parent as! AXUIElement) as? [String]
+            guard attribute(kAXRoleAttribute, of: node, until: deadline) as? String == "AXLink" else { return .children }
+            if attribute(kAXDescriptionAttribute, of: node, until: deadline) as? String == "推荐" ||
+                Self.classifyFeedState(urlString: urlString(of: node, until: deadline)) == .recommend { return .match }
+            if let parent = attribute(kAXParentAttribute, of: node, until: deadline), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                let classes = attribute("AXDOMClassList", of: parent as! AXUIElement, until: deadline) as? [String]
                 if classes?.contains("tab-recommend") == true { return .match }
             }
             return .skip
@@ -1232,15 +1273,17 @@ final class DouyinController {
         return CGDisplayBounds(external.id)
     }
 
-    private func windowIsOnDisplay(_ window: AXUIElement, bounds: CGRect) -> Bool {
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard let origin = attribute(kAXPositionAttribute, of: window), CFGetTypeID(origin) == AXValueGetTypeID(),
-              let dimensions = attribute(kAXSizeAttribute, of: window), CFGetTypeID(dimensions) == AXValueGetTypeID(),
+    private func axFrame(of element: AXUIElement, until deadline: DispatchTime? = nil) -> CGRect? {
+        var position = CGPoint.zero, size = CGSize.zero
+        guard let origin = attribute(kAXPositionAttribute, of: element, until: deadline), CFGetTypeID(origin) == AXValueGetTypeID(),
+              let dimensions = attribute(kAXSizeAttribute, of: element, until: deadline), CFGetTypeID(dimensions) == AXValueGetTypeID(),
               AXValueGetValue(origin as! AXValue, .cgPoint, &position),
-              AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return false }
-        let frame = CGRect(origin: position, size: size)
-        return bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+              AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: position, size: size)
+    }
+
+    private func windowIsOnDisplay(_ window: AXUIElement, bounds: CGRect) -> Bool {
+        axFrame(of: window).map { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
     }
 
     private func externalQuartzWorkArea(display: DisplaySummary) -> CGRect {
@@ -1254,30 +1297,168 @@ final class DouyinController {
         )
     }
 
-    private func focusedOrFirstWindow(axApp: AXUIElement) -> AXUIElement? {
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let focusedRef = focusedRef {
-            return (focusedRef as! AXUIElement)
+    private func focusedOrFirstWindow(axApp: AXUIElement, until deadline: DispatchTime? = nil) -> AXUIElement? {
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let window = attribute(name, of: axApp, until: deadline), CFGetTypeID(window) == AXUIElementGetTypeID() {
+                return (window as! AXUIElement)
+            }
         }
-        var mainRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainRef) == .success,
-           let mainRef = mainRef {
-            return (mainRef as! AXUIElement)
-        }
-        var windowsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-           let windows = windowsRef as? [AXUIElement],
-           let first = windows.first {
-            return first
-        }
-        return nil
+        return (attribute(kAXWindowsAttribute, of: axApp, until: deadline) as? [AXUIElement])?.first
     }
 
-    private func raiseMainWindow(axApp: AXUIElement) {
-        if let window = focusedOrFirstWindow(axApp: axApp) {
-            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    // MARK: - Recommend Live-Preview Detection & Guard
+
+    private static let recommendCardClasses: Set<String> = ["dySwiperSlide", "page-recommend-container", "sliderVideo", "MediaNotSupportStyleFullScreen", "LivePlayer_Preview"]
+    private static let skipCardSubtree: Set<String> = ["videoSideBar", "videoSideCard", "relatedVideoCard", "merge-all-comment-container", "video-info-wrap"]
+
+    static func recommendMediaCardKind(in slideList: CommentNode, windowFrame: CGRect, reader: CommentReader = CommentReader(deadline: .now() + 1, limit: 160)) -> RecommendMediaCardKind {
+        classifyRecommendMediaCard(in: slideList, windowFrame: windowFrame, reader: reader).kind
+    }
+
+    private static func classifyRecommendMediaCard(in slideList: CommentNode, windowFrame: CGRect, reader: CommentReader) -> (kind: RecommendMediaCardKind, card: AXUIElement?) {
+        func vis(_ node: CommentNode, _ minSide: CGFloat) -> CGRect? {
+            guard let r = node.frame?.intersection(windowFrame), !r.isNull, r.width >= minSide, r.height >= minSide else { return nil }
+            return r
         }
+        guard windowFrame.width >= 120, windowFrame.height >= 120, let root = try? reader.read(slideList),
+              root.matches("slidelist") || root.domID == "recommend-slidelist", root.frame == nil || vis(root, 120) != nil else { return (.unknown, nil) }
+        var wrappers = root.children, wIndex = 0, activeCard: CommentNode?, bestArea: CGFloat = 0
+        while wIndex < wrappers.count {
+            guard wIndex < 40, let node = try? reader.read(wrappers[wIndex]) else { return (.unknown, nil) }
+            wIndex += 1
+            if node.domID == "fullscreen_capture_feedback" || node.domID == "douyin-navigation" { continue }
+            if node.domID == "slider-card" || node.domID == "sliderVideo" || node.classes.contains(where: recommendCardClasses.contains) {
+                if let r = vis(node, 120), r.width * r.height > bestArea {
+                    bestArea = r.width * r.height
+                    activeCard = node
+                }
+                continue
+            }
+            if let r = node.frame, !r.isEmpty, !r.intersects(windowFrame) { continue }
+            if node.role == "AXGroup" || node.role == "AXList" { wrappers.append(contentsOf: node.children) }
+        }
+        guard let card = activeCard else { return (.unknown, nil) }
+        var sawLive = false, sawVideo = false, queue = [(node: card, depth: 0, isRead: true)], qIndex = 0
+        while qIndex < queue.count {
+            let item = queue[qIndex]
+            qIndex += 1
+            if item.depth > 2 && sawVideo && !sawLive { return (.video, card.element) }
+            guard let node = item.isRead ? item.node : (try? reader.read(item.node)) else { return (.unknown, nil) }
+            if vis(node, 8) != nil && node.classes.contains("xgplayer-fullscreen") { return (.video, card.element) }
+            if vis(node, 120) != nil {
+                if node.classes.contains("LivePlayer_Preview") || node.classes.contains("MediaNotSupportStyleFullScreen") { sawLive = true }
+                if node.domID == "sliderVideo" || node.classes.contains("sliderVideo") { sawVideo = true }
+            }
+            if let r = node.frame, !r.isEmpty, !r.intersects(windowFrame) { continue }
+            if ["AXStaticText", "AXImage", "AXLink"].contains(node.role) || skipCardSubtree.contains(where: node.matches) { continue }
+            queue.append(contentsOf: node.children.map { ($0, item.depth + 1, false) })
+        }
+        return (sawLive ? .livePreview : (sawVideo ? .video : .unknown), card.element)
+    }
+
+    private func visibleRecommendCard(in page: AXUIElement, windowFrame: CGRect, until deadline: DispatchTime) -> (kind: RecommendMediaCardKind, card: AXUIElement?) {
+        guard let list = slideList(in: page, until: deadline), DispatchTime.now() < deadline else { return (.unknown, nil) }
+        let reader = CommentReader(deadline: deadline, limit: 160)
+        let hit = Self.classifyRecommendMediaCard(in: CommentNode(element: list), windowFrame: windowFrame, reader: reader)
+        return DispatchTime.now() < deadline ? hit : (.unknown, nil)
+    }
+
+    private func playSwitchNextButton(in page: AXUIElement, windowFrame: CGRect, until deadline: DispatchTime) -> AXUIElement? {
+        findElement(in: page, limit: 80, until: deadline) { node in
+            let id = attribute("AXDOMIdentifier", of: node, until: deadline) as? String ?? ""
+            if ["douyin-navigation", "slidelist", "recommend-slidelist"].contains(id) { return .skip }
+            let classes = attribute("AXDOMClassList", of: node, until: deadline) as? [String] ?? []
+            guard classes.contains("xgplayer-playswitch-next"), !classes.contains("disabled"),
+                  let rect = axFrame(of: node, until: deadline)?.intersection(windowFrame),
+                  !rect.isNull, rect.width >= 8, rect.height >= 8 else { return .children }
+            return .match
+        }
+    }
+
+    static func needsDownArrowAfterNextPress(_ result: AXError?) -> Bool {
+        // A timed-out press may already have advanced the feed.
+        switch result {
+        case nil, .actionUnsupported, .attributeUnsupported, .invalidUIElement: return true
+        default: return false
+        }
+    }
+
+    private func canSkipPreview(_ app: NSRunningApplication, generation: WatchGeneration) -> Bool {
+        !app.isTerminated && app.isActive && stateLock.withLock {
+            launchGeneration == generation.launch && manualNavigationGeneration == generation.manual
+        }
+    }
+
+    private func skipInitialLivePreviewsIfNeeded(app: NSRunningApplication, window: AXUIElement, generation: WatchGeneration,
+                                                 previousCard: AXUIElement? = nil, until deadline: DispatchTime) {
+        guard DispatchTime.now() < deadline, canSkipPreview(app, generation: generation) else { return }
+        let probeDeadline = min(deadline, .now() + .milliseconds(250))
+        if let frame = axFrame(of: window, until: probeDeadline),
+           let page = businessWebArea(in: window, until: probeDeadline) {
+            let hit = visibleRecommendCard(in: page, windowFrame: frame, until: probeDeadline)
+            if hit.kind == .video { return }
+            if hit.kind == .livePreview, let card = hit.card, previousCard.map({ !CFEqual($0, card) }) ?? true {
+                let button = playSwitchNextButton(in: page, windowFrame: frame, until: .now() + .milliseconds(200))
+                enqueuePreviewSkip(app: app, window: window, generation: generation, button: button,
+                                   observeAfter: previousCard == nil ? card : nil)
+                return
+            }
+        }
+        let retry = DispatchTime.now() + .milliseconds(80)
+        guard retry < deadline else { return }
+        feedQueue.asyncAfter(deadline: retry) {
+            self.skipInitialLivePreviewsIfNeeded(app: app, window: window, generation: generation,
+                                                 previousCard: previousCard, until: deadline)
+        }
+    }
+
+    private func enqueuePreviewSkip(app: NSRunningApplication, window: AXUIElement, generation: WatchGeneration,
+                                    button: AXUIElement?, observeAfter firstCard: AXUIElement?) {
+        // Quit waits for feedQueue on actionQueue. Never wait in the reverse direction.
+        let freshUntil = DispatchTime.now() + .milliseconds(80)
+        actionQueue.async {
+            guard self.canSkipPreview(app, generation: generation), DispatchTime.now() < freshUntil else { return }
+            let result = button.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
+            if Self.needsDownArrowAfterNextPress(result) {
+                guard self.canSkipPreview(app, generation: generation),
+                      self.postKeyboardTap(keyCode: 125, flags: []) else { return }
+            }
+            // Allow one more skip only after the transition settles on a different live card.
+            guard let firstCard else { return }
+            let deadline = DispatchTime.now() + .milliseconds(1200)
+            self.feedQueue.asyncAfter(deadline: .now() + .milliseconds(350)) {
+                self.skipInitialLivePreviewsIfNeeded(app: app, window: window, generation: generation,
+                                                     previousCard: firstCard, until: deadline)
+            }
+        }
+    }
+
+    private func fullscreenCardKind(app: NSRunningApplication, until deadline: DispatchTime) -> RecommendMediaCardKind {
+        guard DispatchTime.now() < deadline else { return .unknown }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        guard let window = focusedOrFirstWindow(axApp: axApp, until: deadline),
+              let frame = axFrame(of: window, until: deadline) else { return .unknown }
+        var page = businessWebArea(in: window, until: deadline)
+        if page == nil && DispatchTime.now() < deadline {
+            enableElectronAccessibility(axApp, until: deadline)
+            guard DispatchTime.now() < deadline else { return .unknown }
+            page = businessWebArea(in: window, until: deadline)
+        }
+        guard let page else { return .unknown }
+        return visibleRecommendCard(in: page, windowFrame: frame, until: deadline).kind
+    }
+
+    private func handleFullscreenLocked() -> ActionOutcome {
+        guard let app = douyinRunningApp() else { return ActionOutcome(ok: false, error: "抖音未运行，请先点「一键开刷」") }
+        let deadline = DispatchTime.now() + .milliseconds(250)
+        if let err = ensureDouyinFocusedLocked(app, until: deadline) { return ActionOutcome(ok: false, error: err) }
+        if fullscreenCardKind(app: app, until: deadline) == .livePreview {
+            return ActionOutcome(ok: false, error: "当前是直播预览，不支持视频全屏")
+        }
+        guard !app.isTerminated, app.isActive else {
+            return ActionOutcome(ok: false, error: "抖音已退出或不在前台，未发送全屏快捷键")
+        }
+        return postKeyboardTap(keyCode: 4, flags: []) ? ActionOutcome(ok: true, error: nil) : ActionOutcome(ok: false, error: "发送按键事件失败")
     }
 
     // MARK: - Keyboard & Speed Hold Watchdog
@@ -1840,13 +2021,13 @@ final class CommentReader {
     }
 
     var secondsLeft: Double {
-        (Double(deadline.uptimeNanoseconds) - Double(DispatchTime.now().uptimeNanoseconds)) / 1e9
+        deadline.secondsRemaining
     }
 
     func prepare(_ element: AXUIElement) throws {
-        let time = secondsLeft
-        guard time > 0 else { throw CommentFailure.timeout }
-        AXUIElementSetMessagingTimeout(element, Float(min(time, 0.10)))
+        guard deadline.prepareAX(element, cap: 0.10) else {
+            throw secondsLeft > 0 ? CommentFailure.unknown : CommentFailure.timeout
+        }
     }
 
     func values(_ names: [String], of element: AXUIElement) throws -> [Any] {
@@ -1854,6 +2035,7 @@ final class CommentReader {
         var output: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, .init(rawValue: 0), &output) == .success,
               let values = output as? [Any], values.count == names.count else { throw CommentFailure.unknown }
+        guard secondsLeft > 0 else { throw CommentFailure.timeout }
         for raw in values where CFGetTypeID(raw as CFTypeRef) == AXValueGetTypeID() {
             let value = raw as! AXValue
             guard AXValueGetType(value) == .axError else { continue }

@@ -221,6 +221,44 @@ private func checkDouyinCommentsParsing() throws {
     try assertCondition((decoded?["comments"] as? [[String: Any]])?.count == 2, "评论应可被 JSON 往返编码")
 }
 
+private func checkRecommendMediaCardDetection() throws {
+    let win = CGRect(x: 284, y: 1473, width: 1470, height: 923), vis = CGRect(x: 444, y: 1529, width: 1242, height: 856)
+    let zero = CGRect(x: 444, y: 2396, width: 1242, height: 0), off = CGRect(x: 444, y: 2500, width: 1242, height: 856)
+    let fs = CGRect(x: 1638, y: 2345, width: 32, height: 32), zeroFs = CGRect(x: 1638, y: 2396, width: 32, height: 0)
+    func slide(_ f: CGRect, _ c: CommentNode) -> CommentNode {
+        CommentNode(classes: ["dySwiperSlide", "page-recommend-container"], frame: f, children: [c])
+    }
+    func feed(_ slides: [CommentNode]) -> CommentNode {
+        CommentNode(domID: "slidelist", classes: ["slidelist", "recommend-slidelist"], frame: vis, children: [CommentNode(children: slides)])
+    }
+    let live = CommentNode(domID: "slider-card", classes: ["MediaNotSupportStyleFullScreen"], frame: vis,
+                           children: [CommentNode(classes: ["LivePlayer_Preview"], frame: vis)])
+    let preload = CommentNode(domID: "sliderVideo", classes: ["sliderVideo"], frame: zero,
+                              children: [CommentNode(classes: ["xgplayer-fullscreen"], frame: zeroFs)])
+    let video = CommentNode(domID: "sliderVideo", classes: ["sliderVideo"], frame: vis, children: [
+        CommentNode(classes: ["basePlayerContainer", "MediaNotSupportStyle"], frame: vis,
+                    children: [CommentNode(classes: ["xgplayer-fullscreen"], frame: fs)])
+    ])
+    let hybrid = CommentNode(domID: "slider-card", classes: ["MediaNotSupportStyleFullScreen"], frame: vis,
+                             children: [CommentNode(classes: ["xgplayer-fullscreen"], frame: fs)])
+    try assertCondition(
+        DouyinController.recommendMediaCardKind(in: feed([slide(vis, live), slide(zero, preload), slide(off, preload)]), windowFrame: win) == .livePreview &&
+        DouyinController.recommendMediaCardKind(in: feed([slide(vis, video), slide(zero, live)]), windowFrame: win) == .video &&
+        DouyinController.recommendMediaCardKind(in: feed([slide(vis, hybrid)]), windowFrame: win) == .video &&
+        DouyinController.recommendMediaCardKind(in: CommentNode(domID: "other", frame: win), windowFrame: win) == .unknown &&
+        DouyinController.recommendMediaCardKind(in: feed([slide(vis, live)]), windowFrame: win, reader: CommentReader(deadline: .now())) == .unknown,
+        "推荐流直播预览、普通视频与屏外预加载卡片识别失败"
+    )
+    try assertCondition(
+        !DouyinController.needsDownArrowAfterNextPress(.cannotComplete) &&
+        !DouyinController.needsDownArrowAfterNextPress(.success) &&
+        !DouyinController.needsDownArrowAfterNextPress(.failure) &&
+        DouyinController.needsDownArrowAfterNextPress(.actionUnsupported) &&
+        DouyinController.needsDownArrowAfterNextPress(nil),
+        "只有确定未执行切条时才能补发下方向键"
+    )
+}
+
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
@@ -230,6 +268,7 @@ private func runSmokeTestMode() -> Never {
         try checkDouyinLaunchEnvironment()
         try checkDouyinWindowWait()
         try checkDouyinCommentsParsing()
+        try checkRecommendMediaCardDetection()
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -383,14 +422,14 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(iconResp.statusCode == 200, "GET /icon.svg 应返回 200，实际为 \(iconResp.statusCode)")
 
         // 7. POST /api/action dry-run sanity check
-        let actResp = try performSyncHTTP(
-            url: URL(string: "\(base)/api/action")!,
-            method: "POST",
-            headers: ["X-Auth-Token": token],
-            bodyObject: ["action": "next"]
-        )
-        try assertCondition(actResp.statusCode == 200 && (actResp.json?["ok"] as? Bool) == true, "POST /api/action dry-run 失败")
-        try assertCondition(controller.remoteActivity().actionLabel == "上滑 · 下一条", "/api/action 应记录动作回执")
+        for (actName, label) in [("next", "上滑 · 下一条"), ("fullscreen", "全屏")] {
+            let actResp = try performSyncHTTP(
+                url: URL(string: "\(base)/api/action")!, method: "POST",
+                headers: ["X-Auth-Token": token], bodyObject: ["action": actName]
+            )
+            try assertCondition(actResp.statusCode == 200 && (actResp.json?["ok"] as? Bool) == true, "POST /api/action dry-run 失败")
+            try assertCondition(controller.remoteActivity().actionLabel == label, "/api/action 应记录动作回执")
+        }
 
         // 7b. GET /api/comments & comment actions dry-run
         let commentsResp = try performSyncHTTP(
@@ -511,6 +550,7 @@ private func runSmokeTestMode() -> Never {
                 "commentsAuthAndEndpoint": true,
                 "commentsActionsDryRunAndReceipts": true,
                 "commentsParserUnitTests": true,
+                "recommendCardKindUnitTests": true,
                 "quitDouyinDryRunAndReceipt": true,
                 "lockAndDisplaySleepDryRunAndReceipt": true,
                 "sleepNowPreservesSleepAction": true,
