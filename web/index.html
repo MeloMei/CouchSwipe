@@ -291,6 +291,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .key.on::before{opacity:1}
 .press{transform:scale(.96)}
 .press::after{opacity:.05}
+#updateDot{position:absolute;top:10px;left:calc(50% + 9px);width:6px;height:6px;border-radius:50%;background:var(--coral)}
 #muteBtn .x{display:none}
 #muteBtn.on .x{display:inline}
 #muteBtn.on .wave{display:none}
@@ -323,6 +324,20 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
 .tile{position:relative;height:78px;border-radius:20px;background:var(--chip);color:var(--ink);font-size:12.5px;font-weight:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:transform .15s var(--ease)}
 .tile svg{width:22px;height:22px}
+#moreSheet .panel{max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+#updateRow,#updateCard{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;font-variant-numeric:tabular-nums}
+#updateRow{padding:5px 2px 5px 8px;border-bottom:1px solid var(--edge)}
+#updateCard{flex-wrap:wrap;padding:12px 12px 12px 16px;margin-bottom:12px;border-radius:22px;background:var(--coral-soft);animation:fadeIn .15s ease}
+#updateCard .update-copy{flex:1 1 146px;min-width:0;overflow-wrap:anywhere}
+#updateTitle{font-weight:600;text-wrap:balance}
+#updateVersion,#updateDetail{display:block;margin-top:3px;font-size:12px;line-height:1.5;color:var(--ink-2);text-wrap:pretty}
+#updateDetail.notes{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.update-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.update-btn{min-height:44px;padding:0 8px;font-size:13px;font-weight:600;color:var(--coral-ink);white-space:nowrap;transition:transform .18s var(--ease)}
+.update-btn:focus-visible{outline:2px solid var(--coral-ink);outline-offset:2px}
+#updateCheck:disabled,#updateRelease{color:var(--ink-2)}
+#updateAction{min-width:86px;padding:0 12px;border-radius:12px;background:var(--coral);color:#301813}
+#updateAction:disabled{background:transparent;color:var(--ink)}
 .gestures{list-style:none;margin:0 2px 8px}
 .gestures li{display:flex;align-items:center;justify-content:space-between;height:44px;border-bottom:1px solid var(--edge);font-size:14px}
 .gestures li:last-child{border-bottom:0}
@@ -367,14 +382,155 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 #pairInput:focus{border-color:var(--coral-line)}
 #pairInput::placeholder{color:var(--ink-3)}
 .pair-actions{display:flex;gap:8px;margin-top:10px}
-.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600}
+.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600;transition:transform .15s var(--ease)}
 .pair-actions .primary{background:var(--grad);color:#FFFFFF}
+.pair-card .opt{height:50px;border-radius:16px;margin-bottom:10px}
+#pairScanBtn:disabled{opacity:.75;cursor:default}
+#pairHintWrap{margin:2px 0 10px;display:flex;flex-direction:column;gap:8px}
+.pair-hint{margin:0!important;padding:10px 12px;border-radius:14px;background:var(--warn-soft);color:var(--warn)!important;font-size:12.5px!important;line-height:1.5!important;text-wrap:pretty}
+#pairSettingsBtn{margin-bottom:0}
+#pairToggleManual{margin:2px auto 0;height:38px;padding:0 14px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--ink-2);font-size:13px;font-weight:500;transition:transform .15s var(--ease)}
+#pairToggleManual svg{width:14px;height:14px;transition:transform .2s var(--ease)}
+#pairToggleManual[aria-expanded="true"] svg{transform:rotate(180deg)}
+#pairManualBox{margin-top:12px}
+#openInAppBtn{margin-bottom:8px}
 #pairClose{margin-top:10px;width:100%;height:44px;color:var(--ink-2);font-size:14px;letter-spacing:.1em}
+
+/* ── comment reader: bedside-size type, the phone reads what the big screen shows ── */
+#commentSheet{--fs:19px}
+#commentSheet[data-size="s"]{--fs:16px}
+#commentSheet[data-size="l"]{--fs:22px}
+#commentSheet .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
+.rd-head{flex:none;position:relative;padding:10px 6px 4px 20px}
+.rd-head .grip{margin:0 auto 6px}
+.rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--edge);opacity:0;transition:opacity .18s var(--ease)}
+#commentSheet.scrolled .rd-head::after{opacity:1}
+.rd-bar{display:flex;align-items:center;gap:2px;height:46px}
+.rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
+.rd-count{font:600 15px/1 var(--round);color:var(--ink-3)}
+.rd-size{flex:none;display:flex;align-items:center;height:36px;margin-right:4px;border-radius:18px;background:var(--chip)}
+.rd-size button{width:42px;height:36px;display:grid;place-items:center;color:var(--ink);font-family:var(--round);font-weight:600;line-height:1;transition:opacity .15s}
+.rd-size button:first-child{font-size:13px;padding-top:2px}
+.rd-size button:last-child{font-size:19px}
+.rd-size button:disabled{opacity:.3;cursor:default}
+.rd-size i{width:1px;height:16px;background:var(--chip-2)}
+#cmtRefresh.busy svg{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+#cmtScroll{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
+
+.cmt{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.cmt:last-child{border-bottom:0}
+.cmt.enter{animation:rowIn .26s var(--ease) both}
+@keyframes rowIn{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
+.av{position:relative;flex:none;width:calc(var(--fs)*2);height:calc(var(--fs)*2);border-radius:50%;overflow:hidden;background:var(--chip-2);color:var(--ink-2);
+  display:grid;place-items:center;font:600 calc(var(--fs)*.82)/1 var(--font)}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.av.loaded img{opacity:1}
+.c-main{flex:1;min-width:0}
+.c-head{display:flex;align-items:center;gap:6px;min-height:calc(var(--fs)*1.3)}
+.c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--ink-2)}
+.c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--chip);color:var(--ink-2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
+.c-tag.author{background:var(--coral-soft);color:var(--coral-ink)}
+/* Interaction marks (作者赞过, 作者回复过…) describe what happened to the comment, not who wrote it, so they whisper beside the time. */
+.c-tag.status{height:auto;padding:.22em .6em;background:var(--chip);color:var(--ink-3);font-size:inherit;font-weight:500}
+.c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font:500 calc(var(--fs)*.72)/1 var(--round);color:var(--ink-3)}
+.c-likes svg{width:1.15em;height:1.15em}
+.c-body{margin-top:5px;font-size:var(--fs);line-height:1.58;color:var(--ink);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-wrap}
+.c-body img{display:inline-block;width:1.3em;height:1.3em;margin:0 .04em;vertical-align:-.3em;object-fit:contain}
+/* Attached photos and stickers sit under the text at a size you can read from bed; the box is sized before load so rows never jump. */
+.c-media{margin-top:10px}
+.c-head + .c-media{margin-top:8px}
+.c-media.grid{display:grid;gap:8px}
+.c-media.two{grid-template-columns:repeat(2,1fr);max-width:min(248px,100%)}
+.c-media.three{grid-template-columns:repeat(3,1fr);max-width:min(312px,100%)}
+.c-img-btn{position:relative;display:block;padding:0;border-radius:12px;overflow:hidden;background:var(--chip);transition:transform .15s var(--ease)}
+.c-img-btn::before,.c-img-btn::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none}
+.c-img-btn::before{box-shadow:inset 0 0 0 1px var(--edge)}
+.c-img-btn::after{background:var(--ink);opacity:0;transition:opacity .12s}
+.c-img-btn img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.c-img-btn.loaded img{opacity:1}
+.c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:112px;min-height:64px}
+.c-media.grid .c-img-btn{aspect-ratio:1;border-radius:10px}
+.c-img-btn.failed{display:grid;place-items:center;cursor:default}
+.c-media.one .c-img-btn.failed{display:inline-grid;min-width:0;min-height:0;height:40px;padding:0 14px}
+.c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--ink-3);text-align:center}
+.c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
+.c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--chip-2)}
+.c-replies.enter{animation:fadeIn .24s var(--ease) both}
+.c-replies .cmt{gap:10px;padding:4px 0 14px;border:0}
+.c-replies .cmt:last-child{padding-bottom:4px}
+.c-replies .av{width:calc(var(--fs)*1.5);height:calc(var(--fs)*1.5);font-size:calc(var(--fs)*.64)}
+.c-replies .c-body{font-size:calc(var(--fs)*.95)}
+.pill{position:relative;margin-top:12px;height:max(40px,calc(var(--fs)*2));padding:0 16px 0 14px;border-radius:99px;background:var(--chip);color:var(--ink);
+  display:inline-flex;align-items:center;gap:6px;font-size:max(13px,calc(var(--fs)*.74));font-weight:600;transition:transform .15s var(--ease)}
+.pill svg{width:1.1em;height:1.1em}
+.pill[aria-busy="true"]{color:var(--ink-2)}
+.spin{width:1em;height:1em;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+
+.rd-foot{display:flex;justify-content:center;padding:14px 0 6px}
+.rd-more{height:44px;padding:0 20px;border-radius:22px;background:var(--chip);color:var(--ink-2);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;transition:transform .15s var(--ease)}
+.rd-more.end{background:transparent;color:var(--ink-3);font-weight:500}
+
+.rd-skeleton{animation:pulse 1.4s ease-in-out infinite}
+.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.sk:last-child{border-bottom:0}
+.sk .av{background:var(--chip)}
+.sk-lines{flex:1;display:flex;flex-direction:column;gap:11px;padding-top:4px}
+.sk-lines i{display:block;height:calc(var(--fs)*.78);border-radius:7px;background:var(--chip)}
+.sk-lines i:first-child{width:34%;height:calc(var(--fs)*.62)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+
+.rd-state{display:flex;flex-direction:column;align-items:center;text-align:center;padding:56px 8px 24px}
+.rd-state .badge{width:54px;height:54px;margin-bottom:18px;border-radius:50%;display:grid;place-items:center;background:var(--chip);color:var(--ink-2)}
+.rd-state .badge svg{width:24px;height:24px}
+.rd-state h4{font-size:18px;font-weight:600;color:var(--ink);margin-bottom:8px}
+.rd-state p{max-width:300px;font-size:15px;line-height:1.6;color:var(--ink-2);margin-bottom:26px;text-wrap:pretty}
+.rd-state .opt{max-width:300px}
+.rd-in{animation:fadeIn .2s var(--ease) .04s both}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+#cmtNote{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:500;
+  box-shadow:var(--shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
+#cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ── photo viewer: always dark so the picture carries the light, whatever the theme ──
+   Script sizes the picture to fill the stage (capped at 3× its pixels); max-* only guards the frame before that runs. */
+#photoLightbox{
+  --lb-bg:rgba(12,12,14,.97);--lb-ink:#F2F1EE;--lb-ink-2:rgba(242,241,238,.68);--lb-chip:rgba(255,255,255,.12);
+  --sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
+  position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;opacity:0;color:var(--lb-ink);
+  transition:opacity .2s var(--ease),visibility 0s .2s}
+#photoLightbox.open{visibility:visible;pointer-events:auto;opacity:1;transition:opacity .22s var(--ease),visibility 0s}
+.lb-scrim{position:absolute;inset:0;background:var(--lb-bg)}
+.lb-stage{position:absolute;top:calc(var(--sa-t) + 68px);bottom:calc(var(--sa-b) + 68px);left:calc(var(--sa-l) + 12px);right:calc(var(--sa-r) + 12px);
+  display:flex;align-items:center;justify-content:center;pointer-events:none}
+#photoLightbox.multi .lb-stage{bottom:calc(var(--sa-b) + 84px)}
+.lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;pointer-events:auto;
+  transform:scale(.96);transition:transform .26s var(--ease),opacity .18s var(--ease)}
+#photoLightbox.open .lb-stage img{transform:none}
+/* Hide instantly so the previous photo never lingers while the next one loads. */
+.lb-stage.loading img{opacity:0;transition-duration:.26s,0s}
+.lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
+.lb-stage.loading .lb-spin{opacity:1}
+.lb-fail{font-size:15px;color:var(--lb-ink-2)}
+.lb-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--lb-chip);color:var(--lb-ink);transition:transform .15s var(--ease),opacity .15s}
+.lb-btn svg{width:20px;height:20px}
+.lb-btn:disabled{opacity:.3;cursor:default}
+.lb-btn.press{transform:scale(.94)}
+.lb-close{position:absolute;top:calc(var(--sa-t) + 14px);right:calc(var(--sa-r) + 14px)}
+.lb-nav{position:absolute;left:0;right:0;bottom:calc(var(--sa-b) + 18px);display:flex;align-items:center;justify-content:center;gap:22px}
+.lb-count{min-width:52px;text-align:center;font:600 15px/1 var(--round);color:var(--lb-ink-2);letter-spacing:.04em}
 
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip{transition-property:opacity!important}
+  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote,.c-img-btn,.lb-btn,.lb-stage img{transition-property:opacity!important}
+  #cmtNote{transform:translate3d(-50%,0,0)}
+  .lb-stage img{transform:none!important}
+  .cmt.enter,.c-replies.enter,.rd-in{animation:fadeIn .15s ease both!important}
+  .rd-skeleton,#cmtRefresh.busy svg,.spin{animation:none!important}
   .panel{transform:none!important;opacity:0}
   .sheet.open .panel{opacity:1}
   .press{transform:none}
@@ -453,7 +609,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       <svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/><path class="x" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
       <span id="muteLbl">静音</span>
     </button>
-    <button class="key" data-cmd="more-sheet">
+    <button class="key" id="moreBtn" data-cmd="more-sheet">
+      <i id="updateDot" hidden aria-hidden="true"></i>
       <svg class="i" viewBox="0 0 24 24"><circle class="solid" cx="6" cy="12" r="1.4"/><circle class="solid" cx="12" cy="12" r="1.4"/><circle class="solid" cx="18" cy="12" r="1.4"/></svg>
       <span>更多</span>
     </button>
@@ -502,8 +659,18 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
 <section id="moreSheet" class="sheet" aria-hidden="true">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel scroll-y">
     <div class="grip"></div>
+    <div id="updateCard" hidden>
+      <div class="update-copy" role="status">
+        <strong id="updateTitle"></strong>
+        <span id="updateDetail" hidden></span>
+      </div>
+      <div class="update-actions">
+        <button class="update-btn" id="updateRelease" data-cmd="update-release" hidden>发布页</button>
+        <button class="update-btn" id="updateAction" data-cmd="update-install"></button>
+      </div>
+    </div>
     <div class="tiles">
       <button class="tile" id="launchTile" data-cmd="launch">
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path id="launchIcon" d="M7 4.5v15l12-7.5z"/></svg>
@@ -524,6 +691,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       <button class="tile" data-cmd="reconnect">
         <svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>刷新连接
       </button>
+    </div>
+    <button id="openInAppBtn" class="opt" data-cmd="open-in-app" hidden>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></svg>
+      <span>在「躺刷」App 中打开</span>
+    </button>
+    <div id="updateRow" hidden>
+      <div>应用更新<span id="updateVersion" role="status"></span></div>
+      <button class="update-btn" id="updateCheck" data-cmd="update-check">检查更新</button>
     </div>
     <button class="cancel" data-cmd="close">取消</button>
   </div>
@@ -548,15 +723,93 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   </div>
 </section>
 
+<section id="commentSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
+  <div class="scrim" data-cmd="close"></div>
+  <div class="panel">
+    <header class="rd-head">
+      <div class="grip"></div>
+      <div class="rd-bar">
+        <h3 id="cmtTitle" class="rd-title">评论<span id="cmtCount" class="rd-count"></span></h3>
+        <div class="rd-size" role="group" aria-label="评论字号">
+          <button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><i aria-hidden="true"></i><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
+        </div>
+        <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>
+        </button>
+        <button class="icon-btn" data-cmd="close" aria-label="关闭评论">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="cmtScroll" class="scroll-y">
+      <div id="cmtSkeleton" class="rd-skeleton" aria-hidden="true">
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:92%"></i><i style="width:58%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:76%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:88%"></i><i style="width:40%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:64%"></i></div></div>
+      </div>
+      <div id="cmtState" class="rd-state" hidden>
+        <div class="badge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></svg></div>
+        <h4 id="cmtStateTitle"></h4>
+        <p id="cmtStateText"></p>
+        <button class="opt primary" data-cmd="reader-retry">重试</button>
+        <button id="cmtLegacy" class="opt ghost" data-cmd="reader-legacy">改用大屏触控滚屏</button>
+      </div>
+      <div id="cmtFeed" role="feed" aria-labelledby="cmtTitle" aria-busy="false"></div>
+      <div id="cmtFoot" class="rd-foot" hidden><button id="cmtMore" class="rd-more" data-cmd="reader-more"></button></div>
+    </div>
+    <div id="cmtNote" aria-hidden="true"></div>
+    <div id="cmtLive" class="sr" role="status" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
+  <div class="lb-scrim" data-cmd="photo-close"></div>
+  <div id="lbStage" class="lb-stage">
+    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false">
+    <i class="spin lb-spin" aria-hidden="true"></i>
+    <p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+  </div>
+  <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+  </button>
+  <div id="lbNav" class="lb-nav" hidden>
+    <button id="lbPrev" class="lb-btn" type="button" data-cmd="photo-prev" aria-label="上一张">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>
+    </button>
+    <span id="lbCount" class="lb-count" aria-live="polite"></span>
+    <button id="lbNext" class="lb-btn" type="button" data-cmd="photo-next" aria-label="下一张">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>
+    </button>
+  </div>
+</section>
+
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
   <div class="pair-card">
-    <div class="badge"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div>
+    <div class="badge">
+      <svg id="pairBadgeLink" class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+      <svg id="pairBadgeQr" class="i" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></svg>
+    </div>
     <h2 id="pairTitle">尚未配对</h2>
     <p id="pairText">在 Mac「躺刷」窗口点右上角「配对」扫码</p>
-    <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
-    <div class="pair-actions">
-      <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
-      <button class="primary" data-cmd="pair-submit">连接</button>
+    <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></svg>
+      <span id="pairScanLbl">扫码配对</span>
+    </button>
+    <div id="pairHintWrap" hidden>
+      <p id="pairHint" class="pair-hint" role="alert"></p>
+      <button id="pairSettingsBtn" class="opt ghost" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
+    </div>
+    <button id="pairToggleManual" data-cmd="pair-toggle-manual" aria-expanded="false" aria-controls="pairManualBox" hidden>
+      <span>手动粘贴配对链接</span>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    <div id="pairManualBox">
+      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
+      <div class="pair-actions">
+        <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
+        <button id="pairSubmit" class="primary" data-cmd="pair-submit">连接</button>
+      </div>
     </div>
     <button id="pairClose" data-cmd="pair-close" hidden>取消</button>
   </div>
@@ -622,10 +875,20 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
     launchTile: $('launchTile'), launchIcon: $('launchIcon'), launchLabel: $('launchLabel'),
     sleepSheet: $('sleepSheet'), powerSheet: $('powerSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
+    commentSheet: $('commentSheet'), cmtCount: $('cmtCount'), cmtSmaller: $('cmtSmaller'), cmtLarger: $('cmtLarger'), cmtRefresh: $('cmtRefresh'),
+    cmtScroll: $('cmtScroll'), cmtSkeleton: $('cmtSkeleton'), cmtState: $('cmtState'), cmtStateTitle: $('cmtStateTitle'), cmtStateText: $('cmtStateText'),
+    cmtLegacy: $('cmtLegacy'), cmtFeed: $('cmtFeed'), cmtFoot: $('cmtFoot'), cmtMore: $('cmtMore'), cmtNote: $('cmtNote'), cmtLive: $('cmtLive'),
+    photoLightbox: $('photoLightbox'), lbStage: $('lbStage'), lbImg: $('lbImg'), lbFail: $('lbFail'), lbClose: $('lbClose'),
+    lbNav: $('lbNav'), lbPrev: $('lbPrev'), lbNext: $('lbNext'), lbCount: $('lbCount'),
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
     sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
-    pair: $('pair'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
+    openInAppBtn: $('openInAppBtn'),
+    pair: $('pair'), pairBadgeLink: $('pairBadgeLink'), pairBadgeQr: $('pairBadgeQr'),
+    pairTitle: $('pairTitle'), pairText: $('pairText'), pairScanBtn: $('pairScanBtn'), pairScanLbl: $('pairScanLbl'),
+    pairHintWrap: $('pairHintWrap'), pairHint: $('pairHint'), pairSettingsBtn: $('pairSettingsBtn'),
+    pairToggleManual: $('pairToggleManual'), pairManualBox: $('pairManualBox'),
+    pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
     themeColor: document.querySelector('meta[name="theme-color"]'),
   };
 
@@ -647,6 +910,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     if (!bridge || typeof bridge[name] !== 'function') return false;
     try { bridge[name](...args); return true; } catch { return false; }
   };
+  const canNativeScanQr = () => {
+    const bridge = nativeBridge();
+    if (!bridge || typeof bridge.canScanQr !== 'function') return false;
+    try { return Boolean(bridge.canScanQr()); } catch { return false; }
+  };
+  const triggerNativeRediscover = () => {
+    if (!callBridge('rediscoverMac')) callBridge('rediscover');
+  };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   const state = {
@@ -659,7 +930,6 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     muted: false,
     volumeAdjustable: true,
     mode: 'video',      // video | comment
-    pairPending: false,
     watching: false,
   };
 
@@ -718,41 +988,82 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     constructor(kind, data) { super(kind); this.kind = kind; this.data = data; }
   }
 
-  async function api(path, body, externalController, timeout = REQUEST_TIMEOUT_MS) {
-    if (!state.token) { onUnauthorized(); throw new ApiError('auth'); }
-    const controller = externalController || new AbortController();
+  let connectionGen = 0;
+  let pairAttempt = null;
+  const requests = new Set();
+
+  function invalidateConnection() {
+    connectionGen++;
+    stopPolling();
+    if (pairAttempt) clearTimeout(pairAttempt.discoveryTimeout);
+    pairAttempt = null;
+    statusController = null;
+    pendingVolume = null;
+    for (const controller of requests) controller.abort();
+    requests.clear();
+  }
+
+  // A cancelled fetch may already have headers or be waiting for its JSON body.
+  async function requestEndpoint({ baseUrl, token }, path, body, controller, timeout) {
+    const generation = connectionGen;
+    const stale = () => generation !== connectionGen || !requests.has(controller);
     const timer = setTimeout(() => controller.abort(), timeout);
-    const headers = { 'X-Auth-Token': state.token };
+    requests.add(controller);
+    const headers = { 'X-Auth-Token': token };
     if (body) headers['Content-Type'] = 'application/json';
     try {
-      const res = await fetch((state.baseUrl || '') + path, {
+      const res = await fetch(baseUrl + path, {
         method: body ? 'POST' : 'GET',
         headers,
         body: body ? JSON.stringify(body) : undefined,
         cache: 'no-store',
+        redirect: 'error',
         keepalive: Boolean(body),
         signal: controller.signal,
       });
-      if (res.status === 401) { onUnauthorized(); throw new ApiError('auth'); }
+      if (stale()) throw new ApiError('cancelled');
+      if (res.status === 401) throw new ApiError('auth');
       let data = null;
-      try { data = await res.json(); } catch { /* empty body */ }
-      setLink('ok');
-      if (!res.ok || (data && data.ok === false)) throw new ApiError('http', data);
+      try { data = await res.json(); } catch { /* status requires a JSON body below */ }
+      if (stale()) throw new ApiError('cancelled');
+      if (controller.signal.aborted) throw new ApiError('network');
+      if (!res.ok) throw new ApiError('http', data);
+      if (path === '/api/status' && !(data && data.ok === true
+          && typeof data.port === 'number' && typeof data.host === 'string')) {
+        throw new ApiError('protocol');
+      }
+      if (data && data.ok === false) throw new ApiError('http', data);
       return data || {};
     } catch (err) {
-      if (externalController && externalController.signal.aborted && externalController !== statusController) {
-        throw new ApiError('cancelled');
-      }
-      if (!(err instanceof ApiError)) { setLink('off'); throw new ApiError('network'); }
-      throw err;
+      if (stale()) throw new ApiError('cancelled');
+      throw err instanceof ApiError ? err : new ApiError('network');
     } finally {
       clearTimeout(timer);
+      requests.delete(controller);
+    }
+  }
+
+  async function api(path, body, controller = new AbortController(), timeout = REQUEST_TIMEOUT_MS) {
+    if (pairAttempt) throw new ApiError('cancelled');
+    if (!state.token) { onUnauthorized(); throw new ApiError('auth'); }
+    const generation = connectionGen;
+    try {
+      if (nativeBridge() && !state.baseUrl) throw new ApiError('network');
+      const data = await requestEndpoint(state, path, body, controller, timeout);
+      if (generation !== connectionGen) throw new ApiError('cancelled');
+      setLink('ok');
+      return data;
+    } catch (err) {
+      if (generation !== connectionGen || err.kind === 'cancelled') throw new ApiError('cancelled');
+      if (err.kind === 'auth') onUnauthorized();
+      else if (err.kind === 'network' || err.kind === 'protocol') setLink('off');
+      throw err;
     }
   }
 
   let lastFailureAt = 0;
   function reportFailure(err) {
-    if (err && err.kind === 'auth') return;
+    if (err?.kind === 'auth' || err?.kind === 'cancelled') return;
     const now = Date.now();
     if (now - lastFailureAt < FAILURE_TOAST_GAP_MS) return;
     lastFailureAt = now;
@@ -775,6 +1086,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         return data;
       },
       (err) => {
+        if (err.kind === 'cancelled') return;
         reportFailure(err);
         if (confirmVolume(volumeRevision)) refreshStatus(true);
         return null;
@@ -795,7 +1107,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const timeout = body.mode === 'now' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     return api('/api/sleep', body, undefined, timeout).then(
       (data) => { mergeStatus(data, sequence); refreshStatus(); return data; },
-      (err) => { reportFailure(err); refreshStatus(); return null; },
+      (err) => { reportFailure(err); if (err.kind !== 'cancelled') refreshStatus(); return null; },
     );
   }
 
@@ -829,9 +1141,22 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   /* ── status ── */
 
+  let rediscoveryTimer = 0;
+  function syncRediscovery() {
+    const active = nativeBridge() && state.link === 'off' && (!pairAttempt || pairAttempt.automatic) && document.visibilityState === 'visible';
+    if (active && !rediscoveryTimer) {
+      triggerNativeRediscover();
+      rediscoveryTimer = setInterval(triggerNativeRediscover, 8000);
+    } else if (!active) {
+      clearInterval(rediscoveryTimer);
+      rediscoveryTimer = 0;
+    }
+  }
+
   function setLink(link) {
     if (state.link === link) return;
     state.link = link;
+    syncRediscovery();
     renderStatus();
   }
 
@@ -857,10 +1182,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   let statusController = null;
   async function refreshStatus(force) {
-    if (!state.token || state.link === 'auth') return;
+    if (pairAttempt || !state.token || state.link === 'auth') return;
     if (statusController) {
       if (!force) return;
-      try { statusController.abort(); } catch { /* ignore */ }
+      requests.delete(statusController);
+      statusController.abort();
       statusController = null;
     }
     const controller = new AbortController();
@@ -877,9 +1203,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   }
 
   let pollTimer = 0;
-  function startPolling(force) {
+  function startPolling({ force = false, immediate = true } = {}) {
     stopPolling();
-    refreshStatus(Boolean(force));
+    syncRediscovery();
+    if (pairAttempt || !state.token || state.link === 'auth' || document.visibilityState !== 'visible') return;
+    if (immediate) refreshStatus(force);
     pollTimer = setInterval(() => refreshStatus(false), POLL_MS);
   }
   function stopPolling() { clearInterval(pollTimer); pollTimer = 0; }
@@ -926,6 +1254,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.launchIcon.setAttribute('d', s.douyinRunning ? 'M9 5l-5 5 5 5M5 10h9a5 5 0 0 1 0 10' : 'M7 4.5v15l12-7.5z');
     if (!gesture.volume) renderRailIdle();
     renderSleep();
+    syncOpenInAppEntry();
   }
 
   function renderSleep() {
@@ -1010,8 +1339,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return { x: clientX - r.left, y: clientY - r.top };
   };
 
-  function doNext() { haptic('confirm'); act('next'); }
-  function doPrev() { haptic('confirm'); act('prev'); }
+  function doNext() { haptic('confirm'); forgetComments(); act('next'); }
+  function doPrev() { haptic('confirm'); forgetComments(); act('prev'); }
   function doPlayPause(point) {
     haptic('tick');
     const { h } = zoneSize();
@@ -1035,7 +1364,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     state.mode = mode;
     const comment = mode === 'comment';
     document.body.classList.toggle('mode-comment', comment);
-    els.cmtBtn.classList.toggle('on', comment);
+    els.cmtBtn.classList.toggle('on', comment || reader.open);
   }
 
   function toggleComment() {
@@ -1052,7 +1381,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     haptic('tick');
     act('mute_toggle').then((data) => {
       if (data === null) { state.muted = previous; renderStatus(); return; }
-      setTimeout(refreshStatus, 300);
+      if (data) setTimeout(refreshStatus, 300);
     });
   }
 
@@ -1429,18 +1758,737 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
   }
+  // Every close path (button, scrim, dock, Android back, popstate) funnels through here.
   function hideSheets() {
+    const readerWasOpen = els.commentSheet.classList.contains('open');
+    hidePhoto();
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
     resetSleepNowConfirm();
     endDialDrag(true);
+    if (readerWasOpen) onReaderHidden();
   }
+  // In a browser tab the sheet and the photo viewer each own one history entry.
+  const historyDepth = () => (nativeBridge() || !history.state ? 0 : history.state.photo ? 2 : history.state.sheet ? 1 : 0);
   function closeSheets() {
     if (!openSheetEl()) return;
+    const depth = historyDepth();
     hideSheets();
-    if (!nativeBridge() && history.state && history.state.sheet) history.back();
+    if (depth) history.go(-depth);
   }
-  // Android back gesture closes the sheet instead of leaving the remote.
-  window.addEventListener('popstate', hideSheets);
+  // Android back gesture peels one layer at a time: the photo first, then the sheet, never the remote itself.
+  window.addEventListener('popstate', () => {
+    if (lightbox.open) { closePhoto(true); return; }
+    if (history.state && history.state.sheet) return;
+    hideSheets();
+  });
+
+  /* ── photo viewer ── */
+
+  const lightbox = { open: false, images: [], index: 0, url: '', returnFocus: null, swipe: null, swipedAt: 0 };
+
+  function renderPhoto() {
+    const { images, index } = lightbox;
+    const image = images[index];
+    const url = image.url;
+    const multi = images.length > 1;
+    lightbox.url = url;
+    els.photoLightbox.classList.toggle('multi', multi);
+    els.lbNav.hidden = !multi;
+    els.lbCount.textContent = `${index + 1} / ${images.length}`;
+    els.lbPrev.disabled = index === 0;
+    els.lbNext.disabled = index === images.length - 1;
+    const img = els.lbImg;
+    const failed = failedImages.has(url);
+    els.lbFail.hidden = !failed;
+    img.hidden = failed;
+    img.onload = img.onerror = null;
+    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
+    if (img.getAttribute('src') !== url) {
+      img.removeAttribute('src');
+      img.style.width = img.style.height = '';
+    }
+    if (failed) { els.lbStage.classList.remove('loading'); return; }
+    img.alt = image.alt;
+    img.onload = () => {
+      if (lightbox.url !== url) return;
+      loadedImages.add(url);
+      fitPhoto();
+      els.lbStage.classList.remove('loading');
+    };
+    img.onerror = () => {
+      if (lightbox.url !== url) return;
+      failedImages.add(url);
+      renderPhoto();
+    };
+    img.src = url;
+    // A photo already shown in the list comes straight from the memory cache, so it is ready in this same frame.
+    const ready = img.complete && img.naturalWidth > 0;
+    if (ready) fitPhoto();
+    els.lbStage.classList.toggle('loading', !ready);
+  }
+
+  // Comment photos are often only ~250px wide; fill the stage like a real viewer, but stop at 3× so a sticker never turns to mush.
+  const LIGHTBOX_MAX_UPSCALE = 3;
+  function fitPhoto() {
+    const img = els.lbImg;
+    const { naturalWidth: width, naturalHeight: height } = img;
+    const { clientWidth: stageWidth, clientHeight: stageHeight } = els.lbStage;
+    if (!width || !height || !stageWidth || !stageHeight) return;
+    const scale = Math.min(stageWidth / width, stageHeight / height, LIGHTBOX_MAX_UPSCALE);
+    img.style.width = Math.round(width * scale) + 'px';
+    img.style.height = Math.round(height * scale) + 'px';
+  }
+  // Rotation and the multi-photo nav both resize the stage.
+  new ResizeObserver(() => { if (lightbox.open) fitPhoto(); }).observe(els.lbStage);
+
+  function openPhoto(btn) {
+    const item = findComment(btn.dataset.id);
+    if (!item || !item.images.length) return;
+    if (!lightbox.open && !nativeBridge() && history.state && history.state.sheet) history.pushState({ sheet: true, photo: true }, '');
+    lightbox.images = item.images;
+    lightbox.index = clamp(Number(btn.dataset.index) || 0, 0, item.images.length - 1);
+    lightbox.returnFocus = btn;
+    renderPhoto();
+    if (!lightbox.open) {
+      lightbox.open = true;
+      els.photoLightbox.classList.add('open');
+      els.photoLightbox.setAttribute('aria-hidden', 'false');
+      els.lbClose.focus({ preventScroll: true });
+    }
+    haptic('tick');
+  }
+
+  // Silent teardown shared by every close path; closePhoto adds the feel and the history bookkeeping.
+  function hidePhoto() {
+    if (!lightbox.open) return;
+    lightbox.open = false;
+    lightbox.swipe = null;
+    lightbox.url = '';
+    els.photoLightbox.classList.remove('open');
+    els.photoLightbox.setAttribute('aria-hidden', 'true');
+    const back = lightbox.returnFocus;
+    lightbox.returnFocus = null;
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+  }
+
+  function closePhoto(fromHistory) {
+    if (!lightbox.open) return false;
+    hidePhoto();
+    haptic('tick');
+    if (!fromHistory && !nativeBridge() && history.state && history.state.photo) history.back();
+    return true;
+  }
+
+  function stepPhoto(direction) {
+    const next = clamp(lightbox.index + direction, 0, lightbox.images.length - 1);
+    if (!lightbox.open || next === lightbox.index) return;
+    lightbox.index = next;
+    renderPhoto();
+    haptic('detent');
+  }
+
+  // A drag past the tap slop is never a tap, so it can page but cannot close.
+  els.photoLightbox.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.target.closest('button')) return;
+    lightbox.swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  els.photoLightbox.addEventListener('pointerup', (e) => {
+    const swipe = lightbox.swipe;
+    lightbox.swipe = null;
+    if (!swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (Math.hypot(dx, dy) <= TAP_SLOP) return;
+    lightbox.swipedAt = performance.now();
+    if (Math.abs(dx) >= SWIPE_H_PX && Math.abs(dx) > Math.abs(dy) * 1.4) stepPhoto(dx < 0 ? 1 : -1);
+  });
+  els.photoLightbox.addEventListener('pointercancel', () => { lightbox.swipe = null; });
+  document.addEventListener('keydown', (e) => {
+    if (!lightbox.open) return;
+    if (e.key === 'Escape') closePhoto(false);
+    else if (e.key === 'ArrowLeft') stepPhoto(-1);
+    else if (e.key === 'ArrowRight') stepPhoto(1);
+    else return;
+    e.preventDefault();
+  });
+
+  /* ── comment reader ── */
+
+  const READER_SIZE_KEY = 'couchswipe_comment_size';
+  const READER_SIZES = ['s', 'm', 'l'];
+  const READER_SIZE_LABEL = { s: '标准字号', m: '大字', l: '特大字' };
+  // Opening waits up to ~2s for the big-screen panel, then walks the accessibility tree;
+  // expanding replies waits up to ~4.2s on the Mac. One budget covers every comment action, with room for the round trip.
+  const COMMENTS_TIMEOUT_MS = 6000;
+  const MORE_GAP_MS = 900;
+  const MORE_STALL_LIMIT = 2;
+  const EXPAND_PREFIX_CHARS = 24;
+  const NOTE_MS = 1800;
+
+  const reader = {
+    session: 0,          // bumped on close and on video switch so late replies never land in the wrong list
+    open: false,
+    items: [],           // this video's top-level comments in screen order, merged by id
+    nodes: new Map(),    // id → { el, rev }
+    total: '',
+    bigOpen: null,       // only a successful snapshot can confirm the panel is closed
+    loading: false,
+    loadingMore: false,
+    expanding: new Set(),
+    stalls: 0,
+    exhausted: false,
+    tailId: '',
+    lastMoreAt: 0,
+    footVisible: false,
+    problem: null,       // { title, text, legacy } when nothing readable is on screen
+    keepBigScreen: false,
+  };
+
+  const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
+  const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : '');
+  const positiveSize = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const loadedImages = new Set();
+  const failedImages = new Set();
+
+  function normalizeComment(raw) {
+    if (!raw || typeof raw !== 'object' || !cleanText(raw.id)) return null;
+    const body = typeof raw.text === 'string' ? raw.text : '';
+    const segments = (Array.isArray(raw.segments) ? raw.segments : []).flatMap((seg) => {
+      if (seg && seg.type === 'text' && typeof seg.text === 'string' && seg.text) return [{ type: 'text', text: seg.text }];
+      if (seg && seg.type === 'emoji') return [{ type: 'emoji', alt: cleanText(seg.alt), url: httpUrl(seg.url) }];
+      return [];
+    });
+    const label = cleanText(raw.expandLabel);
+    const seenImages = new Set();
+    const images = (Array.isArray(raw.images) ? raw.images : []).flatMap((image) => {
+      const url = httpUrl(image && image.url);
+      if (!url || seenImages.has(url)) return [];
+      seenImages.add(url);
+      return [{ url, alt: cleanText(image.alt) || '评论图片', width: positiveSize(image.width), height: positiveSize(image.height) }];
+    });
+    return {
+      id: cleanText(raw.id),
+      author: cleanText(raw.author),
+      avatarUrl: httpUrl(raw.avatarUrl),
+      segments: segments.length ? segments : (body ? [{ type: 'text', text: body }] : []),
+      text: body,
+      meta: cleanText(raw.meta),
+      likes: cleanText(raw.likes),
+      tags: (Array.isArray(raw.tags) ? raw.tags : []).map(cleanText).filter(Boolean),
+      images,
+      // Collapsing is left to the big screen; the reader only ever adds replies.
+      expandLabel: label && !label.includes('收起') ? label : null,
+      replies: (Array.isArray(raw.replies) ? raw.replies : []).map(normalizeComment).filter(Boolean),
+      rev: 0,
+    };
+  }
+
+  function readSnapshot(raw) {
+    if (!raw || typeof raw.open !== 'boolean') return null;
+    return {
+      open: raw.open,
+      total: cleanText(raw.totalText),
+      error: cleanText(raw.error),
+      comments: (Array.isArray(raw.comments) ? raw.comments : []).map(normalizeComment).filter(Boolean),
+    };
+  }
+
+  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'images', 'text', 'meta', 'likes', 'tags', 'expandLabel'];
+
+  function findComment(id) {
+    for (const item of reader.items) {
+      if (item.id === id) return item;
+      const reply = item.replies.find((entry) => entry.id === id);
+      if (reply) return reply;
+    }
+    return null;
+  }
+
+  function updateComment(known, next) {
+    let changed = false;
+    for (const key of COMMENT_FIELDS) {
+      if (JSON.stringify(known[key]) !== JSON.stringify(next[key])) { known[key] = next[key]; changed = true; }
+    }
+    const replies = mergeComments(known.replies, next.replies);
+    if (replies.added || replies.changed) changed = true;
+    if (changed) known.rev++;
+    return changed;
+  }
+
+  // Douyin recycles rows that scroll away, so each snapshot is only a window onto the list:
+  // refresh what it shows in place, slot unseen rows next to their on-screen neighbours, keep everything else.
+  function mergeComments(list, incoming) {
+    const byId = new Map(list.map((item) => [item.id, item]));
+    const pending = [];
+    let added = 0, changed = false, anchor = -1;
+    for (const next of incoming) {
+      const known = byId.get(next.id);
+      if (known) {
+        let at = list.indexOf(known);
+        if (at < 0) continue;
+        if (updateComment(known, next)) changed = true;
+        if (pending.length) { list.splice(at, 0, ...pending); at += pending.length; added += pending.length; pending.length = 0; }
+        anchor = at;
+      } else {
+        byId.set(next.id, next);
+        if (anchor >= 0) { list.splice(++anchor, 0, next); added++; } else pending.push(next);
+      }
+    }
+    if (pending.length) { list.push(...pending); added += pending.length; }
+    return { added, changed };
+  }
+
+  /* rendering — every comment string goes in through textContent, never markup */
+
+  function createEl(tag, className, content) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content) node.textContent = content;
+    return node;
+  }
+
+  const firstGlyph = (name) => (Array.from(name)[0] || '·').toUpperCase();
+
+  function buildAvatar(item) {
+    const avatar = createEl('span', 'av', firstGlyph(item.author));
+    avatar.setAttribute('aria-hidden', 'true');
+    const url = item.avatarUrl;
+    if (!url || failedImages.has(url)) return avatar;
+    const img = new Image();
+    img.alt = '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    if (loadedImages.has(url)) avatar.classList.add('loaded');
+    img.addEventListener('load', () => { loadedImages.add(url); avatar.classList.add('loaded'); });
+    img.addEventListener('error', () => { failedImages.add(url); img.remove(); });
+    img.src = url;
+    avatar.appendChild(img);
+    return avatar;
+  }
+
+  const emojiText = (alt) => (alt ? (alt.startsWith('[') ? alt : `[${alt}]`) : '');
+
+  function buildBody(item) {
+    const body = createEl('p', 'c-body');
+    for (const seg of item.segments) {
+      if (seg.type === 'text') { body.appendChild(document.createTextNode(seg.text)); continue; }
+      const fallback = emojiText(seg.alt);
+      if (!seg.url || failedImages.has(seg.url)) { if (fallback) body.appendChild(document.createTextNode(fallback)); continue; }
+      const img = new Image();
+      img.alt = fallback;
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => { failedImages.add(seg.url); img.replaceWith(document.createTextNode(fallback)); });
+      img.src = seg.url;
+      body.appendChild(img);
+    }
+    return body;
+  }
+
+  // A lone photo keeps its own shape inside a comfortable reading box, sized before load so the row never jumps.
+  // The server reports the size once the big screen has laid the photo out; until then a readable square holds the place
+  // and the photo's own pixels settle the shape on load. Growth stops at 2.5× so a small sticker never outgrows a real photo.
+  const SINGLE_PHOTO = { maxWidth: 220, maxHeight: 240, minWidth: 112, minHeight: 64, maxScale: 2.5, placeholder: 156 };
+  function sizeSinglePhoto(btn, width, height) {
+    const known = width > 0 && height > 0;
+    const ratio = known ? width / height : 1;
+    const fitWidth = known ? Math.min(SINGLE_PHOTO.maxWidth, SINGLE_PHOTO.maxHeight * ratio, width * SINGLE_PHOTO.maxScale) : SINGLE_PHOTO.placeholder;
+    const boxWidth = clamp(Math.round(fitWidth), SINGLE_PHOTO.minWidth, SINGLE_PHOTO.maxWidth);
+    const boxHeight = clamp(Math.round(boxWidth / ratio), SINGLE_PHOTO.minHeight, SINGLE_PHOTO.maxHeight);
+    btn.style.width = boxWidth + 'px';
+    // A narrow reply column shrinks the width; the ratio keeps the height in step instead of cropping.
+    btn.style.aspectRatio = `${boxWidth} / ${boxHeight}`;
+  }
+
+  function markPhotoFailed(btn) {
+    btn.disabled = true;
+    btn.classList.add('failed');
+    btn.style.width = btn.style.aspectRatio = '';
+    btn.replaceChildren(createEl('span', 'c-img-fail', '图片加载失败'));
+  }
+
+  function buildMedia(item) {
+    const count = item.images.length;
+    const single = count === 1;
+    const media = createEl('div', single ? 'c-media one' : `c-media grid ${count === 2 || count === 4 ? 'two' : 'three'}`);
+    item.images.forEach((image, index) => {
+      const btn = createEl('button', 'c-img-btn');
+      btn.type = 'button';
+      btn.dataset.cmd = 'reader-photo';
+      btn.dataset.id = item.id;
+      btn.dataset.index = String(index);
+      btn.setAttribute('aria-label', single ? '查看大图' : `查看大图 ${index + 1} / ${count}`);
+      media.appendChild(btn);
+      if (failedImages.has(image.url)) { markPhotoFailed(btn); return; }
+      const sizeKnown = image.width > 0 && image.height > 0;
+      if (single) sizeSinglePhoto(btn, image.width, image.height);
+      const img = new Image();
+      img.alt = image.alt;
+      img.decoding = 'async';
+      // The drawer holds only a handful of comments; lazy loading just makes the WebView wait before it even asks.
+      img.fetchPriority = 'high';
+      img.referrerPolicy = 'no-referrer';
+      if (loadedImages.has(image.url)) btn.classList.add('loaded');
+      img.addEventListener('load', () => {
+        loadedImages.add(image.url);
+        if (single && !sizeKnown) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
+        btn.classList.add('loaded');
+      });
+      img.addEventListener('error', () => { failedImages.add(image.url); markPhotoFailed(btn); });
+      img.src = image.url;
+      // A rebuilt row finds the photo already decoded, so its true shape is set now instead of flashing the placeholder square.
+      if (single && !sizeKnown && img.complete && img.naturalWidth) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
+      btn.appendChild(img);
+    });
+    return media;
+  }
+
+  const HEART_PATH ='M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function icon(paths) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'i');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  function fillExpandButton(button, label, busy) {
+    button.replaceChildren(busy ? createEl('i', 'spin') : icon(['M7 10l5 5 5-5']), document.createTextNode(busy ? '正在展开…' : label));
+    button.setAttribute('aria-busy', String(busy));
+  }
+
+  // Identity tags (作者, 置顶, 热评) say who or what the comment is and sit by the name;
+  // interaction marks (作者赞过, 作者回复过, 朋友赞过…) say what happened to it and sit by the time.
+  const isStatusTag = (tag) => /回复过|赞过|很赞|喜欢/.test(tag);
+
+  function buildComment(item, isReply) {
+    const row = createEl('article', 'cmt');
+    row.dataset.id = item.id;
+    const main = createEl('div', 'c-main');
+    const head = createEl('div', 'c-head');
+    head.appendChild(createEl('span', 'c-name', item.author || '抖音用户'));
+    const statusTags = item.tags.filter(isStatusTag);
+    for (const tag of item.tags) {
+      if (!isStatusTag(tag)) head.appendChild(createEl('span', tag === '作者' ? 'c-tag author' : 'c-tag', tag));
+    }
+    if (item.likes && item.likes !== '0') {
+      const likes = createEl('span', 'c-likes');
+      likes.append(icon([HEART_PATH]), document.createTextNode(item.likes));
+      likes.setAttribute('aria-label', `${item.likes} 赞`);
+      head.appendChild(likes);
+    }
+    main.appendChild(head);
+    if (item.segments.length) main.appendChild(buildBody(item));
+    if (item.images.length) main.appendChild(buildMedia(item));
+    if (item.meta || statusTags.length) {
+      const meta = createEl('div', 'c-meta');
+      if (item.meta) meta.appendChild(createEl('span', 'c-when', item.meta));
+      for (const tag of statusTags) meta.appendChild(createEl('span', 'c-tag status', tag));
+      main.appendChild(meta);
+    }
+    if (!isReply && item.replies.length) {
+      const replies = createEl('div', 'c-replies');
+      for (const reply of item.replies) replies.appendChild(buildComment(reply, true));
+      main.appendChild(replies);
+    }
+    if (!isReply && item.expandLabel) {
+      const button = createEl('button', 'pill');
+      button.dataset.cmd = 'reader-expand';
+      button.dataset.id = item.id;
+      fillExpandButton(button, item.expandLabel, reader.expanding.has(item.id));
+      main.appendChild(button);
+    }
+    row.append(buildAvatar(item), main);
+    return row;
+  }
+
+  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only changed rows rebuild.
+  function renderFeed(animateNew) {
+    const feed = els.cmtFeed;
+    const live = new Set();
+    let previous = null;
+    for (const item of reader.items) {
+      live.add(item.id);
+      let node = reader.nodes.get(item.id);
+      if (!node || node.rev !== item.rev) {
+        const row = buildComment(item, false);
+        if (node) node.el.replaceWith(row);
+        else if (animateNew) row.classList.add('enter');
+        node = { el: row, rev: item.rev };
+        reader.nodes.set(item.id, node);
+      }
+      const slot = previous ? previous.nextSibling : feed.firstChild;
+      if (slot !== node.el) feed.insertBefore(node.el, slot);
+      previous = node.el;
+    }
+    for (const [id, node] of reader.nodes) {
+      if (!live.has(id)) { node.el.remove(); reader.nodes.delete(id); }
+    }
+  }
+
+  function revealView(node, visible) {
+    if (node.hidden === !visible) return;
+    node.hidden = !visible;
+    node.classList.remove('rd-in');
+    if (visible) { void node.offsetWidth; node.classList.add('rd-in'); }
+  }
+
+  function renderFooter() {
+    const more = els.cmtMore;
+    more.classList.toggle('end', reader.exhausted && !reader.loadingMore);
+    more.setAttribute('aria-busy', String(reader.loadingMore));
+    if (reader.loadingMore) more.replaceChildren(createEl('i', 'spin'), document.createTextNode('正在加载更多…'));
+    else more.textContent = reader.exhausted ? '已显示当前全部 · 点此重试加载' : '加载更多评论';
+  }
+
+  function renderReader() {
+    const hasItems = reader.items.length > 0;
+    const view = hasItems ? 'list' : reader.loading ? 'loading' : 'problem';
+    revealView(els.cmtSkeleton, view === 'loading');
+    revealView(els.cmtState, view === 'problem');
+    els.cmtFeed.hidden = !hasItems;
+    els.cmtFoot.hidden = !hasItems;
+    if (view === 'problem') {
+      const problem = reader.problem || describeProblem({});
+      els.cmtStateTitle.textContent = problem.title;
+      els.cmtStateText.textContent = problem.text;
+      els.cmtLegacy.hidden = !problem.legacy;
+    }
+    els.cmtCount.textContent = reader.total;
+    els.cmtRefresh.classList.toggle('busy', reader.loading);
+    els.cmtFeed.setAttribute('aria-busy', String(reader.loading || reader.loadingMore));
+    renderFooter();
+  }
+
+  let noteTimer = 0;
+  function readerNote(message) {
+    els.cmtNote.textContent = message;
+    els.cmtLive.textContent = message;
+    els.cmtNote.classList.add('on');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => els.cmtNote.classList.remove('on'), NOTE_MS);
+  }
+
+  /* network */
+
+  async function commentRequest(action, extra) {
+    const sequence = ++audioSequence;
+    try {
+      const data = await api('/api/action', Object.assign({ action }, extra), undefined, COMMENTS_TIMEOUT_MS);
+      mergeStatus(data, sequence);
+      return { snapshot: readSnapshot(data.comments), error: '' };
+    } catch (err) {
+      if (err.kind === 'http' && err.data) {
+        mergeStatus(err.data, sequence);
+        const snapshot = readSnapshot(err.data.comments);
+        return { snapshot, error: cleanText(err.data.error) || (snapshot && snapshot.error) || 'Mac 端没能读取评论' };
+      }
+      return { snapshot: null, error: '', offline: err.kind !== 'auth' };
+    }
+  }
+
+  function describeProblem(result) {
+    if (result.offline) return { title: '连不上 Mac', text: '请确认 Mac 已打开「躺刷」，再点重试', legacy: false };
+    const snap = result.snapshot;
+    const error = result.error || snap?.error;
+    if (error) return { title: '没读到评论', text: error, legacy: true };
+    if (snap && !snap.open) return { title: '大屏没打开评论区', text: '可能不在普通视频页，比如直播间', legacy: true };
+    return { title: '暂时没读到评论', text: '这条视频可能还没有评论，或大屏评论还在加载', legacy: true };
+  }
+
+  function absorb({ snapshot: snap, error }) {
+    reader.bigOpen = snap && !snap.error && !error ? Boolean(snap.open) : null;
+    if (!snap?.open || !snap.comments.length) return null;
+    if (snap.total) reader.total = snap.total;
+    reader.tailId = snap.comments[snap.comments.length - 1].id;
+    return mergeComments(reader.items, snap.comments);
+  }
+
+  async function loadSnapshot() {
+    if (!reader.open || reader.loading) return;
+    const session = reader.session;
+    const firstLoad = !reader.items.length;
+    reader.loading = true;
+    renderReader();
+    const result = await commentRequest('comments_open');
+    if (session !== reader.session) return;
+    reader.loading = false;
+    if (absorb(result)) {
+      reader.problem = null;
+      reader.exhausted = false;
+      reader.stalls = 0;
+      renderFeed(!firstLoad);
+    } else {
+      reader.problem = describeProblem(result);
+      if (reader.items.length) readerNote(reader.problem.title);
+      haptic('warn');
+    }
+    renderReader();
+    if (reader.footVisible) loadMore(false);
+  }
+
+  async function loadMore(manual) {
+    if (!reader.open || reader.loading || reader.loadingMore || !reader.items.length) return;
+    if (!manual && (reader.exhausted || performance.now() - reader.lastMoreAt < MORE_GAP_MS)) return;
+    if (manual) { reader.exhausted = false; reader.stalls = 0; }
+    const session = reader.session;
+    const tailBefore = reader.tailId;
+    reader.loadingMore = true;
+    reader.lastMoreAt = performance.now();
+    renderReader();
+    const result = await commentRequest('comments_more');
+    if (session !== reader.session) return;
+    reader.loadingMore = false;
+    let progressed = false;
+    const merged = absorb(result);
+    if (merged) {
+      // After a reopen the big screen starts from the top again: a moving tail means it is still catching up.
+      progressed = merged.added > 0 || reader.tailId !== tailBefore;
+      renderFeed(true);
+    } else {
+      readerNote(describeProblem(result).title);
+    }
+    reader.stalls = progressed ? 0 : reader.stalls + 1;
+    reader.exhausted = reader.stalls >= MORE_STALL_LIMIT;
+    renderReader();
+    if (!reader.exhausted && reader.footVisible) setTimeout(() => { if (session === reader.session) loadMore(false); }, MORE_GAP_MS);
+  }
+
+  function setExpandBusy(id) {
+    const node = reader.nodes.get(id);
+    const button = node && node.el.querySelector(':scope > .c-main > .pill');
+    const item = reader.items.find((entry) => entry.id === id);
+    if (button && item && item.expandLabel) fillExpandButton(button, item.expandLabel, reader.expanding.has(id));
+  }
+
+  async function expandReplies(id) {
+    const item = reader.items.find((entry) => entry.id === id);
+    if (!item || !item.expandLabel || reader.expanding.has(id)) return;
+    const session = reader.session;
+    const before = { replies: item.replies.length, label: item.expandLabel };
+    reader.expanding.add(id);
+    setExpandBusy(id);
+    haptic('tick');
+    const result = await commentRequest('comments_expand', {
+      id: item.id,
+      author: item.author,
+      textPrefix: Array.from(item.text).slice(0, EXPAND_PREFIX_CHARS).join(''),
+      expandLabel: item.expandLabel,
+    });
+    if (session !== reader.session) return;
+    reader.expanding.delete(id);
+    absorb(result);
+    renderFeed(true);
+    setExpandBusy(id);
+    if (item.replies.length > before.replies || item.expandLabel !== before.label) {
+      haptic('confirm');
+      reader.nodes.get(id)?.el.querySelector('.c-replies')?.classList.add('enter');
+    } else {
+      haptic('warn');
+      readerNote(result.offline ? '连不上 Mac' : (result.error || '没能展开，请再点一次'));
+    }
+  }
+
+  /* open, close, hand-off */
+
+  function openReader() {
+    reader.open = true;
+    reader.keepBigScreen = false;
+    haptic('tick');
+    openSheet(els.commentSheet);
+    els.cmtBtn.classList.add('on');
+    loadSnapshot();
+  }
+
+  function onReaderHidden() {
+    const ids = [...reader.expanding];
+    reader.open = false;
+    reader.session++;
+    reader.loading = false;
+    reader.loadingMore = false;
+    reader.expanding.clear();
+    ids.forEach(setExpandBusy);
+    clearTimeout(noteTimer);
+    els.cmtNote.classList.remove('on');
+    els.cmtBtn.classList.toggle('on', state.mode === 'comment');
+    reader.bigOpen = null;
+    if (reader.keepBigScreen) { reader.keepBigScreen = false; return; }
+    // An open request may still land on the Mac after a client-side timeout, so close unless we know it is unreachable.
+    if (state.link !== 'off') act('comments_close');
+  }
+
+  function commentEntry() {
+    if (state.mode === 'comment') { toggleComment(); return; }
+    if (reader.open) closeSheets(); else openReader();
+  }
+
+  // Falls back to the touchpad ruler that scrolls the big-screen comments, so nothing regresses when reading fails.
+  function useBigScreenScroll() {
+    const needsOpen = reader.bigOpen === false;
+    reader.keepBigScreen = true;
+    closeSheets();
+    setMode('comment');
+    haptic('confirm');
+    if (!needsOpen) return;
+    act('comment').then((data) => { if (data === null) setMode('video'); });
+  }
+
+  function forgetComments() {
+    reader.session++;
+    reader.bigOpen = null;
+    reader.items = [];
+    reader.nodes.forEach((node) => node.el.remove());
+    reader.nodes.clear();
+    Object.assign(reader, { total: '', loading: false, loadingMore: false, stalls: 0, exhausted: false, tailId: '', problem: null });
+    reader.expanding.clear();
+    els.cmtScroll.scrollTop = 0;
+    renderReader();
+  }
+
+  /* type size — keeps the comment you are reading in place while the text reflows */
+
+  function applyReaderSize(size, keepPlace) {
+    const scroller = els.cmtScroll;
+    const top = scroller.getBoundingClientRect().top;
+    const anchor = keepPlace ? [...els.cmtFeed.children].find((row) => row.getBoundingClientRect().bottom > top) : null;
+    const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+    els.commentSheet.dataset.size = size;
+    if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - top - offset;
+    els.cmtSmaller.disabled = size === READER_SIZES[0];
+    els.cmtLarger.disabled = size === READER_SIZES[READER_SIZES.length - 1];
+  }
+
+  function stepReaderSize(direction) {
+    const current = READER_SIZES.indexOf(els.commentSheet.dataset.size);
+    const next = READER_SIZES[clamp(current + direction, 0, READER_SIZES.length - 1)];
+    if (next === els.commentSheet.dataset.size) return;
+    storage.set(READER_SIZE_KEY, next);
+    applyReaderSize(next, true);
+    haptic('detent');
+    readerNote(READER_SIZE_LABEL[next]);
+  }
+
+  /* scrolling */
+
+  let readerScrolled = false;
+  els.cmtScroll.addEventListener('scroll', () => {
+    const scrolled = els.cmtScroll.scrollTop > 2;
+    if (scrolled === readerScrolled) return;
+    readerScrolled = scrolled;
+    els.commentSheet.classList.toggle('scrolled', scrolled);
+  }, { passive: true });
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      reader.footVisible = entries.some((entry) => entry.isIntersecting);
+      if (reader.footVisible) loadMore(false);
+    }, { root: els.cmtScroll, rootMargin: '0px 0px 520px 0px' }).observe(els.cmtFoot);
+  }
 
   /* ── sleep dial ── */
 
@@ -1646,10 +2694,46 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     manual: ['重新配对', '扫描 Mac「躺刷」窗口里的配对二维码，或在此粘贴配对码'],
   };
 
+  const NATIVE_PAIR_COPY = {
+    missing: ['尚未配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
+    expired: ['配对已失效', '在 Mac「躺刷」窗口点右上角「配对」，重新扫码即可连接'],
+    invalid: ['配对码无效', '请在 Mac「躺刷」窗口点右上角「配对」，重新扫码或核对配对链接'],
+    manual: ['重新配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
+  };
+
+  function setManualExpanded(expanded) {
+    els.pairManualBox.hidden = !expanded;
+    els.pairToggleManual.setAttribute('aria-expanded', String(Boolean(expanded)));
+  }
+
+  function setScanBusy(busy) {
+    els.pairScanBtn.disabled = Boolean(busy);
+    els.pairScanLbl.textContent = busy ? '正在打开相机…' : '扫码配对';
+  }
+
+  let pairReason = '';
+  function userIsPairing() {
+    return els.pair.classList.contains('open') && (pairReason === 'manual' || !els.pairHintWrap.hidden
+      || !els.pairManualBox.hidden || els.pairScanBtn.disabled);
+  }
+
   function showPair(reason) {
-    const [title, text] = PAIR_COPY[reason];
+    pairReason = reason;
+    const scanMode = canNativeScanQr();
+    const copyMap = scanMode ? NATIVE_PAIR_COPY : PAIR_COPY;
+    const [title, text] = copyMap[reason] || copyMap.missing;
     els.pairTitle.textContent = title;
     els.pairText.textContent = text;
+    els.pairBadgeQr.hidden = !scanMode;
+    els.pairBadgeLink.hidden = scanMode;
+    els.pairScanBtn.hidden = !scanMode;
+    els.pairToggleManual.hidden = !scanMode;
+    els.pairHintWrap.hidden = true;
+    els.pairHint.textContent = '';
+    els.pairSettingsBtn.hidden = true;
+    els.pairInput.placeholder = scanMode ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
+    setScanBusy(false);
+    setManualExpanded(!scanMode);
     els.pairClose.hidden = reason !== 'manual';
     els.pairPaste.hidden = !(navigator.clipboard && typeof navigator.clipboard.readText === 'function');
     abortGesture();
@@ -1658,67 +2742,194 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.pair.classList.add('open');
   }
   function hidePair() {
+    setScanBusy(false);
     els.pairInput.blur();
     els.pair.classList.remove('open');
   }
 
-  function onUnauthorized() {
-    const reason = state.pairPending ? 'invalid' : state.token ? 'expired' : 'missing';
-    state.pairPending = false;
-    state.link = 'auth';
-    stopPolling();
-    renderStatus();
-    showPair(reason);
-  }
-
-  function parseToken(raw) {
-    const value = String(raw || '').trim();
-    const match = value.match(/[?&#]t=([^&#\s]+)/);
-    if (!match) return value;
-    try { return decodeURIComponent(match[1]); } catch { return match[1]; }
-  }
-
-  function setToken(token) {
-    state.token = token;
-    storage.set(TOKEN_KEY, token);
-    callBridge('saveToken', token);
-  }
-
-  function applyPairUrlHostIfNative(raw) {
-    if (!nativeBridge()) return;
-    const trimmed = String(raw || '').trim();
-    if (!/^https?:\/\//i.test(trimmed)) return;
-    try {
-      const parsed = new URL(trimmed);
-      if (!parsed.hostname) return;
-      const port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
-      state.baseUrl = `${parsed.protocol}//${parsed.hostname}:${port}`;
-      callBridge('saveHost', parsed.hostname, port);
-    } catch { /* ignore invalid url */ }
-  }
-
-  async function submitPair() {
-    const raw = els.pairInput.value;
-    const token = parseToken(raw);
-    if (!token) { haptic('warn'); els.pairInput.focus(); return; }
-    applyPairUrlHostIfNative(raw);
-    setToken(token);
-    els.pairInput.value = '';
+  function dismissPair() {
+    if (pairAttempt) invalidateConnection();
     hidePair();
-    state.pairPending = true;
-    state.link = 'connecting';
-    renderStatus();
-    const sequence = ++audioSequence;
+    startPolling();
+  }
+
+  function onUnauthorized() {
+    stopPolling();
+    setLink('auth');
+    if (!userIsPairing()) showPair(state.token ? 'expired' : 'missing');
+  }
+
+  const validToken = (value) => typeof value === 'string' && /^[0-9a-fA-F]{32}$/.test(value);
+  const isLocalMdnsHost = (host) => host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+local$/.test(host);
+  const cleanHost = (host) => host.toLowerCase().replace(/^\[([0-9a-f:.]*:[0-9a-f:.]*)\]$/, '$1').replace(/\.local\.$/, '.local');
+  function isDirectHost(host) {
+    if (host === 'localhost') return true;
+    if (host.includes(':')) {
+      if (!/^[0-9a-f:.]+$/.test(host)) return false;
+      try {
+        const ip = new URL('http://[' + host + ']').hostname;
+        return ip === '[::1]' || /^\[f[cd][0-9a-f]{2}:/.test(ip);
+      } catch { return false; }
+    }
+    const parts = host.split('.');
+    if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return false;
+    const [a, b] = parts.map(Number);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+
+  function directEndpoint({ host, port, scheme = 'http' }) {
+    if (typeof host !== 'string' || !isDirectHost(host) || !Number.isInteger(port) || port < 1 || port > 65535
+        || !['http', 'https'].includes(scheme)) return null;
+    const address = host.includes(':') ? '[' + host + ']' : host;
+    return { host, port, scheme, baseUrl: scheme + '://' + address + ':' + port };
+  }
+
+  // Check the literal authority before URL can turn shorthand, octal or a dot segment into a different target.
+  function parseAddress(scheme, authority) {
+    const match = /^(\[[a-f0-9:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?$/i.exec(authority);
+    if (!match) return null;
+    const host = cleanHost(match[1]);
+    const port = match[2] ? Number(match[2]) : scheme === 'https' ? 443 : 80;
+    if (port < 1 || port > 65535) return null;
+    return { host, port, scheme, isLocal: isLocalMdnsHost(host) };
+  }
+
+  function endpointFromBase(raw) {
+    const match = /^(https?):\/\/([^/?#]+)\/?$/i.exec(raw);
+    const address = match && parseAddress(match[1].toLowerCase(), match[2]);
+    return address && directEndpoint(address);
+  }
+
+  // In the app all three input methods use PairingPayload. Standalone browsers lack the bridge.
+  function parsePairing(raw) {
+    const value = String(raw || '').trim();
+    const bridge = nativeBridge();
+    if (bridge) {
+      try { return JSON.parse(bridge.parsePairing(value)); } catch { return null; }
+    }
+    if (validToken(value)) return { token: value, host: '', port: 0, isLocal: false };
+    const match = /^(https?|couchswipe):\/\/([^/?#]+)(?:\/(?:pair)?)?(?:\?([^#]*))?(?:#([^#]*))?$/.exec(
+      value.replace(/^[A-Za-z]+:/, s => s.toLowerCase()));
+    if (!match || /[\s\\]|%(?![a-f\d]{2})/i.test(value)) return null;
+    const [, scheme, authority, query, fragment] = match;
+    const params = new URLSearchParams([query, fragment].filter(Boolean).join('&'));
+    const tokens = params.getAll('t').concat(params.getAll('token'));
+    if (tokens.length !== 1 || !validToken(tokens[0]) || params.getAll('host').length > 1
+        || params.getAll('port').length > 1) return null;
+    let address;
+    if (scheme === 'couchswipe') {
+      if (authority.toLowerCase() !== 'pair') return null;
+      const host = cleanHost(params.get('host') || '');
+      const port = params.get('port') ?? '17890';
+      if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+      address = { host, port: Number(port), isLocal: isLocalMdnsHost(host) };
+    } else {
+      address = parseAddress(scheme, authority);
+    }
+    if (!address || !(address.isLocal || isDirectHost(address.host))) return null;
+    return { ...address, token: tokens[0] };
+  }
+
+  function cancelPairAttempt() {
+    if (!pairAttempt) return;
+    invalidateConnection();
+    startPolling({ immediate: false });
+  }
+
+  function pairingError(message, focus = false, settings = false) {
+    cancelPairAttempt();
+    if (!els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'invalid');
+    els.pairHint.textContent = message;
+    els.pairHintWrap.hidden = false;
+    els.pairSettingsBtn.hidden = !settings;
+    if (focus) {
+      setManualExpanded(true);
+      els.pairInput.focus();
+    }
+    haptic('warn');
+  }
+
+  function failPairing(attempt, kind) {
+    if (pairAttempt !== attempt) return;
+    pairAttempt = null;
+    if (!attempt.automatic) {
+      const messages = {
+        auth: '配对码已失效，请重新扫描 Mac 上的配对二维码',
+        protocol: '该地址没有返回「躺刷」状态，请核对配对链接',
+        http: 'Mac 没有返回有效状态，请确认「躺刷」已打开',
+        save: '保存配对信息失败，请重试',
+      };
+      pairingError(messages[kind] || '找不到 Mac，请确认在同一网络并打开「躺刷」，或粘贴 IP 配对链接');
+    }
+    startPolling({ immediate: false });
+  }
+
+  async function verifyPairing(attempt, endpoint) {
+    clearTimeout(attempt.discoveryTimeout);
+    attempt.discoveryTimeout = 0;
+    const { baseUrl, host, port, scheme } = endpoint;
+    const { token, localHost, automatic } = attempt;
+    let data;
     try {
-      mergeStatus(await api('/api/status'), sequence);
-      state.pairPending = false;
+      data = await requestEndpoint({ baseUrl, token }, '/api/status', undefined, new AbortController(), REQUEST_TIMEOUT_MS);
+      if (pairAttempt !== attempt) return;
+      const bridge = nativeBridge();
+      if (bridge && (!bridge.saveHost(host, port, scheme, localHost) || !bridge.saveToken(token))) {
+        throw new ApiError('save');
+      }
+    } catch (err) {
+      failPairing(attempt, err.kind);
+      return;
+    }
+    pairAttempt = null;
+    Object.assign(state, { baseUrl, token, status: null });
+    if (!nativeBridge()) storage.set(TOKEN_KEY, token);
+    setLink('ok');
+    mergeStatus(data, ++audioSequence);
+    if (!automatic) {
+      els.pairInput.value = '';
+      hidePair();
       haptic('confirm');
       toast('已连接');
-      startPolling();
       maybeShowIntro();
-    } catch (err) {
-      if (err.kind !== 'auth') { state.pairPending = false; reportFailure(err); startPolling(); }
+    } else if (els.pair.classList.contains('open') && !userIsPairing()) {
+      hidePair();
     }
+    startPolling({ immediate: false });
+  }
+
+  function connectCandidate(candidate, focus = false, automatic = false) {
+    const bridge = nativeBridge();
+    if (!candidate || !validToken(candidate.token) || typeof candidate.host !== 'string'
+        || candidate.isLocal !== isLocalMdnsHost(candidate.host)) {
+      if (!automatic) pairingError('请使用「躺刷」的配对链接或 32 位十六进制配对码', focus);
+      return;
+    }
+    const indirect = !candidate.host || candidate.isLocal;
+    let endpoint = null;
+    if (indirect) {
+      const saved = bridge ? bridge.getPairingBaseUrl() : state.baseUrl || location.origin;
+      endpoint = endpointFromBase(saved);
+    } else {
+      endpoint = directEndpoint(candidate);
+    }
+    if (!endpoint && !(bridge && indirect)) {
+      if (!automatic) pairingError('请使用 Mac 的局域网 IP 配对链接', focus);
+      return;
+    }
+    invalidateConnection();
+    const attempt = { token: candidate.token, localHost: candidate.isLocal ? candidate.host : '', automatic };
+    pairAttempt = attempt;
+    syncRediscovery();
+    if (!automatic && bridge && !els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'missing');
+    if (endpoint) return verifyPairing(attempt, endpoint);
+    attempt.discoveryTimeout = setTimeout(() => failPairing(attempt, 'network'), 8000);
+    triggerNativeRediscover();
+  }
+
+  function submitPair() {
+    return connectCandidate(parsePairing(els.pairInput.value), true);
   }
 
   async function pasteToken() {
@@ -1730,13 +2941,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     }
   }
 
-  function captureTokenFromUrl() {
+  function capturePairFromUrl() {
     const url = new URL(location.href);
-    const token = url.searchParams.get('t');
-    if (!token) return;
-    setToken(token.trim());
+    if (!url.searchParams.has('t')) return undefined;
+    const candidate = parsePairing(url.href);
     url.searchParams.delete('t');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return candidate;
   }
 
   function maybeShowIntro() {
@@ -1749,6 +2960,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   async function startWatching() {
     if (state.watching || state.status?.douyinOpening) return;
+    const generation = connectionGen;
     const requestSequence = ++audioSequence;
     state.watching = true;
     haptic('tick');
@@ -1764,8 +2976,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         const deadline = Date.now() + 23000;
         do {
           await new Promise((done) => setTimeout(done, 700));
-          if (state.link === 'auth') return;
+          if (generation !== connectionGen || state.link === 'auth') return;
           await refreshStatus();
+          if (generation !== connectionGen) return;
           if (state.link === 'ok' && state.status?.douyinOpening === false) {
             result = state.status;
             break;
@@ -1800,14 +3013,28 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   const COMMANDS = {
     like: () => likeFromDock(),
-    comment: toggleComment,
+    comment: commentEntry,
+    'reader-smaller': () => stepReaderSize(-1),
+    'reader-larger': () => stepReaderSize(1),
+    'reader-refresh': () => { haptic('tick'); loadSnapshot(); },
+    'reader-retry': () => { haptic('tick'); loadSnapshot(); },
+    'reader-more': () => { haptic('tick'); loadMore(true); },
+    'reader-expand': (btn) => expandReplies(btn.dataset.id),
+    'reader-legacy': useBigScreenScroll,
+    'reader-photo': openPhoto,
+    'photo-close': () => { if (performance.now() - lightbox.swipedAt > 400) closePhoto(false); },
+    'photo-prev': () => stepPhoto(-1),
+    'photo-next': () => stepPhoto(1),
     mute: toggleMute,
     theme: toggleTheme,
     'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
     'power-sheet': () => { haptic('tick'); openSheet(els.powerSheet); },
     'power-lock': () => lockAndSleepDisplay(true),
     'quit-douyin': quitDouyin,
-    'more-sheet': () => { haptic('tick'); openSheet(els.moreSheet); },
+    'more-sheet': () => { haptic('tick'); syncOpenInAppEntry(); openSheet(els.moreSheet); },
+    'update-check': () => { haptic('tick'); callBridge('checkAppUpdate', true); },
+    'update-install': () => { haptic('tick'); callBridge('downloadAndInstallUpdate'); },
+    'update-release': () => { haptic('tick'); callBridge('openReleasePage', updateReleaseUrl); },
     'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
     launch: startWatching,
     'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
@@ -1818,29 +3045,56 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     reconnect: () => {
       haptic('tick');
       closeSheets();
-      callBridge('rediscover');
+      triggerNativeRediscover();
       if (state.token) {
-        state.link = 'connecting';
-        renderStatus();
+        setLink('connecting');
         toast('正在刷新连接…');
-        startPolling(true);
+        startPolling({ force: true });
       } else {
         showPair('missing');
       }
     },
     pair: () => showPair('manual'),
+    'pair-scan': () => {
+      cancelPairAttempt();
+      haptic('tick');
+      els.pairHintWrap.hidden = true;
+      els.pairHint.textContent = '';
+      els.pairSettingsBtn.hidden = true;
+      setScanBusy(true);
+      if (!callBridge('startQrScan')) {
+        setScanBusy(false);
+        setManualExpanded(true);
+      }
+    },
+    'pair-toggle-manual': () => {
+      haptic('tick');
+      setManualExpanded(els.pairManualBox.hidden);
+      if (!els.pairManualBox.hidden) els.pairInput.focus();
+    },
+    'pair-settings': () => {
+      haptic('tick');
+      callBridge('openAppSettings');
+    },
+    'open-in-app': () => {
+      haptic('tick');
+      closeSheets();
+      const intentUrl = buildAndroidAppIntentUrl();
+      if (intentUrl) location.href = intentUrl;
+    },
     'pair-submit': submitPair,
     'pair-paste': pasteToken,
-    'pair-close': () => { hidePair(); if (state.token) startPolling(); },
+    'pair-close': dismissPair,
   };
 
   document.addEventListener('click', (e) => {
     const target = e.target.closest('[data-cmd],[data-act]');
     if (!target) return;
     if (target.dataset.act) {
+      const label = target.dataset.label;
       haptic('tick');
-      act(target.dataset.act);
-      if (target.dataset.label) { toast(target.dataset.label); closeSheets(); }
+      if (label) closeSheets();
+      act(target.dataset.act).then((data) => { if (data && label) toast(label); });
       return;
     }
     const command = COMMANDS[target.dataset.cmd];
@@ -1853,7 +3107,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   let pressed = null;
   const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile');
+    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled');
     if (btn) { pressed = btn; btn.classList.add('press'); }
   }, true);
   document.addEventListener('pointerup', release, true);
@@ -1884,9 +3138,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
-  document.addEventListener('touchmove', (e) => { if (!e.target.closest('input')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (!e.target.closest('input, .scroll-y')) e.preventDefault(); }, { passive: false });
 
   document.addEventListener('visibilitychange', () => {
+    syncRediscovery();
     if (document.visibilityState === 'visible') {
       fullscreenTried = false;
       requestWakeLock();
@@ -1903,47 +3158,111 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   /* ── native bridge ── */
 
+  const releases = 'https://github.com/MeloMei/CouchSwipe/releases';
+  let updateReleaseUrl = releases;
+  const isAndroidBrowser = () => !nativeBridge() && /Android/i.test(navigator.userAgent || '');
+
+  function buildAndroidAppIntentUrl() {
+    if (!isAndroidBrowser() || !state.token) return '';
+    const host = String(location.hostname || '').replace(/^\[|\]$/g, '').trim();
+    if (!host || !/^https?:$/i.test(location.protocol)) return '';
+    const port = Number(location.port) || (location.protocol === 'https:' ? 443 : 80);
+    const params = new URLSearchParams({ host, port: String(port), t: state.token });
+    const fallback = encodeURIComponent(releases + '/latest');
+    return `intent://pair?${params.toString()}#Intent;scheme=couchswipe;package=com.melomei.couchswipe;S.browser_fallback_url=${fallback};end`;
+  }
+
+  function syncOpenInAppEntry() {
+    if (!els.openInAppBtn) return;
+    els.openInAppBtn.hidden = !buildAndroidAppIntentUrl();
+  }
+  window.__onNativeUpdateState = (update) => {
+    const bridge = nativeBridge();
+    if (!bridge || typeof bridge.getAppVersion !== 'function' || !update) return;
+    const { state: phase, currentVersion, latestVersion, releaseUrl, notes, progress, error } = update;
+    const checking = phase === 'checking';
+    const downloading = phase === 'downloading';
+    const available = phase === 'available';
+    const ready = phase === 'readyToInstall';
+    const permission = phase === 'permissionRequired';
+    const failed = phase === 'error';
+    const version = latestVersion ? ` v${latestVersion}` : '';
+    const percent = clamp(Math.round(Number(progress)) || 0, 0, 100);
+
+    $('updateRow').hidden = false;
+    $('updateVersion').textContent = `当前版本 v${currentVersion}` + (phase === 'upToDate' ? ' · 已是最新版' : '');
+    $('updateCheck').textContent = checking ? '正在检查…' : '检查更新';
+    $('updateCheck').disabled = checking || downloading;
+    $('updateDot').hidden = !available;
+    $('moreBtn').setAttribute('aria-label', available ? '更多，有新版本' : '更多');
+    $('updateCard').hidden = !(available || downloading || ready || permission || failed);
+    if ($('updateCard').hidden) return;
+
+    $('updateTitle').textContent = failed ? '更新失败' : permission ? '需要安装权限'
+      : ready ? `已下载${version}` : downloading ? `正在下载${version}` : `发现新版本${version}`;
+    const detail = failed ? error || '请稍后重试' : permission ? '请允许安装应用，返回后点此继续安装'
+      : available && typeof notes === 'string' ? notes.trim() : '';
+    $('updateDetail').classList.toggle('notes', available);
+    $('updateDetail').textContent = detail;
+    $('updateDetail').hidden = !detail;
+    $('updateAction').textContent = failed ? '重试' : downloading ? `${percent}%`
+      : ready || permission ? '继续安装' : '立即更新';
+    $('updateAction').disabled = downloading;
+    $('updateAction').dataset.cmd = failed && !latestVersion ? 'update-check' : 'update-install';
+    $('updateRelease').hidden = !failed;
+    updateReleaseUrl = typeof releaseUrl === 'string' && releaseUrl.startsWith(releases + '/') ? releaseUrl : releases;
+  };
+
   function applyNativeConfigObject(cfg, triggerPoll) {
     if (!cfg || typeof cfg !== 'object') return;
-    let changed = false;
-    if (typeof cfg.baseUrl === 'string') {
-      const nextBase = cfg.baseUrl.replace(/\/+$/, '');
-      if (nextBase !== state.baseUrl) { state.baseUrl = nextBase; changed = true; }
+    const endpoint = endpointFromBase(cfg.baseUrl);
+    const token = validToken(cfg.token) ? cfg.token : state.token;
+    if (!triggerPoll) {
+      state.baseUrl = endpoint?.baseUrl || '';
+      state.token = token;
+      return;
     }
-    if (typeof cfg.token === 'string' && cfg.token.trim()) {
-      const nextToken = cfg.token.trim();
-      if (nextToken !== state.token) {
-        state.token = nextToken;
-        storage.set(TOKEN_KEY, nextToken);
-        changed = true;
-      }
+    if (!endpoint) return;
+    if (pairAttempt) {
+      if (pairAttempt.discoveryTimeout) return verifyPairing(pairAttempt, endpoint);
+      return;
     }
-    if (triggerPoll && state.token) {
-      if (els.pair.classList.contains('open')) hidePair();
-      if (changed || state.link !== 'ok') {
-        state.link = 'connecting';
-        renderStatus();
-      }
-      if (!pollTimer) startPolling(true);
-      else refreshStatus(true);
-    }
+    if (!token || (endpoint.baseUrl === state.baseUrl && token === state.token)) return;
+    if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return;
+    return connectCandidate({ ...endpoint, token, isLocal: false }, false, true);
   }
 
   window.__applyNativeRemoteConfig = (jsonStr) => {
     try {
       const cfg = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      applyNativeConfigObject(cfg, true);
+      return applyNativeConfigObject(cfg, true);
     } catch { /* ignore malformed native config */ }
   };
 
+  window.__onNativeQrResult = (candidate) => {
+    setScanBusy(false);
+    return connectCandidate(candidate);
+  };
+
+  window.__onNativeQrError = (reason, message) => {
+    setScanBusy(false);
+    if (reason === 'cancelled') return;
+    const text = typeof message === 'string' && message.trim()
+      ? message.trim()
+      : '无法启动扫码，请改用手动粘贴';
+    if (!els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'missing');
+    pairingError(text, false, reason === 'permission_permanently_denied');
+    setManualExpanded(true);
+  };
+
   window.__handleNativeBack = () => {
+    if (closePhoto(false)) return true;
     if (openSheetEl()) {
       closeSheets();
       return true;
     }
     if (els.pair.classList.contains('open')) {
-      hidePair();
-      if (state.token && state.link !== 'auth') startPolling();
+      dismissPair();
       return true;
     }
     return false;
@@ -1954,16 +3273,24 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   buildRoll(els.railRoll);
   buildRuler();
   syncTheme();
-  captureTokenFromUrl();
-  state.token = storage.get(TOKEN_KEY) || '';
   const bridge = nativeBridge();
+  const initialPair = bridge ? undefined : capturePairFromUrl();
+  const storedToken = storage.get(TOKEN_KEY);
+  if (!bridge && validToken(storedToken)) state.token = storedToken;
+  if (bridge && typeof bridge.getAppVersion === 'function') {
+    try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); }
+    catch { /* onPageFinished will push the native state */ }
+  }
   if (bridge && typeof bridge.getConfigJson === 'function') {
     try { applyNativeConfigObject(JSON.parse(bridge.getConfigJson()), false); } catch { /* ignore */ }
   }
   renderQuitSwitch();
+  applyReaderSize(READER_SIZES.includes(storage.get(READER_SIZE_KEY)) ? storage.get(READER_SIZE_KEY) : 'm', false);
   setMode('video');
   renderStatus();
-  if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
+  if (initialPair !== undefined) connectCandidate(initialPair);
+  else if (state.token) { startPolling(); maybeShowIntro(); }
+  else onUnauthorized();
   requestWakeLock();
 })();
 </script>

@@ -13,6 +13,26 @@ PLIST_PATH="$CONTENTS_DIR/Info.plist"
 ICON_SRC="$SCRIPT_DIR/Assets/AppIcon.icns"
 ICON_DST="$RESOURCES_DIR/AppIcon.icns"
 
+VERSION_FILE="$SCRIPT_DIR/VERSION"
+APP_VERSION="1.2.0"
+if [ -f "$VERSION_FILE" ]; then
+  RAW_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+  if [ -n "$RAW_VERSION" ]; then
+    APP_VERSION="$RAW_VERSION"
+  fi
+fi
+
+CLEAN_VERSION="${APP_VERSION#[vV]}"
+CLEAN_VERSION="${CLEAN_VERSION%%[-+]*}"
+IFS='.' read -r VER_MAJOR VER_MINOR VER_PATCH _ <<< "$CLEAN_VERSION"
+VER_MAJOR="${VER_MAJOR:-1}"
+VER_MINOR="${VER_MINOR:-0}"
+VER_PATCH="${VER_PATCH:-0}"
+[[ "$VER_MAJOR" =~ ^[0-9]+$ ]] || VER_MAJOR=1
+[[ "$VER_MINOR" =~ ^[0-9]+$ ]] || VER_MINOR=0
+[[ "$VER_PATCH" =~ ^[0-9]+$ ]] || VER_PATCH=0
+BUNDLE_VERSION=$(( VER_MAJOR * 10000 + VER_MINOR * 100 + VER_PATCH ))
+
 LAUNCH_AFTER_INSTALL=false
 for arg in "$@"; do
   case "$arg" in
@@ -42,7 +62,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 \
   "$SCRIPT_DIR"/Sources/*.swift \
   -o "$BINARY_PATH"
 
-cat > "$PLIST_PATH" <<'EOF'
+cat > "$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -64,9 +84,9 @@ cat > "$PLIST_PATH" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUNDLE_VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSBonjourServices</key>

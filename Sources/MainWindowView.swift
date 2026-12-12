@@ -38,9 +38,12 @@ final class MainWindowViewModel: ObservableObject {
     @Published var phoneHeartbeatAt: Date?
     @Published var receipt: ActionReceipt?
     @Published var pairingVisible = false
+    @Published var updateState: UpdateState = .idle
 
+    let appVersion: String
     private let configStore: ConfigStore
     private let controller: DouyinController
+    private let updateManager: UpdateManager
     private var pollTimer: Timer?
     private var copiedResetWorkItem: DispatchWorkItem?
     private var sleepNowResetWorkItem: DispatchWorkItem?
@@ -50,9 +53,20 @@ final class MainWindowViewModel: ObservableObject {
     private var audioSettleDeadline = Date.distantPast
     private var lastQRURL = ""
 
-    init(configStore: ConfigStore, controller: DouyinController, loadsLiveState: Bool = true) {
+    init(
+        configStore: ConfigStore,
+        controller: DouyinController,
+        updateManager: UpdateManager? = nil,
+        loadsLiveState: Bool = true
+    ) {
         self.configStore = configStore
         self.controller = controller
+        self.updateManager = updateManager ?? UpdateManager(isDryRunSmokeTest: controller.isDryRunSmokeTest)
+        self.appVersion = controller.appVersion
+        self.updateState = self.updateManager.state
+        self.updateManager.onStateDidChange = { [weak self] next in
+            self?.updateState = next
+        }
         if loadsLiveState {
             refreshSnapshot(refreshAudioInBackground: true)
         }
@@ -105,6 +119,7 @@ final class MainWindowViewModel: ObservableObject {
 
     /// Polls only while the window is actually visible, so a hidden window costs nothing.
     func startLivePolling() {
+        updateManager.checkForUpdates(manual: false)
         guard pollTimer == nil else { return }
         refreshSnapshot(refreshAudioInBackground: true)
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -297,6 +312,41 @@ final class MainWindowViewModel: ObservableObject {
         guard urlString != lastQRURL || qrCode == nil else { return }
         lastQRURL = urlString
         qrCode = QRCodeBitmap(text: urlString)
+    }
+
+    // MARK: Updates
+
+    var showsUpdateCard: Bool {
+        switch updateState {
+        case .available, .downloading, .installing, .checkFailed, .installFailed:
+            return true
+        case .idle, .checking, .upToDate:
+            return false
+        }
+    }
+
+    func checkForUpdatesManually() {
+        updateManager.checkForUpdates(manual: true)
+    }
+
+    func installUpdate() {
+        updateManager.installUpdate()
+    }
+
+    func ignoreAvailableUpdate() {
+        updateManager.ignoreCurrentUpdate()
+    }
+
+    func retryUpdate() {
+        updateManager.retry()
+    }
+
+    func dismissUpdateError() {
+        updateManager.dismissFailure()
+    }
+
+    func openReleasePage() {
+        NSWorkspace.shared.open(updateManager.releasePageURL)
     }
 }
 
@@ -491,10 +541,15 @@ struct MainWindowView: View {
             WindowHeader(viewModel: viewModel)
 
             VStack(spacing: MainWindowLayout.cardSpacing) {
+                if viewModel.showsUpdateCard {
+                    UpdateCard(viewModel: viewModel)
+                        .transition(Motion.swap(reduceMotion))
+                }
                 StatusCard(viewModel: viewModel)
                 AudioCard(viewModel: viewModel)
                 SleepCard(viewModel: viewModel)
             }
+            .animation(Motion.standard(reduceMotion), value: viewModel.showsUpdateCard)
             .padding(.horizontal, MainWindowLayout.padding)
             .padding(.top, 4)
 
@@ -600,12 +655,187 @@ private struct WindowFooter: View {
             Text(viewModel.serverRunning ? "遥控服务 · 端口 \(String(viewModel.port))" : "遥控服务未启动")
                 .help(viewModel.serverError ?? "")
             Spacer(minLength: 0)
-            Text(viewModel.accessibilityTrusted ? "辅助功能 · 已授权" : "辅助功能 · 未授权")
+            HStack(spacing: 5) {
+                Text("v\(viewModel.appVersion)")
+                Text("·")
+                    .foregroundStyle(palette.ink3.opacity(0.6))
+                footerUpdateControl
+            }
         }
         .font(.system(size: 10.5).monospacedDigit())
         .foregroundStyle(palette.ink3)
         .padding(.horizontal, MainWindowLayout.padding + 4)
         .frame(height: 32)
+    }
+
+    @ViewBuilder
+    private var footerUpdateControl: some View {
+        switch viewModel.updateState {
+        case .checking:
+            Text("检查中…")
+                .foregroundStyle(palette.ink3)
+        case .upToDate:
+            Text("已是最新")
+                .foregroundStyle(palette.online)
+        case .downloading, .installing:
+            Text("更新中…")
+                .foregroundStyle(palette.coralText)
+        case .idle, .available, .checkFailed, .installFailed:
+            Button("检查更新", action: viewModel.checkForUpdatesManually)
+                .buttonStyle(FooterTextButtonStyle())
+        }
+    }
+}
+
+// MARK: - Update Card
+
+private struct UpdateCard: View {
+    @ObservedObject var viewModel: MainWindowViewModel
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Card {
+            switch viewModel.updateState {
+            case .available(let info):
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.coralText)
+                            .frame(width: 14)
+                        Text("发现新版本 v\(info.version)")
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(palette.ink)
+                        Spacer(minLength: 8)
+                        Button("立即更新", action: viewModel.installUpdate)
+                            .buttonStyle(PillButtonStyle(kind: .primary, height: 24, fontSize: 11.5))
+                    }
+                    .frame(height: 24)
+
+                    HStack(spacing: 4) {
+                        Text("更新后需重新勾选辅助功能")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.ink3)
+                            .lineLimit(1)
+                            .padding(.leading, 22)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 2) {
+                            Button("发布页", action: viewModel.openReleasePage)
+                            Button("忽略", action: viewModel.ignoreAvailableUpdate)
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .text, height: 20, fontSize: 11))
+                    }
+                    .padding(.top, 5)
+                }
+
+            case .downloading(let progress):
+                let clamped = min(1, max(0, progress))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.coralText)
+                            .frame(width: 14)
+                        Text("正在下载新版本…")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(palette.ink)
+                        Spacer(minLength: 8)
+                        Text("\(Int((clamped * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(palette.coralText)
+                    }
+                    .frame(height: 20)
+
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(palette.control)
+                            Capsule()
+                                .fill(palette.coralGradient)
+                                .frame(width: max(clamped > 0 ? 4 : 0, proxy.size.width * clamped))
+                                .animation(Motion.standard(reduceMotion), value: clamped)
+                        }
+                    }
+                    .frame(height: 4)
+                    .padding(.top, 8)
+                }
+
+            case .installing:
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.coralText)
+                            .frame(width: 14)
+                        Text("正在校验并重启更新…")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(palette.ink)
+                    }
+                    .frame(height: 22)
+                    Text("重启后如提示未授权，重新勾选辅助功能即可")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.ink3)
+                        .padding(.leading, 22)
+                        .padding(.top, 4)
+                }
+
+            case .checkFailed(let message), .installFailed(_, let message):
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.danger)
+                            .frame(width: 14)
+                        Text(message)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+                            .help(message)
+                        Spacer(minLength: 8)
+                        Button(action: viewModel.dismissUpdateError) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .frame(width: 16, height: 16)
+                        }
+                        .buttonStyle(FooterTextButtonStyle())
+                        .help("关闭")
+                    }
+                    .frame(height: 20)
+
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        Button("打开发布页", action: viewModel.openReleasePage)
+                            .buttonStyle(PillButtonStyle(kind: .quiet, height: 22, fontSize: 11.5))
+                        Button(viewModel.updateState.candidate == nil ? "重新检查" : "重试安装", action: viewModel.retryUpdate)
+                            .buttonStyle(PillButtonStyle(kind: .primary, height: 22, fontSize: 11.5))
+                    }
+                    .padding(.top, 7)
+                }
+
+            case .idle, .checking, .upToDate:
+                EmptyView()
+            }
+        }
+    }
+}
+
+private struct FooterTextButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        FooterTextBody(configuration: configuration)
+    }
+
+    private struct FooterTextBody: View {
+        let configuration: ButtonStyle.Configuration
+        @Environment(\.palette) private var palette
+        @ViewState private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(hovering ? palette.ink : palette.ink3)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.65 : 1)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -1539,7 +1769,7 @@ private struct WarmSwitchStyle: ToggleStyle {
 
 /// Fixed states rendered by `--render-preview` so the window can be reviewed without opening it.
 enum MainWindowPreviewScene: CaseIterable {
-    case dark, light, discover, opening, feedError, sleepActive, pairing
+    case dark, light, discover, opening, feedError, sleepActive, pairing, updateAvailable
 
     var fileName: String {
         switch self {
@@ -1550,6 +1780,7 @@ enum MainWindowPreviewScene: CaseIterable {
         case .feedError: return "mac-feed-error.png"
         case .sleepActive: return "mac-sleep-active.png"
         case .pairing: return "mac-pairing.png"
+        case .updateAvailable: return "mac-update-available.png"
         }
     }
 
@@ -1597,6 +1828,13 @@ enum MainWindowPreviewScene: CaseIterable {
             viewModel.receipt = ActionReceipt(label: "定时 45 分", at: Date())
         case .pairing:
             viewModel.pairingVisible = true
+            viewModel.receipt = nil
+        case .updateAvailable:
+            viewModel.updateState = .available(ReleaseUpdateInfo(
+                version: "1.3.0",
+                downloadURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/download/v1.3.0/CouchSwipe-macOS-arm64.zip")!,
+                htmlURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/tag/v1.3.0")!
+            ))
             viewModel.receipt = nil
         }
         viewModel.updateQRCodeIfNeeded()
