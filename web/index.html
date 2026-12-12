@@ -382,8 +382,18 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 #pairInput:focus{border-color:var(--coral-line)}
 #pairInput::placeholder{color:var(--ink-3)}
 .pair-actions{display:flex;gap:8px;margin-top:10px}
-.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600}
+.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600;transition:transform .15s var(--ease)}
 .pair-actions .primary{background:var(--grad);color:#FFFFFF}
+.pair-card .opt{height:50px;border-radius:16px;margin-bottom:10px}
+#pairScanBtn:disabled{opacity:.75;cursor:default}
+#pairHintWrap{margin:2px 0 10px;display:flex;flex-direction:column;gap:8px}
+.pair-hint{margin:0!important;padding:10px 12px;border-radius:14px;background:var(--warn-soft);color:var(--warn)!important;font-size:12.5px!important;line-height:1.5!important;text-wrap:pretty}
+#pairSettingsBtn{margin-bottom:0}
+#pairToggleManual{margin:2px auto 0;height:38px;padding:0 14px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--ink-2);font-size:13px;font-weight:500;transition:transform .15s var(--ease)}
+#pairToggleManual svg{width:14px;height:14px;transition:transform .2s var(--ease)}
+#pairToggleManual[aria-expanded="true"] svg{transform:rotate(180deg)}
+#pairManualBox{margin-top:12px}
+#openInAppBtn{margin-bottom:8px}
 #pairClose{margin-top:10px;width:100%;height:44px;color:var(--ink-2);font-size:14px;letter-spacing:.1em}
 
 /* ── comment reader: bedside-size type, the phone reads what the big screen shows ── */
@@ -634,6 +644,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         <svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>刷新连接
       </button>
     </div>
+    <button id="openInAppBtn" class="opt" data-cmd="open-in-app" hidden>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></svg>
+      <span>在「躺刷」App 中打开</span>
+    </button>
     <div id="updateRow" hidden>
       <div>应用更新<span id="updateVersion" role="status"></span></div>
       <button class="update-btn" id="updateCheck" data-cmd="update-check">检查更新</button>
@@ -703,13 +717,30 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
   <div class="pair-card">
-    <div class="badge"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div>
+    <div class="badge">
+      <svg id="pairBadgeLink" class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+      <svg id="pairBadgeQr" class="i" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></svg>
+    </div>
     <h2 id="pairTitle">尚未配对</h2>
     <p id="pairText">在 Mac「躺刷」窗口点右上角「配对」扫码</p>
-    <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
-    <div class="pair-actions">
-      <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
-      <button class="primary" data-cmd="pair-submit">连接</button>
+    <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></svg>
+      <span id="pairScanLbl">扫码配对</span>
+    </button>
+    <div id="pairHintWrap" hidden>
+      <p id="pairHint" class="pair-hint" role="alert"></p>
+      <button id="pairSettingsBtn" class="opt ghost" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
+    </div>
+    <button id="pairToggleManual" data-cmd="pair-toggle-manual" aria-expanded="false" aria-controls="pairManualBox" hidden>
+      <span>手动粘贴配对链接</span>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    <div id="pairManualBox">
+      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
+      <div class="pair-actions">
+        <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
+        <button id="pairSubmit" class="primary" data-cmd="pair-submit">连接</button>
+      </div>
     </div>
     <button id="pairClose" data-cmd="pair-close" hidden>取消</button>
   </div>
@@ -781,7 +812,12 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
     sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
-    pair: $('pair'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
+    openInAppBtn: $('openInAppBtn'),
+    pair: $('pair'), pairBadgeLink: $('pairBadgeLink'), pairBadgeQr: $('pairBadgeQr'),
+    pairTitle: $('pairTitle'), pairText: $('pairText'), pairScanBtn: $('pairScanBtn'), pairScanLbl: $('pairScanLbl'),
+    pairHintWrap: $('pairHintWrap'), pairHint: $('pairHint'), pairSettingsBtn: $('pairSettingsBtn'),
+    pairToggleManual: $('pairToggleManual'), pairManualBox: $('pairManualBox'),
+    pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
     themeColor: document.querySelector('meta[name="theme-color"]'),
   };
 
@@ -802,6 +838,22 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const bridge = nativeBridge();
     if (!bridge || typeof bridge[name] !== 'function') return false;
     try { bridge[name](...args); return true; } catch { return false; }
+  };
+  const canNativeScanQr = () => {
+    const bridge = nativeBridge();
+    if (!bridge || typeof bridge.canScanQr !== 'function') return false;
+    try { return Boolean(bridge.canScanQr()); } catch { return false; }
+  };
+  const isLocalMdnsHost = (host) => /\.local\.?$/i.test(String(host || '').trim());
+  const urlHostname = (rawUrl) => {
+    try { return new URL(String(rawUrl || '')).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; }
+  };
+  const hasUsableNativeBaseUrl = () => {
+    const host = urlHostname(state.baseUrl);
+    return Boolean(host) && !isLocalMdnsHost(host);
+  };
+  const triggerNativeRediscover = () => {
+    if (!callBridge('rediscoverMac')) callBridge('rediscover');
   };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -988,6 +1040,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function setLink(link) {
     if (state.link === link) return;
     state.link = link;
+    if (link === 'off' && nativeBridge()) triggerNativeRediscover();
     renderStatus();
   }
 
@@ -1082,6 +1135,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.launchIcon.setAttribute('d', s.douyinRunning ? 'M9 5l-5 5 5 5M5 10h9a5 5 0 0 1 0 10' : 'M7 4.5v15l12-7.5z');
     if (!gesture.volume) renderRailIdle();
     renderSleep();
+    syncOpenInAppEntry();
   }
 
   function renderSleep() {
@@ -2293,10 +2347,39 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     manual: ['重新配对', '扫描 Mac「躺刷」窗口里的配对二维码，或在此粘贴配对码'],
   };
 
+  const NATIVE_PAIR_COPY = {
+    missing: ['尚未配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
+    expired: ['配对已失效', '在 Mac「躺刷」窗口点右上角「配对」，重新扫码即可连接'],
+    invalid: ['配对码无效', '请在 Mac「躺刷」窗口点右上角「配对」，重新扫码或核对配对链接'],
+    manual: ['重新配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
+  };
+
+  function setManualExpanded(expanded) {
+    els.pairManualBox.hidden = !expanded;
+    els.pairToggleManual.setAttribute('aria-expanded', String(Boolean(expanded)));
+  }
+
+  function setScanBusy(busy) {
+    els.pairScanBtn.disabled = Boolean(busy);
+    els.pairScanLbl.textContent = busy ? '正在打开相机…' : '扫码配对';
+  }
+
   function showPair(reason) {
-    const [title, text] = PAIR_COPY[reason];
+    const scanMode = canNativeScanQr();
+    const copyMap = scanMode ? NATIVE_PAIR_COPY : PAIR_COPY;
+    const [title, text] = copyMap[reason] || copyMap.missing;
     els.pairTitle.textContent = title;
     els.pairText.textContent = text;
+    els.pairBadgeQr.hidden = !scanMode;
+    els.pairBadgeLink.hidden = scanMode;
+    els.pairScanBtn.hidden = !scanMode;
+    els.pairToggleManual.hidden = !scanMode;
+    els.pairHintWrap.hidden = true;
+    els.pairHint.textContent = '';
+    els.pairSettingsBtn.hidden = true;
+    els.pairInput.placeholder = scanMode ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
+    setScanBusy(false);
+    setManualExpanded(!scanMode);
     els.pairClose.hidden = reason !== 'manual';
     els.pairPaste.hidden = !(navigator.clipboard && typeof navigator.clipboard.readText === 'function');
     abortGesture();
@@ -2305,6 +2388,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.pair.classList.add('open');
   }
   function hidePair() {
+    setScanBusy(false);
     els.pairInput.blur();
     els.pair.classList.remove('open');
   }
@@ -2320,9 +2404,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   function parseToken(raw) {
     const value = String(raw || '').trim();
-    const match = value.match(/[?&#]t=([^&#\s]+)/);
-    if (!match) return value;
-    try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+    if (!value) return '';
+    const match = value.match(/[?&#](?:t|token)=([^&#\s]+)/i);
+    if (match) {
+      try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return '';
+    return value;
   }
 
   function setToken(token) {
@@ -2334,20 +2422,54 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function applyPairUrlHostIfNative(raw) {
     if (!nativeBridge()) return;
     const trimmed = String(raw || '').trim();
-    if (!/^https?:\/\//i.test(trimmed)) return;
-    try {
-      const parsed = new URL(trimmed);
-      if (!parsed.hostname) return;
-      const port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
-      state.baseUrl = `${parsed.protocol}//${parsed.hostname}:${port}`;
-      callBridge('saveHost', parsed.hostname, port);
-    } catch { /* ignore invalid url */ }
+    if (!trimmed) return;
+    let host = '';
+    let port = 0;
+    let protocol = 'http:';
+    if (/^couchswipe:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed.replace(/^couchswipe:\/\//i, 'http://'));
+        host = (parsed.searchParams.get('host') || '').trim();
+        port = Number(parsed.searchParams.get('port')) || 17890;
+      } catch { return; }
+    } else if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        host = (parsed.hostname || '').trim();
+        protocol = parsed.protocol || 'http:';
+        port = Number(parsed.port) || (protocol === 'https:' ? 443 : 80);
+      } catch { return; }
+    } else {
+      return;
+    }
+
+    const cleanHost = host.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!cleanHost || isLocalMdnsHost(cleanHost)) {
+      // Never overwrite an active LAN IP with a .local hostname that WebView cannot resolve.
+      if (!hasUsableNativeBaseUrl()) {
+        state.baseUrl = '';
+        triggerNativeRediscover();
+      }
+      return;
+    }
+    const validPort = port > 0 && port <= 65535 ? port : 17890;
+    const urlHost = cleanHost.includes(':') ? `[${cleanHost}]` : cleanHost;
+    state.baseUrl = `${protocol}//${urlHost}:${validPort}`;
+    callBridge('saveHost', cleanHost, validPort);
   }
 
-  async function submitPair() {
-    const raw = els.pairInput.value;
+  async function connectWithPairRaw(raw, focusOnInvalid) {
     const token = parseToken(raw);
-    if (!token) { haptic('warn'); els.pairInput.focus(); return; }
+    if (!token) {
+      haptic('warn');
+      if (focusOnInvalid) {
+        if (canNativeScanQr()) setManualExpanded(true);
+        els.pairInput.focus();
+      } else {
+        showPair('invalid');
+      }
+      return;
+    }
     applyPairUrlHostIfNative(raw);
     setToken(token);
     els.pairInput.value = '';
@@ -2364,8 +2486,17 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       startPolling();
       maybeShowIntro();
     } catch (err) {
-      if (err.kind !== 'auth') { state.pairPending = false; reportFailure(err); startPolling(); }
+      if (err.kind !== 'auth') {
+        state.pairPending = false;
+        if (nativeBridge()) triggerNativeRediscover();
+        reportFailure(err);
+        startPolling();
+      }
     }
+  }
+
+  function submitPair() {
+    return connectWithPairRaw(els.pairInput.value, true);
   }
 
   async function pasteToken() {
@@ -2461,7 +2592,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     'power-sheet': () => { haptic('tick'); openSheet(els.powerSheet); },
     'power-lock': () => lockAndSleepDisplay(true),
     'quit-douyin': quitDouyin,
-    'more-sheet': () => { haptic('tick'); openSheet(els.moreSheet); },
+    'more-sheet': () => { haptic('tick'); syncOpenInAppEntry(); openSheet(els.moreSheet); },
     'update-check': () => { haptic('tick'); callBridge('checkAppUpdate', true); },
     'update-install': () => { haptic('tick'); callBridge('downloadAndInstallUpdate'); },
     'update-release': () => { haptic('tick'); callBridge('openReleasePage', updateReleaseUrl); },
@@ -2475,7 +2606,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     reconnect: () => {
       haptic('tick');
       closeSheets();
-      callBridge('rediscover');
+      triggerNativeRediscover();
       if (state.token) {
         state.link = 'connecting';
         renderStatus();
@@ -2486,6 +2617,32 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       }
     },
     pair: () => showPair('manual'),
+    'pair-scan': () => {
+      haptic('tick');
+      els.pairHintWrap.hidden = true;
+      els.pairHint.textContent = '';
+      els.pairSettingsBtn.hidden = true;
+      setScanBusy(true);
+      if (!callBridge('startQrScan')) {
+        setScanBusy(false);
+        setManualExpanded(true);
+      }
+    },
+    'pair-toggle-manual': () => {
+      haptic('tick');
+      setManualExpanded(els.pairManualBox.hidden);
+      if (!els.pairManualBox.hidden) els.pairInput.focus();
+    },
+    'pair-settings': () => {
+      haptic('tick');
+      callBridge('openAppSettings');
+    },
+    'open-in-app': () => {
+      haptic('tick');
+      closeSheets();
+      const intentUrl = buildAndroidAppIntentUrl();
+      if (intentUrl) location.href = intentUrl;
+    },
     'pair-submit': submitPair,
     'pair-paste': pasteToken,
     'pair-close': () => { hidePair(); if (state.token) startPolling(); },
@@ -2511,7 +2668,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   let pressed = null;
   const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled');
+    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual');
     if (btn) { pressed = btn; btn.classList.add('press'); }
   }, true);
   document.addEventListener('pointerup', release, true);
@@ -2563,6 +2720,22 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   const releases = 'https://github.com/MeloMei/CouchSwipe/releases';
   let updateReleaseUrl = releases;
+  const isAndroidBrowser = () => !nativeBridge() && /Android/i.test(navigator.userAgent || '');
+
+  function buildAndroidAppIntentUrl() {
+    if (!isAndroidBrowser() || !state.token) return '';
+    const host = String(location.hostname || '').replace(/^\[|\]$/g, '').trim();
+    if (!host || !/^https?:$/i.test(location.protocol)) return '';
+    const port = Number(location.port) || (location.protocol === 'https:' ? 443 : 80);
+    const params = new URLSearchParams({ host, port: String(port), t: state.token });
+    const fallback = encodeURIComponent(releases + '/latest');
+    return `intent://pair?${params.toString()}#Intent;scheme=couchswipe;package=com.melomei.couchswipe;S.browser_fallback_url=${fallback};end`;
+  }
+
+  function syncOpenInAppEntry() {
+    if (!els.openInAppBtn) return;
+    els.openInAppBtn.hidden = !buildAndroidAppIntentUrl();
+  }
   window.__onNativeUpdateState = (update) => {
     const bridge = nativeBridge();
     if (!bridge || typeof bridge.getAppVersion !== 'function' || !update) return;
@@ -2605,7 +2778,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     let changed = false;
     if (typeof cfg.baseUrl === 'string') {
       const nextBase = cfg.baseUrl.replace(/\/+$/, '');
-      if (nextBase !== state.baseUrl) { state.baseUrl = nextBase; changed = true; }
+      const nextHost = urlHostname(nextBase);
+      const nextUsable = Boolean(nextHost) && !isLocalMdnsHost(nextHost);
+      if (nextUsable) {
+        if (nextBase !== state.baseUrl) { state.baseUrl = nextBase; changed = true; }
+      } else if (!hasUsableNativeBaseUrl() && state.baseUrl !== '') {
+        state.baseUrl = '';
+        changed = true;
+      }
     }
     if (typeof cfg.token === 'string' && cfg.token.trim()) {
       const nextToken = cfg.token.trim();
@@ -2631,6 +2811,28 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       const cfg = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
       applyNativeConfigObject(cfg, true);
     } catch { /* ignore malformed native config */ }
+  };
+
+  window.__onNativeQrResult = (raw) => {
+    setScanBusy(false);
+    connectWithPairRaw(raw, false);
+  };
+
+  window.__onNativeQrError = (reason, message) => {
+    setScanBusy(false);
+    if (reason === 'cancelled') return;
+    haptic('warn');
+    const text = typeof message === 'string' && message.trim()
+      ? message.trim()
+      : '无法启动扫码，请改用手动粘贴';
+    if (!els.pair.classList.contains('open')) {
+      if (state.token && state.link === 'ok') { toast(text, 'warn'); return; }
+      showPair(state.token ? 'manual' : 'missing');
+    }
+    els.pairHint.textContent = text;
+    els.pairHintWrap.hidden = false;
+    els.pairSettingsBtn.hidden = reason !== 'permission_permanently_denied';
+    setManualExpanded(true);
   };
 
   window.__handleNativeBack = () => {

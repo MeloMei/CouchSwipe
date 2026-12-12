@@ -4,6 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$SCRIPT_DIR/build"
+DEPS_DIR="$BUILD_DIR/deps"
+ZXING_URL="https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar"
+ZXING_SHA256="8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82"
+ZXING_JAR="$DEPS_DIR/zxing-core-3.5.3.jar"
 source "$SCRIPT_DIR/sign_apk.sh"
 use_jdk17
 # Colab only needs the unsigned build inputs.
@@ -34,8 +38,36 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$STAGE_DIR/source/android" "$STAGE_DIR/source/web"
+ensure_local_zxing() {
+  local actual_sha=''
+  if [[ -f "$ZXING_JAR" ]]; then
+    actual_sha="$(shasum -a 256 "$ZXING_JAR" | awk '{print tolower($1)}')"
+    if [[ "$actual_sha" == "$ZXING_SHA256" ]]; then
+      return 0
+    fi
+    rm -f "$ZXING_JAR"
+  fi
+  local tmp_jar="$STAGE_DIR/zxing.part"
+  curl -fsSL --retry 3 "$ZXING_URL" -o "$tmp_jar" || {
+    rm -f "$tmp_jar"
+    echo '下载 zxing-core 依赖失败。' >&2
+    exit 1
+  }
+  actual_sha="$(shasum -a 256 "$tmp_jar" | awk '{print tolower($1)}')"
+  if [[ "$actual_sha" != "$ZXING_SHA256" ]]; then
+    rm -f "$tmp_jar"
+    echo "zxing-core JAR SHA-256 校验失败（期望 $ZXING_SHA256，实际 $actual_sha）。" >&2
+    exit 1
+  fi
+  mkdir -p "$DEPS_DIR"
+  mv -f "$tmp_jar" "$ZXING_JAR"
+}
+
+ensure_local_zxing
+
+mkdir -p "$STAGE_DIR/source/android/build/deps" "$STAGE_DIR/source/web"
 cp "$SCRIPT_DIR/"{AndroidManifest.xml,build_local.sh} "$STAGE_DIR/source/android/"
+cp "$ZXING_JAR" "$STAGE_DIR/source/android/build/deps/zxing-core-3.5.3.jar"
 # The unsigned builder needs the JDK checks, never the signing code or credentials.
 declare -f try_jdk17 use_jdk17 > "$STAGE_DIR/source/android/sign_apk.sh"
 (

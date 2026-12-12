@@ -1,20 +1,26 @@
 package com.melomei.couchswipe;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -51,9 +57,13 @@ public final class MainActivity extends Activity {
     private static final String KEY_LOCAL_HOST = "local_host";
     private static final String KEY_PORT = "port";
     private static final String KEY_TOKEN = "token";
+    private static final String KEY_CAMERA_ASKED = "camera_perm_asked";
     // "system", "light" or "dark", mirrored from the page so launch paints the palette the page will use.
     private static final String KEY_THEME = "theme_pref";
     private static final int DEFAULT_PORT = 17890;
+    private static final int REQ_CAMERA_PERMISSION = 1001;
+    private static final int REQ_QR_SCAN = 1002;
+    private static final long REDISCOVER_MIN_GAP_MS = 1200L;
 
     private static final String SERVICE_TYPE = "_http._tcp.";
     private static final int BG_LIGHT = 0xFFF7F6F3;
@@ -66,11 +76,16 @@ public final class MainActivity extends Activity {
     private UpdateManager updates;
     private boolean pageLoaded = false;
     private boolean pendingConfigPush = false;
+    private String pendingNativePairRaw = null;
+    private boolean cameraRationaleBeforeRequest = false;
 
     private NsdManager nsdManager;
     private WifiManager.MulticastLock multicastLock;
     private NsdManager.DiscoveryListener discoveryListener;
     private boolean discoveryActive = false;
+    private String lastDiscoveredHost = "";
+    private int lastDiscoveredPort = DEFAULT_PORT;
+    private long lastDiscoveryStartAt = 0L;
 
     // Stored as Object so class loading stays safe on API < 33/34.
     private Object backInvokedCallback;
@@ -86,6 +101,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        migrateLegacyLocalHostIfNeeded();
         nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
 
         root = new FrameLayout(this);
@@ -118,6 +134,11 @@ public final class MainActivity extends Activity {
                 if (pendingConfigPush) {
                     pendingConfigPush = false;
                     pushConfigToWebView();
+                }
+                if (pendingNativePairRaw != null) {
+                    String pairRaw = pendingNativePairRaw;
+                    pendingNativePairRaw = null;
+                    deliverQrResultToWebView(pairRaw);
                 }
             }
 
@@ -154,7 +175,15 @@ public final class MainActivity extends Activity {
         applySystemBarStyle(resolveLaunchDark());
 
         registerBackHandler();
+        handlePairingIntent(getIntent(), false);
         webView.loadUrl(LOCAL_ASSET_URL);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePairingIntent(intent, true);
     }
 
     private void configureWindow() {
@@ -390,6 +419,7 @@ public final class MainActivity extends Activity {
         };
 
         discoveryListener = listener;
+        lastDiscoveryStartAt = SystemClock.elapsedRealtime();
         try {
             nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
             discoveryActive = true;
@@ -399,6 +429,24 @@ public final class MainActivity extends Activity {
             discoveryActive = false;
             releaseMulticastLock();
         }
+    }
+
+    private void restartDiscovery(boolean force) {
+        String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+        if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)
+                && (savedHost.isEmpty() || isLocalMdnsHost(savedHost))) {
+            prefs.edit()
+                    .putString(KEY_HOST, lastDiscoveredHost)
+                    .putInt(KEY_PORT, lastDiscoveredPort)
+                    .apply();
+            pushConfigToWebView();
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (!force && discoveryActive && now - lastDiscoveryStartAt < REDISCOVER_MIN_GAP_MS) {
+            return;
+        }
+        stopDiscovery();
+        startDiscovery();
     }
 
     private void stopDiscovery() {
@@ -592,22 +640,45 @@ public final class MainActivity extends Activity {
         return c >= '0' && c <= '9';
     }
 
-    private void onDiscoveredEndpoint(String host, int port) {
-        if (host == null || host.isEmpty() || port <= 0 || port > 65535) {
+    static boolean isLocalMdnsHost(String host) {
+        return PairingPayload.isLocalMdnsHost(host);
+    }
+
+    private void migrateLegacyLocalHostIfNeeded() {
+        String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+        if (!isLocalMdnsHost(savedHost)) {
             return;
         }
-        // Strip IPv6 scope id if present, and bracket IPv6 addresses in URLs later.
-        int zoneIdx = host.indexOf('%');
-        String cleanHost = zoneIdx >= 0 ? host.substring(0, zoneIdx) : host;
+        SharedPreferences.Editor editor = prefs.edit().remove(KEY_HOST);
+        String localHost = PairingPayload.normalizeHost(prefs.getString(KEY_LOCAL_HOST, ""));
+        if (localHost.isEmpty()) {
+            editor.putString(KEY_LOCAL_HOST, savedHost);
+        }
+        editor.apply();
+        Log.i(TAG, "Cleared legacy .local host (" + savedHost + ") pending NSD recovery");
+    }
 
-        String prevHost = prefs.getString(KEY_HOST, "");
+    private void onDiscoveredEndpoint(String host, int port) {
+        String cleanHost = PairingPayload.normalizeHost(host);
+        if (cleanHost.isEmpty() || port <= 0 || port > 65535 || isLocalMdnsHost(cleanHost)) {
+            return;
+        }
+        lastDiscoveredHost = cleanHost;
+        lastDiscoveredPort = port;
+
+        String prevHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
         int prevPort = prefs.getInt(KEY_PORT, DEFAULT_PORT);
-        if (!cleanHost.equals(prevHost) || port != prevPort) {
+        boolean wasLocal = isLocalMdnsHost(prevHost);
+        if (prevHost.isEmpty() || wasLocal || !cleanHost.equals(prevHost) || port != prevPort) {
             prefs.edit()
                     .putString(KEY_HOST, cleanHost)
                     .putInt(KEY_PORT, port)
                     .apply();
-            Log.i(TAG, "Updated Mac endpoint via NSD: " + cleanHost + ":" + port);
+            if (wasLocal) {
+                Log.i(TAG, "Recovered Mac endpoint from .local via NSD: " + cleanHost + ":" + port);
+            } else {
+                Log.i(TAG, "Updated Mac endpoint via NSD: " + cleanHost + ":" + port);
+            }
         } else {
             Log.i(TAG, "Confirmed Mac endpoint via NSD: " + cleanHost + ":" + port);
         }
@@ -619,34 +690,224 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void applyEndpointHost(String host, int port) {
+        String normalized = PairingPayload.normalizeHost(host);
+        if (normalized.isEmpty()) {
+            return;
+        }
+        int validPort = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
+
+        if (isLocalMdnsHost(normalized)) {
+            String existing = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_LOCAL_HOST, normalized);
+
+            if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)) {
+                editor.putString(KEY_HOST, lastDiscoveredHost)
+                        .putInt(KEY_PORT, lastDiscoveredPort)
+                        .apply();
+                Log.i(TAG, "Rejected .local overwrite (" + normalized + "); keeping NSD IP "
+                        + lastDiscoveredHost + ":" + lastDiscoveredPort);
+                pushConfigToWebView();
+                return;
+            }
+            if (!existing.isEmpty() && !isLocalMdnsHost(existing)) {
+                editor.apply();
+                Log.i(TAG, "Rejected .local overwrite (" + normalized + "); keeping saved IP " + existing);
+                return;
+            }
+
+            if (isLocalMdnsHost(existing)) {
+                editor.remove(KEY_HOST);
+            }
+            editor.putInt(KEY_PORT, validPort).apply();
+            Log.i(TAG, "Deferred .local host (" + normalized + ") to NSD discovery");
+            runOnUiThread(() -> restartDiscovery(true));
+            return;
+        }
+
+        prefs.edit()
+                .putString(KEY_HOST, normalized)
+                .putInt(KEY_PORT, validPort)
+                .apply();
+        Log.i(TAG, "Saved Mac endpoint: " + normalized + ":" + validPort);
+    }
+
+    /* ── QR pairing, camera permission & deep links ── */
+
+    private void handlePairingIntent(Intent intent, boolean warm) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            return;
+        }
+        Uri data = intent.getData();
+        if (data == null || !"couchswipe".equalsIgnoreCase(data.getScheme())) {
+            return;
+        }
+        PairingPayload payload = PairingPayload.parse(data.toString());
+        intent.setData(null);
+        if (payload != null) {
+            applyNativePairingPayload(payload, warm);
+        }
+    }
+
+    private void beginQrScanFlow() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchQrScanner();
+            return;
+        }
+        cameraRationaleBeforeRequest = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA);
+        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchQrScanner() {
+        try {
+            startActivityForResult(new Intent(this, QrScannerActivity.class), REQ_QR_SCAN);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to start QrScannerActivity: " + t.getMessage());
+            notifyQrError("scanner_unavailable", "无法打开扫码界面，请改用手动粘贴");
+        }
+    }
+
+    private void launchAppSettings() {
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)
+            );
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to open app settings: " + t.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_CAMERA_PERMISSION) {
+            return;
+        }
+        boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            launchQrScanner();
+            return;
+        }
+        boolean rationaleAfter = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA);
+        boolean askedBefore = prefs.getBoolean(KEY_CAMERA_ASKED, false);
+        prefs.edit().putBoolean(KEY_CAMERA_ASKED, true).apply();
+        // Android 11+ yields rationaleAfter == false after repeated denials or "Don't ask again".
+        boolean permanent = !rationaleAfter && (askedBefore || cameraRationaleBeforeRequest);
+        if (permanent) {
+            notifyQrError("permission_permanently_denied", "相机权限已被关闭，请在系统设置中开启，或使用下方手动粘贴");
+        } else {
+            notifyQrError("permission_denied", "开启相机权限后即可扫码配对");
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_QR_SCAN) {
+            return;
+        }
+        if (resultCode == RESULT_OK && data != null) {
+            String raw = data.getStringExtra(QrScannerActivity.EXTRA_RAW_RESULT);
+            PairingPayload payload = PairingPayload.parse(raw);
+            if (payload != null) {
+                applyNativePairingPayload(payload, true);
+            } else {
+                notifyQrError("invalid_qr", "这不是「躺刷」配对二维码");
+            }
+            return;
+        }
+        String reason = data != null ? data.getStringExtra(QrScannerActivity.EXTRA_ERROR_REASON) : null;
+        String message = data != null ? data.getStringExtra(QrScannerActivity.EXTRA_ERROR_MESSAGE) : null;
+        notifyQrError(reason != null ? reason : "cancelled", message != null ? message : "");
+    }
+
+    private void applyNativePairingPayload(PairingPayload payload, boolean vibrateConfirm) {
+        if (!payload.token.isEmpty()) {
+            prefs.edit().putString(KEY_TOKEN, payload.token).apply();
+        }
+        if (!payload.host.isEmpty()) {
+            applyEndpointHost(payload.host, payload.port);
+        } else {
+            String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+            if (savedHost.isEmpty() || isLocalMdnsHost(savedHost)) {
+                runOnUiThread(() -> restartDiscovery(false));
+            }
+        }
+        if (vibrateConfirm) {
+            playHaptic("confirm");
+        }
+        deliverQrResultToWebView(payload.raw);
+    }
+
+    private void deliverQrResultToWebView(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return;
+        }
+        runOnUiThread(() -> {
+            if (webView == null || !pageLoaded) {
+                pendingNativePairRaw = raw;
+                return;
+            }
+            String jsArg = JSONObject.quote(raw);
+            webView.evaluateJavascript(
+                    "window.__onNativeQrResult && window.__onNativeQrResult(" + jsArg + ");",
+                    null
+            );
+        });
+    }
+
+    private void notifyQrError(String reason, String message) {
+        runOnUiThread(() -> {
+            if (webView == null || !pageLoaded) {
+                return;
+            }
+            String jsReason = JSONObject.quote(reason == null ? "error" : reason);
+            String jsMsg = JSONObject.quote(message == null ? "" : message);
+            webView.evaluateJavascript(
+                    "window.__onNativeQrError && window.__onNativeQrError(" + jsReason + ", " + jsMsg + ");",
+                    null
+            );
+        });
+    }
+
     /* ── config & JS bridge ── */
 
     private String buildConfigJson() {
-        String host = prefs.getString(KEY_HOST, "");
-        String localHost = prefs.getString(KEY_LOCAL_HOST, "");
+        String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+        String localHost = PairingPayload.normalizeHost(prefs.getString(KEY_LOCAL_HOST, ""));
         int port = prefs.getInt(KEY_PORT, DEFAULT_PORT);
         if (port <= 0 || port > 65535) {
             port = DEFAULT_PORT;
         }
         String token = prefs.getString(KEY_TOKEN, "");
 
-        String chosenHost = (host != null && !host.trim().isEmpty())
-                ? host.trim()
-                : (localHost != null ? localHost.trim() : "");
+        String chosenHost = "";
+        int chosenPort = port;
+        if (!savedHost.isEmpty() && !isLocalMdnsHost(savedHost)) {
+            chosenHost = savedHost;
+        } else if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)) {
+            chosenHost = lastDiscoveredHost;
+            chosenPort = lastDiscoveredPort;
+        }
+
         String baseUrl = "";
         if (!chosenHost.isEmpty()) {
-            String urlHost = chosenHost.contains(":") && !chosenHost.startsWith("[")
-                    ? "[" + chosenHost + "]"
-                    : chosenHost;
-            baseUrl = "http://" + urlHost + ":" + port;
+            baseUrl = "http://" + PairingPayload.formatUrlHost(chosenHost) + ":" + chosenPort;
         }
 
         JSONObject obj = new JSONObject();
         try {
             obj.put("baseUrl", baseUrl);
             obj.put("host", chosenHost);
-            obj.put("localHost", localHost == null ? "" : localHost.trim());
-            obj.put("port", port);
+            obj.put("localHost", localHost);
+            obj.put("port", chosenPort);
             obj.put("token", token == null ? "" : token.trim());
         } catch (Throwable ignored) {
         }
@@ -784,6 +1045,17 @@ public final class MainActivity extends Activity {
         return composition.compose();
     }
 
+    private void playHaptic(String kind) {
+        try {
+            Vibrator v = getVibrator();
+            if (v == null || !v.hasVibrator()) {
+                return;
+            }
+            v.vibrate(hapticEffect(v, kind == null ? "tick" : kind));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private final class RemoteBridge {
 
         @JavascriptInterface
@@ -824,19 +1096,22 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void saveHost(String host, int port) {
-            if (host == null) {
-                return;
-            }
-            String trimmed = host.trim();
-            if (trimmed.isEmpty()) {
-                return;
-            }
-            int validPort = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
-            prefs.edit()
-                    .putString(KEY_HOST, trimmed)
-                    .putInt(KEY_PORT, validPort)
-                    .apply();
-            Log.i(TAG, "Saved manual Mac endpoint: " + trimmed + ":" + validPort);
+            applyEndpointHost(host, port);
+        }
+
+        @JavascriptInterface
+        public boolean canScanQr() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void startQrScan() {
+            runOnUiThread(MainActivity.this::beginQrScanFlow);
+        }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            runOnUiThread(MainActivity.this::launchAppSettings);
         }
 
         @JavascriptInterface
@@ -878,14 +1153,7 @@ public final class MainActivity extends Activity {
         /** Tuned feedback per gesture: detent, tick, confirm, heart, hold, warn, heavy. Unknown kinds play a tick. */
         @JavascriptInterface
         public void haptic(String kind) {
-            try {
-                Vibrator v = getVibrator();
-                if (v == null || !v.hasVibrator()) {
-                    return;
-                }
-                v.vibrate(hapticEffect(v, kind == null ? "tick" : kind));
-            } catch (Throwable ignored) {
-            }
+            playHaptic(kind);
         }
 
         @JavascriptInterface
@@ -901,11 +1169,13 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void rediscoverMac() {
+            runOnUiThread(() -> restartDiscovery(false));
+        }
+
+        @JavascriptInterface
         public void rediscover() {
-            runOnUiThread(() -> {
-                stopDiscovery();
-                startDiscovery();
-            });
+            runOnUiThread(() -> restartDiscovery(true));
         }
     }
 }
