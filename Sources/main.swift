@@ -335,15 +335,37 @@ private func checkDouyinCommentsParsing() throws {
                         button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 2)) == CGPoint(x: 1015, y: 767) &&
                         button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 3)) == nil,
                         "应拼接嵌套按钮文字、排除收起，优先点文字，裁剪后至少保留 12pt")
-    let withReply = row(b.author, "这段好笑", y: 420, replies: [reply])
-    let loaded = try reader.snapshot(panel: panel([withReply], title: splitTitle), viewport: viewport)
-    var polls = 0
-    try reader.confirm(after: 0, within: 0.6) {
-        polls += 1
-        return (polls == 1 ? snapshot : loaded).expanded(b)
+    let olderReplies = (1...32).map { row("楼中楼", "\($0)", y: -CGFloat($0 * 300), expand: false) }
+    for footer in [nested, group([nested, collapse])] {
+        let thread = row(b.author, "这段好笑", y: 420, replies: olderReplies + [reply, footer], expand: false)
+        let compact = CommentReader(deadline: .now() + 1, limit: 160)
+        let parsed = try compact.snapshot(panel: panel([thread], title: splitTitle), viewport: viewport).comments.first
+        try assertCondition(parsed?.expandLabel == button?.label && parsed?.replies.last?.author == "严枫说剧",
+                            "查找回复列表底部的展开按钮时，不能遍历屏外回复的正文")
     }
-    try assertCondition(polls == 2 && changed.expanded(b) && !DouyinCommentsSnapshot(comments: [b, b]).expanded(b),
-                        "首轮未变化必须继续等，同一条评论回复增加或按钮变化才算展开")
+
+    let loadingReplies = row(b.author, "这段好笑", y: 420, expand: false)
+    let movedReply = row("严枫说剧", "说得对", y: -510, expand: false)
+    let moved = row(b.author, "这段好笑", y: -600, replies: [movedReply], expand: false)
+    let passes = [[second], [loadingReplies], [moved, old[0]]]
+    let selector = CommentSelector(["id": b.id, "author": b.author, "textPrefix": b.text, "expandLabel": label])
+    let limit = 128
+    let polling = CommentReader(deadline: .now() + 2, limit: limit)
+    // The preceding pass used its last node. Even the next window read must get a fresh budget.
+    for _ in 0..<limit { _ = try polling.read(Node()) }
+    var polls = 0
+    try polling.confirm(after: 0, within: 1) {
+        guard polls < passes.count else { throw CommentFailure.unconfirmed }
+        let window = page([panel(passes[polls], title: splitTitle)])
+        polls += 1
+        guard case .open(let found, let bounds) = try polling.locate(in: polling.read(window)) else {
+            throw CommentFailure.unknown
+        }
+        return try polling.snapshot(panel: found, viewport: bounds, seeking: selector).expanded(b)
+    }
+    try assertCondition(polls == passes.count, "每轮重置节点额度，按钮消失后应按原 id 找到滚出屏幕的评论和回复")
+    try assertCondition(changed.expanded(b) && !DouyinCommentsSnapshot(comments: [b, b]).expanded(b),
+                        "同一条评论的展开文案变化也可确认，拒绝重复 id")
 }
 
 private func checkRecommendMediaCardDetection() throws {
@@ -816,6 +838,7 @@ private func runSmokeTestMode() -> Never {
                 "commentsActionsDryRunAndReceipts": true,
                 "commentsHitTestingUnitTests": true,
                 "commentsParserUnitTests": true,
+                "commentsExpansionPolling": true,
                 "recommendCardKindUnitTests": true,
                 "quitDouyinDryRunAndReceipt": true,
                 "lockAndDisplaySleepDryRunAndReceipt": true,

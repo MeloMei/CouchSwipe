@@ -163,7 +163,11 @@ struct DouyinCommentsSnapshot {
     func expanded(_ target: DouyinCommentItem) -> Bool {
         let matches = comments.filter { $0.id == target.id }
         guard matches.count == 1, let match = matches.first else { return false }
-        return match.replies.count > target.replies.count || match.expandLabel != target.expandLabel
+        // Electron can remove the button before the first reply is in the accessibility tree.
+        if let label = match.expandLabel, label != target.expandLabel { return true }
+        if match.replies.count > target.replies.count { return true }
+        let previous = Set(target.replies.map(\.id))
+        return match.replies.contains { !previous.contains($0.id) }
     }
 
     func toDictionary() -> [String: Any] {
@@ -1689,7 +1693,7 @@ final class DouyinController {
         down.setIntegerValueField(.mouseEventClickState, value: 1)
         up.setIntegerValueField(.mouseEventClickState, value: 1)
         move.post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.015)
+        Thread.sleep(forTimeInterval: 0.025)
         guard app.isActive else { return false }
         down.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.020)
@@ -2108,13 +2112,17 @@ final class CommentReader {
         readDeadline.secondsRemaining
     }
 
+    private func resetPassBudget() {
+        remaining = limit
+    }
+
     func prepare(_ element: AXUIElement) throws {
         guard readDeadline.prepareAX(element, cap: 0.10) else {
             throw secondsLeft > 0 ? CommentFailure.unknown : CommentFailure.timeout
         }
     }
 
-    // Retry only reads. A short AXPress confirmation must leave time for a verified click.
+    // Retry only reads. A shorter confirmation window never extends the request deadline.
     func confirm(after initialDelay: TimeInterval, within interval: TimeInterval? = nil,
                  until ready: () throws -> Bool) throws {
         deadlineFailure.withLock { $0 = .unconfirmed }
@@ -2124,13 +2132,14 @@ final class CommentReader {
         while secondsLeft > 0 {
             Thread.sleep(forTimeInterval: max(0, min(delay, secondsLeft)))
             guard secondsLeft > 0 else { break }
-            delay = 0.10
+            delay = 0.18
             do {
                 if try ready() { return }
             } catch CommentFailure.unknown {
                 continue
             } catch CommentFailure.timeout {
-                break
+                // A single over-large tree can exhaust its pass while the request still has time.
+                continue
             }
         }
         throw CommentFailure.unconfirmed
@@ -2209,9 +2218,10 @@ final class CommentReader {
                            frame: frame, children: children, element: element)
     }
 
-    func locate(in window: CommentNode) -> CommentPanel {
-        // A new panel traversal gets a fresh node budget, but never a new request deadline.
-        remaining = limit
+    func locate(in loadWindow: @autoclosure () throws -> CommentNode) rethrows -> CommentPanel {
+        // The window read belongs to this pass, even if the last snapshot spent its final node.
+        resetPassBudget()
+        let window = try loadWindow()
         guard let bounds = window.frame, bounds.width >= 120, bounds.height >= 120 else { return .indeterminate }
         var queue = window.children.map { (node: $0, inPage: false) }
         var index = 0
@@ -2358,17 +2368,23 @@ final class CommentReader {
         guard let list = header.first(where: { $0.matches("comment-mainContent") }) else {
             return DouyinCommentsSnapshot(open: true, totalText: total)
         }
-        let comments = try rows(in: list, viewport: viewport, parentID: nil, seeking: selector)
+        let comments = try rows(in: listEntries(list), viewport: viewport, parentID: nil, seeking: selector)
         return DouyinCommentsSnapshot(open: true, totalText: total, comments: comments)
     }
 
-    private func rows(in list: CommentNode, viewport: CGRect, parentID: String?,
-                      seeking selector: CommentSelector? = nil) throws -> [DouyinCommentItem] {
-        var rows = try list.children.map(read)
-        if rows.count == 1, let wrapper = rows.first, wrapper.role == "AXList" || wrapper.classes.contains("comment-list") {
-            rows = try wrapper.children.map(read)
+    private func listEntries(_ list: CommentNode) throws -> [CommentNode] {
+        try list.children.flatMap { reference -> [CommentNode] in
+            let entry = try read(reference)
+            if entry.role == "AXList" || entry.classes.contains("comment-list") {
+                return try entry.children.map(read)
+            }
+            return [entry]
         }
-        let ordered = rows.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }
+    }
+
+    private func rows(in entries: [CommentNode], viewport: CGRect, parentID: String?,
+                      seeking selector: CommentSelector? = nil) throws -> [DouyinCommentItem] {
+        let ordered = entries.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }
             .sorted { ($0.frame?.minY ?? .infinity) < ($1.frame?.minY ?? .infinity) }
         let visible = ordered.indices.filter { ordered[$0].frame?.intersection(viewport).isEmpty == false }
         var items = try visible.compactMap { try parseRow(ordered[$0], viewport: viewport, parentID: parentID) }
@@ -2441,12 +2457,25 @@ final class CommentReader {
         var button: CommentExpandButton?
         var replies: [DouyinCommentItem] = []
         if parentID == nil {
-            let controls = try parts.dropFirst(2).flatMap { try section($0, stopAt: { $0.role == "AXButton" }) }
+            func controlsUnder(_ node: CommentNode) throws -> [CommentNode] {
+                try section(node, stopAt: { $0.role == "AXButton" || $0.matches("replyContainer") })
+            }
+            var controls = try parts.dropFirst(2).flatMap(controlsUnder)
+            if let container = controls.first(where: { $0.matches("replyContainer") }) {
+                var replyRows: [CommentNode] = []
+                for entry in try listEntries(container) {
+                    // Reply rows have an avatar and a content group. A footer group can also contain several buttons.
+                    if (entry.role == "AXGroup" || entry.role == "AXListItem"), entry.children.count >= 2,
+                       try read(entry.children[1]).children.count >= 4 {
+                        replyRows.append(entry)
+                    } else {
+                        controls += try controlsUnder(entry)
+                    }
+                }
+                replies = try rows(in: replyRows, viewport: viewport, parentID: id)
+            }
             let buttons = try controls.compactMap(expandButton)
             if buttons.count == 1 { button = buttons.first }
-            if let container = controls.first(where: { $0.matches("replyContainer") }) {
-                replies = try rows(in: container, viewport: viewport, parentID: id)
-            }
         }
         return DouyinCommentItem(id: id, author: author, avatarUrl: avatar.first { $0.role == "AXImage" }?.url,
                                  segments: segments, images: images, text: text, meta: meta, likes: likes, tags: tags,
@@ -2511,7 +2540,7 @@ extension DouyinController {
 
         typealias Panel = (node: CommentNode, viewport: CGRect)
         func locate() throws -> Panel? {
-            switch reader.locate(in: try window()) {
+            switch try reader.locate(in: window()) {
             case .open(let node, let rect): return (node, rect)
             case .closed: return nil
             case .indeterminate: throw CommentFailure.unknown
@@ -2612,44 +2641,46 @@ extension DouyinController {
             live = try liveButton()
         }
         // Pixel scroll is capped at 2,000 per event. Continue only while closing a longer gap.
-        while live.point == nil {
-            guard let frame = live.frame, !frame.isEmpty else { throw CommentFailure.changed }
+        while live.point == nil, let frame = live.frame, !frame.isEmpty {
             let delta = (frame.midY - current.viewport.midY).rounded()
-            guard delta.isFinite, delta != 0 else { throw CommentFailure.changed }
+            guard delta.isFinite, delta != 0 else { break }
             let step = max(-2000, min(2000, delta))
             try scroll(Int32(step))
             Thread.sleep(forTimeInterval: 0.20)
             try refresh(seeking: selector)
             live = try liveButton()
-            if live.point == nil {
-                guard step != delta, let next = live.frame, abs(next.midY - current.viewport.midY) < abs(delta) else {
-                    throw CommentFailure.changed
-                }
-            }
+            guard step != delta, let next = live.frame, abs(next.midY - current.viewport.midY) < abs(delta) else { break }
         }
 
         // Scrolling can expose already-loaded replies. Compare against the row just before pressing.
         let target = live.item
         func expanded() throws -> Bool {
-            try refresh()
+            try refresh(seeking: selector)
             return result.expanded(target)
         }
-        if try perform(kAXPressAction, on: live.element) == .success {
+        if let point = live.point {
+            try send(hit: (point, live.element)) {
+                guard reader.secondsLeft > 0.045, postMouseClick(at: point, app: app) else { throw CommentFailure.input }
+            }
             do {
-                try reader.confirm(after: 0.15, within: 0.45, until: expanded)
+                try reader.confirm(after: 0.20, within: 2.2, until: expanded)
                 return
             } catch CommentFailure.unconfirmed {
                 guard reader.secondsLeft > 0 else { throw CommentFailure.unconfirmed }
             }
-        }
 
-        // A late AXPress result must not turn a fallback click into a second expansion.
-        if try expanded() { return }
-        let fallback = try liveButton()
-        guard let point = fallback.point else { throw CommentFailure.changed }
-        try send(hit: (point, fallback.element)) {
-            guard reader.secondsLeft > 0.035, postMouseClick(at: point, app: app) else { throw CommentFailure.input }
+            // A late click may already have replaced the button. Only press the original action again.
+            do {
+                if try expanded() { return }
+                if reader.secondsLeft > 0.20, let fallback = try? liveButton() {
+                    _ = try perform(kAXPressAction, on: fallback.element)
+                }
+            } catch CommentFailure.unknown {
+                // A transient AX read failure is not evidence that the click missed.
+            }
+        } else if try perform(kAXPressAction, on: live.element) != .success {
+            throw CommentFailure.input
         }
-        try reader.confirm(after: 0.15, until: expanded)
+        try reader.confirm(after: 0.20, until: expanded)
     }
 }
