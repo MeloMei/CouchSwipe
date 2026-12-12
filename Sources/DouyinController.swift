@@ -123,11 +123,10 @@ struct CommentExpandButton {
 
     func clickPoint(in viewport: CGRect) -> CGPoint? {
         guard let visible = frame?.intersection(viewport), visible.width >= 12, visible.height >= 12 else { return nil }
-        for text in textFrames where !text.isEmpty {
-            let center = CGPoint(x: text.midX, y: text.midY)
-            if visible.contains(center) { return center }
-        }
-        return CGPoint(x: visible.midX, y: visible.midY)
+        let words = textFrames.filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
+        let target = words.isNull ? visible : words.intersection(visible)
+        guard !target.isEmpty else { return nil }
+        return CGPoint(x: target.midX, y: target.midY)
     }
 }
 
@@ -1699,33 +1698,48 @@ final class DouyinController {
     }
 
     private func douyinWindowBounds(pid: pid_t) -> CGRect? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windowList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return nil
+        DouyinWindow.onScreen(pid: pid)?.bounds
+    }
+
+    struct DouyinWindow {
+        let bounds: CGRect
+        let windowsAbove: [CGRect]
+
+        func isVisible(at point: CGPoint) -> Bool {
+            bounds.contains(point) && !windowsAbove.contains { $0.contains(point) }
         }
 
-        var bestBounds: CGRect?
-        var bestArea: CGFloat = 0
-
-        for entry in windowList {
-            guard let ownerPID = entry[kCGWindowOwnerPID as String] as? pid_t,
-                  ownerPID == pid else {
-                continue
-            }
-            let layer = entry[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 else { continue }
-            guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: boundsDict),
-                  rect.width >= 120 && rect.height >= 120 else {
-                continue
-            }
-            let area = rect.width * rect.height
-            if area > bestArea {
-                bestArea = area
-                bestBounds = rect
-            }
+        static func onScreen(pid: pid_t, mainFrame: CGRect? = nil) -> Self? {
+            let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+            guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+            return main(pid: pid, mainFrame: mainFrame, windows: windows)
         }
-        return bestBounds
+
+        static func main(pid: pid_t, mainFrame: CGRect? = nil, windows: [[String: Any]]) -> Self? {
+            // WindowServer lists windows front to back. Keep only the obstructions above the main window.
+            var above: [CGRect] = []
+            var best: Self?
+            var bestScore: CGFloat = 0
+            for entry in windows {
+                guard entry[kCGWindowLayer as String] as? Int == 0,
+                      let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
+                guard entry[kCGWindowOwnerPID as String] as? pid_t == pid else {
+                    above.append(rect)
+                    continue
+                }
+                let visible = mainFrame?.intersection(rect) ?? rect
+                guard visible.width >= 120, visible.height >= 120 else { continue }
+                // Match the AX main window by overlap. Only AX-less callers use the largest window.
+                let area = visible.width * visible.height
+                let score = mainFrame.map { area / (rect.width * rect.height + $0.width * $0.height - area) } ?? area
+                if score > bestScore {
+                    bestScore = score
+                    best = Self(bounds: visible, windowsAbove: above)
+                }
+            }
+            return best
+        }
     }
 
     // MARK: - Volume & HDMI Fallback
@@ -2014,6 +2028,12 @@ struct CommentNode {
     func matches(_ name: String) -> Bool {
         domID == name || classes.contains { $0.contains(name) }
     }
+
+    var isMenuContent: Bool {
+        domID.hasPrefix("tooltip_") || text.trimmingCharacters(in: .whitespacesAndNewlines) == "..."
+    }
+
+    var isLeaf: Bool { role == "AXStaticText" || role == "AXImage" }
 }
 
 enum CommentPanel {
@@ -2133,15 +2153,25 @@ final class CommentReader {
         return values
     }
 
-    // Reject overlays and moved controls. A hit may be a text leaf inside the requested control.
-    func verifyHit(at point: CGPoint, inside target: AXUIElement, app: AXUIElement) throws {
+    // Electron's pointer-events:none feedback layer still wins AX hit testing.
+    func allowsFeedbackHit(_ node: CommentNode, depth: Int, at point: CGPoint, target: CommentNode) throws -> Bool {
+        guard depth <= 2, node.matches("fullscreen_capture_feedback") else { return false }
+        return try read(target).frame?.contains(point) == true
+    }
+
+    func verifyHit(at point: CGPoint, inside target: AXUIElement, app: AXUIElement,
+                   window: DouyinController.DouyinWindow) throws {
+        guard window.isVisible(at: point) else { throw CommentFailure.changed }
         try prepare(app)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
               var element = hit else { throw CommentFailure.changed }
-        for _ in 0..<20 {
+        for depth in 0..<20 {
             if CFEqual(element, target) { return }
-            let parent = try values([kAXParentAttribute], of: element)[0]
+            let attributes = try values([kAXParentAttribute, "AXDOMIdentifier", "AXDOMClassList"], of: element)
+            let node = CommentNode(domID: attributes[1] as? String ?? "", classes: attributes[2] as? [String] ?? [])
+            if try allowsFeedbackHit(node, depth: depth, at: point, target: CommentNode(element: target)) { return }
+            let parent = attributes[0]
             guard CFGetTypeID(parent as CFTypeRef) == AXUIElementGetTypeID() else { break }
             element = parent as! AXUIElement
         }
@@ -2221,10 +2251,9 @@ final class CommentReader {
         var result: [CommentNode] = []
         var stack = [root]
         while let node = stack.popLast() {
-            if node.domID.hasPrefix("tooltip_") || node.text.trimmingCharacters(in: .whitespacesAndNewlines) == "..." { continue }
+            if node.isMenuContent { continue }
             result.append(node)
-            if boundary(node) { continue }
-            if node.role == "AXStaticText" || node.role == "AXImage" { continue }
+            if boundary(node) || node.isLeaf { continue }
             stack.append(contentsOf: try node.children.reversed().map(read))
         }
         return result
@@ -2234,7 +2263,38 @@ final class CommentReader {
         nodes.filter { $0.role == "AXStaticText" }.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func body(in blocks: ArraySlice<CommentNode>) throws -> (segments: [DouyinCommentSegment], images: [DouyinCommentImage]) {
+    private static let statusTags: Set<String> = [
+        "作者回复过", "作者赞过", "作者觉得很赞", "朋友赞过", "置顶", "热评", "作者喜欢"
+    ]
+    private static let tagPadding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·•・‧∙"))
+    private static let mediaMarkers = ["aweme_comment", "comment_image", "emoticon", "sticker", "gif"]
+
+    private func tagText(_ node: CommentNode) throws -> String {
+        let value = staticText(try section(node))
+        return (value.isEmpty ? node.text : value).trimmingCharacters(in: Self.tagPadding)
+    }
+
+    // Keep group boundaries until split labels have been identified, without re-reading their AX children.
+    private func bodyLeaves(_ node: CommentNode, tags: inout [String]) throws -> [CommentNode] {
+        if node.isMenuContent { return [] }
+        if node.matches("comment-item-tag") {
+            let tag = try tagText(node)
+            if !tag.isEmpty { tags.append(tag) }
+            return []
+        }
+        let tagCount = tags.count
+        let leaves = node.isLeaf ? [node] : try node.children.flatMap { try bodyLeaves(read($0), tags: &tags) }
+        guard !leaves.contains(where: { $0.role == "AXImage" }) else { return leaves }
+        let value = node.children.isEmpty ? node.text : staticText(leaves)
+        let tag = value.trimmingCharacters(in: Self.tagPadding)
+        if tags.count > tagCount && tag.isEmpty { return [] }
+        guard Self.statusTags.contains(tag) else { return leaves }
+        tags.append(tag)
+        return []
+    }
+
+    private func body(in blocks: ArraySlice<CommentNode>) throws
+        -> (segments: [DouyinCommentSegment], images: [DouyinCommentImage], extraTags: [String]) {
         func dimension(_ value: CGFloat?) -> Int? {
             guard let value, let size = Int(exactly: value.rounded()), size > 0 else { return nil }
             return size
@@ -2242,9 +2302,10 @@ final class CommentReader {
 
         var segments: [DouyinCommentSegment] = []
         var images: [DouyinCommentImage] = []
+        var extraTags: [String] = []
         var imageURLs = Set<String>()
         for block in blocks {
-            let leaves = try section(block)
+            let leaves = try bodyLeaves(block, tags: &extraTags)
             let hasText = leaves.contains { $0.role == "AXStaticText" }
             for leaf in leaves {
                 if leaf.role == "AXStaticText" {
@@ -2253,7 +2314,9 @@ final class CommentReader {
                 }
                 guard leaf.role == "AXImage" else { continue }
                 let label = leaf.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let alt = label.isEmpty ? "[图片]" : label
+                let lowerLabel = label.lowercased()
+                let pathLabel = lowerLabel.hasPrefix("/") || lowerLabel.hasPrefix("http://") || lowerLabel.hasPrefix("https://")
+                let alt = label.isEmpty || pathLabel ? "评论图片" : label
                 guard let url = leaf.url?.trimmingCharacters(in: .whitespacesAndNewlines),
                       let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
                       scheme == "http" || scheme == "https", parsed.host?.isEmpty == false else {
@@ -2262,16 +2325,20 @@ final class CommentReader {
                 }
                 let large = leaf.frame.map { $0.width >= 38 || $0.height >= 38 } ?? false
                 let namedEmoji = alt != "[图片]" && alt.wholeMatch(of: #/\[[^\[\]]+\]/#) != nil
-                if large || (!hasText && !namedEmoji) {
+                let lowerURL = url.lowercased()
+                let animated = parsed.pathExtension.lowercased() == "gif" || lowerURL.contains("animated")
+                let mediaURL = Self.mediaMarkers.contains { lowerURL.contains($0) }
+                if large || pathLabel || animated || (!namedEmoji && (!hasText || mediaURL)) {
                     guard imageURLs.insert(url).inserted else { continue }
-                    images.append(DouyinCommentImage(url: url, alt: alt, width: dimension(leaf.frame?.width),
-                                                     height: dimension(leaf.frame?.height)))
+                    let frame = large ? leaf.frame : nil
+                    images.append(DouyinCommentImage(url: url, alt: alt, width: dimension(frame?.width),
+                                                     height: dimension(frame?.height)))
                 } else {
                     segments.append(.emoji(alt: alt, url: url))
                 }
             }
         }
-        return (segments, images)
+        return (segments, images, extraTags)
     }
 
     func expandButton(_ node: CommentNode) throws -> CommentExpandButton? {
@@ -2344,22 +2411,21 @@ final class CommentReader {
 
         let name = try section(content[0], stopAt: { $0.matches("comment-item-tag") })
         guard let link = name.first(where: { $0.role == "AXLink" }) else { return nil }
-        let tags = try name.filter { $0.matches("comment-item-tag") }.map { tag in
-            let value = staticText(try section(tag))
-            return value.isEmpty ? tag.text : value
-        }.filter { !$0.isEmpty }
+        let nameTags = try name.filter { $0.matches("comment-item-tag") }.map(tagText).filter { !$0.isEmpty }
         let nickname = staticText(name.filter { !$0.matches("comment-item-tag") })
         let description = link.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let portrait = avatar.first { $0.role == "AXLink" }?.text
         let bareName = portrait.flatMap { $0.hasSuffix("头像") ? String($0.dropLast(2)) : nil }
         let author: String
         if !nickname.isEmpty { author = nickname }
-        else if let bareName, description == bareName + tags.joined() { author = bareName }
+        else if let bareName, description == bareName + nameTags.joined() { author = bareName }
         else { author = description }
         guard !author.isEmpty else { return nil }
         if let requested = selector?.details?.author, requested != author { return nil }
 
-        let (segments, images) = try body(in: content.dropFirst().dropLast(2))
+        let (segments, images, extraTags) = try body(in: content.dropFirst().dropLast(2))
+        var seenTags = Set<String>()
+        let tags = (nameTags + extraTags).filter { seenTags.insert($0).inserted }
         let text = segments.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty else { return nil }
         var keyParts = [parentID, author, text].compactMap { $0 }
@@ -2421,10 +2487,11 @@ extension DouyinController {
             configureElectron(axApp, pid: pid)
         }
         var originalWindow: AXUIElement?
-        func window() throws -> CommentNode {
+        func window(hit: (CGPoint, AXUIElement)? = nil) throws -> CommentNode {
             let refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute], of: axApp)
-            guard !app.isHidden, !app.isTerminated, CFGetTypeID(refs[0] as CFTypeRef) == AXUIElementGetTypeID(),
-                  let screenBounds = douyinWindowBounds(pid: pid) else { throw CommentFailure.unknown }
+            guard !app.isHidden, !app.isTerminated, CFGetTypeID(refs[0] as CFTypeRef) == AXUIElementGetTypeID() else {
+                throw CommentFailure.unknown
+            }
             let main = refs[0] as! AXUIElement
             if let originalWindow, !CFEqual(main, originalWindow) { throw CommentFailure.changed }
             if action != nil && (!app.isActive || !CFEqual(main, refs[1] as CFTypeRef)) {
@@ -2432,10 +2499,13 @@ extension DouyinController {
             }
             originalWindow = main
             var node = try reader.read(CommentNode(element: main))
-            guard let frame = node.frame?.intersection(screenBounds), frame.width >= 120, frame.height >= 120 else {
+            guard let frame = node.frame, let screenWindow = DouyinWindow.onScreen(pid: pid, mainFrame: frame) else {
                 throw CommentFailure.unknown
             }
-            node.frame = frame
+            if let (point, target) = hit {
+                try reader.verifyHit(at: point, inside: target, app: axApp, window: screenWindow)
+            }
+            node.frame = screenWindow.bounds
             return node
         }
 
@@ -2449,11 +2519,7 @@ extension DouyinController {
         }
 
         func send<T>(hit: (CGPoint, AXUIElement)? = nil, _ post: () throws -> T) throws -> T {
-            let main = try window()
-            if let (point, target) = hit {
-                guard main.frame?.contains(point) == true else { throw CommentFailure.changed }
-                try reader.verifyHit(at: point, inside: target, app: axApp)
-            }
+            _ = try window(hit: hit)
             // A busy queue must never turn a verified position into a delayed click.
             let freshUntil = min(reader.deadline, .now() + .milliseconds(60))
             return try actionQueue.sync {
@@ -2570,7 +2636,7 @@ extension DouyinController {
         }
         if try perform(kAXPressAction, on: live.element) == .success {
             do {
-                try reader.confirm(after: 0.15, within: 1.2, until: expanded)
+                try reader.confirm(after: 0.15, within: 0.45, until: expanded)
                 return
             } catch CommentFailure.unconfirmed {
                 guard reader.secondsLeft > 0 else { throw CommentFailure.unconfirmed }

@@ -432,6 +432,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--ink-2)}
 .c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--chip);color:var(--ink-2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
 .c-tag.author{background:var(--coral-soft);color:var(--coral-ink)}
+/* Interaction marks (作者赞过, 作者回复过…) describe what happened to the comment, not who wrote it, so they whisper beside the time. */
+.c-tag.status{height:auto;padding:.22em .6em;background:var(--chip);color:var(--ink-3);font-size:inherit;font-weight:500}
 .c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font:500 calc(var(--fs)*.72)/1 var(--round);color:var(--ink-3)}
 .c-likes svg{width:1.15em;height:1.15em}
 .c-body{margin-top:5px;font-size:var(--fs);line-height:1.58;color:var(--ink);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-wrap}
@@ -448,12 +450,12 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .c-img-btn::after{background:var(--ink);opacity:0;transition:opacity .12s}
 .c-img-btn img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
 .c-img-btn.loaded img{opacity:1}
-.c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:88px;min-height:64px}
+.c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:112px;min-height:64px}
 .c-media.grid .c-img-btn{aspect-ratio:1;border-radius:10px}
 .c-img-btn.failed{display:grid;place-items:center;cursor:default}
 .c-media.one .c-img-btn.failed{display:inline-grid;min-width:0;min-height:0;height:40px;padding:0 14px}
 .c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--ink-3);text-align:center}
-.c-meta{margin-top:7px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
+.c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
 .c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--chip-2)}
 .c-replies.enter{animation:fadeIn .24s var(--ease) both}
 .c-replies .cmt{gap:10px;padding:4px 0 14px;border:0}
@@ -493,7 +495,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 #cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
-/* ── photo viewer: always dark so the picture carries the light, whatever the theme ── */
+/* ── photo viewer: always dark so the picture carries the light, whatever the theme ──
+   Script sizes the picture to fill the stage (capped at 3× its pixels); max-* only guards the frame before that runs. */
 #photoLightbox{
   --lb-bg:rgba(12,12,14,.97);--lb-ink:#F2F1EE;--lb-ink-2:rgba(242,241,238,.68);--lb-chip:rgba(255,255,255,.12);
   --sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
@@ -507,7 +510,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;pointer-events:auto;
   transform:scale(.96);transition:transform .26s var(--ease),opacity .18s var(--ease)}
 #photoLightbox.open .lb-stage img{transform:none}
-.lb-stage.loading img{opacity:0;transition-duration:.26s,.1s}
+/* Hide instantly so the previous photo never lingers while the next one loads. */
+.lb-stage.loading img{opacity:0;transition-duration:.26s,0s}
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
 .lb-fail{font-size:15px;color:var(--lb-ink-2)}
@@ -762,7 +766,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 <section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
   <div class="lb-scrim" data-cmd="photo-close"></div>
   <div id="lbStage" class="lb-stage">
-    <img id="lbImg" alt="" decoding="async" referrerpolicy="no-referrer" draggable="false">
+    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false">
     <i class="spin lb-spin" aria-hidden="true"></i>
     <p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
   </div>
@@ -1793,24 +1797,49 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.lbCount.textContent = `${index + 1} / ${images.length}`;
     els.lbPrev.disabled = index === 0;
     els.lbNext.disabled = index === images.length - 1;
+    const img = els.lbImg;
     const failed = failedImages.has(url);
     els.lbFail.hidden = !failed;
-    els.lbImg.hidden = failed;
-    els.lbStage.classList.toggle('loading', !failed && !loadedImages.has(url));
-    if (failed) { els.lbImg.removeAttribute('src'); return; }
-    els.lbImg.alt = image.alt;
-    els.lbImg.onload = () => {
+    img.hidden = failed;
+    img.onload = img.onerror = null;
+    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
+    if (img.getAttribute('src') !== url) {
+      img.removeAttribute('src');
+      img.style.width = img.style.height = '';
+    }
+    if (failed) { els.lbStage.classList.remove('loading'); return; }
+    img.alt = image.alt;
+    img.onload = () => {
       if (lightbox.url !== url) return;
       loadedImages.add(url);
+      fitPhoto();
       els.lbStage.classList.remove('loading');
     };
-    els.lbImg.onerror = () => {
+    img.onerror = () => {
       if (lightbox.url !== url) return;
       failedImages.add(url);
       renderPhoto();
     };
-    els.lbImg.src = url;
+    img.src = url;
+    // A photo already shown in the list comes straight from the memory cache, so it is ready in this same frame.
+    const ready = img.complete && img.naturalWidth > 0;
+    if (ready) fitPhoto();
+    els.lbStage.classList.toggle('loading', !ready);
   }
+
+  // Comment photos are often only ~250px wide; fill the stage like a real viewer, but stop at 3× so a sticker never turns to mush.
+  const LIGHTBOX_MAX_UPSCALE = 3;
+  function fitPhoto() {
+    const img = els.lbImg;
+    const { naturalWidth: width, naturalHeight: height } = img;
+    const { clientWidth: stageWidth, clientHeight: stageHeight } = els.lbStage;
+    if (!width || !height || !stageWidth || !stageHeight) return;
+    const scale = Math.min(stageWidth / width, stageHeight / height, LIGHTBOX_MAX_UPSCALE);
+    img.style.width = Math.round(width * scale) + 'px';
+    img.style.height = Math.round(height * scale) + 'px';
+  }
+  // Rotation and the multi-photo nav both resize the stage.
+  new ResizeObserver(() => { if (lightbox.open) fitPhoto(); }).observe(els.lbStage);
 
   function openPhoto(btn) {
     const item = findComment(btn.dataset.id);
@@ -2055,13 +2084,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return body;
   }
 
-  // A lone photo keeps its own shape inside a comfortable reading box; the server reports its size, so the box is set before load.
-  // Growth stops at 2× the reported size so a small sticker never outgrows a real photo.
-  const SINGLE_PHOTO = { maxWidth: 220, maxHeight: 240, minWidth: 88, minHeight: 64, maxScale: 2 };
+  // A lone photo keeps its own shape inside a comfortable reading box, sized before load so the row never jumps.
+  // The server reports the size once the big screen has laid the photo out; until then a readable square holds the place
+  // and the photo's own pixels settle the shape on load. Growth stops at 2.5× so a small sticker never outgrows a real photo.
+  const SINGLE_PHOTO = { maxWidth: 220, maxHeight: 240, minWidth: 112, minHeight: 64, maxScale: 2.5, placeholder: 156 };
   function sizeSinglePhoto(btn, width, height) {
     const known = width > 0 && height > 0;
     const ratio = known ? width / height : 1;
-    const fitWidth = Math.min(SINGLE_PHOTO.maxWidth, SINGLE_PHOTO.maxHeight * ratio, known ? width * SINGLE_PHOTO.maxScale : Infinity);
+    const fitWidth = known ? Math.min(SINGLE_PHOTO.maxWidth, SINGLE_PHOTO.maxHeight * ratio, width * SINGLE_PHOTO.maxScale) : SINGLE_PHOTO.placeholder;
     const boxWidth = clamp(Math.round(fitWidth), SINGLE_PHOTO.minWidth, SINGLE_PHOTO.maxWidth);
     const boxHeight = clamp(Math.round(boxWidth / ratio), SINGLE_PHOTO.minHeight, SINGLE_PHOTO.maxHeight);
     btn.style.width = boxWidth + 'px';
@@ -2094,7 +2124,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       const img = new Image();
       img.alt = image.alt;
       img.decoding = 'async';
-      img.loading = 'lazy';
+      // The drawer holds only a handful of comments; lazy loading just makes the WebView wait before it even asks.
+      img.fetchPriority = 'high';
       img.referrerPolicy = 'no-referrer';
       if (loadedImages.has(image.url)) btn.classList.add('loaded');
       img.addEventListener('load', () => {
@@ -2104,6 +2135,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       });
       img.addEventListener('error', () => { failedImages.add(image.url); markPhotoFailed(btn); });
       img.src = image.url;
+      // A rebuilt row finds the photo already decoded, so its true shape is set now instead of flashing the placeholder square.
+      if (single && !sizeKnown && img.complete && img.naturalWidth) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
       btn.appendChild(img);
     });
     return media;
@@ -2129,13 +2162,20 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     button.setAttribute('aria-busy', String(busy));
   }
 
+  // Identity tags (作者, 置顶, 热评) say who or what the comment is and sit by the name;
+  // interaction marks (作者赞过, 作者回复过, 朋友赞过…) say what happened to it and sit by the time.
+  const isStatusTag = (tag) => /回复过|赞过|很赞|喜欢/.test(tag);
+
   function buildComment(item, isReply) {
     const row = createEl('article', 'cmt');
     row.dataset.id = item.id;
     const main = createEl('div', 'c-main');
     const head = createEl('div', 'c-head');
     head.appendChild(createEl('span', 'c-name', item.author || '抖音用户'));
-    for (const tag of item.tags) head.appendChild(createEl('span', tag.includes('作者') ? 'c-tag author' : 'c-tag', tag));
+    const statusTags = item.tags.filter(isStatusTag);
+    for (const tag of item.tags) {
+      if (!isStatusTag(tag)) head.appendChild(createEl('span', tag === '作者' ? 'c-tag author' : 'c-tag', tag));
+    }
     if (item.likes && item.likes !== '0') {
       const likes = createEl('span', 'c-likes');
       likes.append(icon([HEART_PATH]), document.createTextNode(item.likes));
@@ -2145,7 +2185,12 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     main.appendChild(head);
     if (item.segments.length) main.appendChild(buildBody(item));
     if (item.images.length) main.appendChild(buildMedia(item));
-    if (item.meta) main.appendChild(createEl('div', 'c-meta', item.meta));
+    if (item.meta || statusTags.length) {
+      const meta = createEl('div', 'c-meta');
+      if (item.meta) meta.appendChild(createEl('span', 'c-when', item.meta));
+      for (const tag of statusTags) meta.appendChild(createEl('span', 'c-tag status', tag));
+      main.appendChild(meta);
+    }
     if (!isReply && item.replies.length) {
       const replies = createEl('div', 'c-replies');
       for (const reply of item.replies) replies.appendChild(buildComment(reply, true));

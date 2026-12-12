@@ -120,6 +120,45 @@ private func checkDouyinWindowWait() throws {
     try assertCondition(timeout == .failure(.notReady) && lookups == 1, "进程存活但窗口超时，应报告窗口尚未就绪")
 }
 
+private func checkDouyinCommentHits() throws {
+    let reader = CommentReader(deadline: .now() + 1)
+    let viewport = CGRect(x: 1800, y: 100, width: 650, height: 900)
+    let frame = CGRect(x: 1848, y: 378, width: 567, height: 21)
+    let target = CommentNode(role: "AXButton", classes: ["comment-reply-expand-btn"], frame: frame, children: [
+        CommentNode(role: "AXStaticText", text: "展开", frame: CGRect(x: 1883, y: 380, width: 30, height: 16)),
+        CommentNode(role: "AXStaticText", text: "15", frame: CGRect(x: 1913, y: 380, width: 20, height: 16)),
+        CommentNode(role: "AXStaticText", text: "条回复", frame: CGRect(x: 1933, y: 380, width: 50, height: 16))
+    ])
+    let point = CGPoint(x: 1933, y: 388)
+    let button = try reader.expandButton(target)
+    try assertCondition(button?.clickPoint(in: viewport) == point, "宽按钮应点在三段展开文字的并集中心")
+
+    let overlay = CommentNode(classes: ["gPhgMdcA", "IKKPgX9y", "fullscreen_capture_feedback", "wdr7VGHI"])
+    let popup = CommentNode(classes: ["modal"])
+    let moved = CommentNode(frame: frame.offsetBy(dx: 0, dy: 30))
+    try assertCondition(reader.allowsFeedbackHit(overlay, depth: 0, at: point, target: target) &&
+                        reader.allowsFeedbackHit(overlay, depth: 1, at: point, target: target) &&
+                        !reader.allowsFeedbackHit(overlay, depth: 3, at: point, target: target) &&
+                        !reader.allowsFeedbackHit(popup, depth: 0, at: point, target: target) &&
+                        !reader.allowsFeedbackHit(overlay, depth: 0, at: point, target: moved) &&
+                        !reader.allowsFeedbackHit(overlay, depth: 0, at: point, target: CommentNode()),
+                        "仅允许命中透明反馈层及其近邻子节点，目标移位、消失或未知遮挡都应拒绝")
+
+    func window(_ pid: pid_t, _ bounds: CGRect, layer: Int = 0) -> [String: Any] {
+        [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+         kCGWindowBounds as String: bounds.dictionaryRepresentation]
+    }
+    let main = window(1, viewport)
+    let other = window(2, frame)
+    let larger = window(1, viewport.insetBy(dx: -100, dy: -100))
+    let clear = DouyinController.DouyinWindow.main(pid: 1, mainFrame: viewport,
+                                                   windows: [window(2, frame, layer: 1), main, other, larger])
+    let covered = DouyinController.DouyinWindow.main(pid: 1, mainFrame: viewport, windows: [other, main])
+    try assertCondition(clear?.isVisible(at: point) == true && clear?.isVisible(at: .zero) == false &&
+                        covered?.isVisible(at: point) == false && covered?.isVisible(at: viewport.origin) == true,
+                        "仅可点击主窗口内未被上方其他应用常规窗口遮挡的点")
+}
+
 private func checkDouyinCommentsParsing() throws {
     typealias Node = CommentNode
     let window = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -224,6 +263,18 @@ private func checkDouyinCommentsParsing() throws {
     try assertCondition(decodedComments?.count == 2 && (decodedComments?.first?["images"] as? [Any])?.isEmpty == true,
                         "评论应可被 JSON 往返编码，无配图时 images 应为空数组")
 
+    let sentence = "我觉得作者回复过挺好的"
+    let tagged = row("标签", "", y: 80, tags: ["置顶"], blocks: [
+        group([text(sentence)]), group([text(" · "), text(" 作者回复过 • ")]), group([
+            group([text("作者"), text("赞过")]), text("热评"),
+            Node(classes: ["comment-item-tag"], children: [text("好友")]), text("置顶")
+        ])
+    ])
+    let parsed = try reader.snapshot(panel: panel([tagged], title: splitTitle), viewport: viewport).comments.first
+    try assertCondition(parsed?.tags == ["置顶", "作者回复过", "作者赞过", "热评", "好友"] &&
+                        parsed?.segments == [.text(sentence)] && parsed?.text == sentence,
+                        "独立状态标签应按顺序去重，保留正文里包含标签字样的完整句子")
+
     let photoURL = "https://example.com/photo.jpg"
     let photo = Node(role: "AXImage", text: "评论图片", url: photoURL, frame: CGRect(x: 0, y: 0, width: 136, height: 96))
     let small = Node(role: "AXImage", text: "[笑哭]", url: "https://example.com/smile.png",
@@ -253,6 +304,23 @@ private func checkDouyinCommentsParsing() throws {
                         CommentSelector(["author": "同一人", "textPrefix": "", "expandLabel": label]) == nil,
                         "只有携带有效 id 才能用空正文前缀展开纯图评论")
 
+    let path = "/photo~tplv-medium-webp:248:332:q75.webp?biz_tag=aweme_comment"
+    let pending = Node(role: "AXImage", text: path, url: "https://example.com" + path, frame: .zero)
+    let tiny = CGRect(x: 0, y: 0, width: 20, height: 20)
+    let urlOnly = Node(role: "AXImage", url: photoURL + "?biz_tag=aweme_comment", frame: tiny)
+    let pathOnly = Node(role: "AXImage", text: "https://example.com/photo.jpg", url: photoURL, frame: tiny)
+    let animated = Node(role: "AXImage", text: "[大笑]", url: "https://example.com/Comment_Sticker.GIF", frame: tiny)
+    let named = Node(role: "AXImage", text: "[笑哭]", url: "https://example.com/emoticon/smile.png", frame: tiny)
+    let loading = row("首帧", "", y: 80, blocks: [group([text("看图"), pending, urlOnly, pathOnly, animated, named])])
+    let initial = try reader.snapshot(panel: panel([loading], title: splitTitle), viewport: viewport).comments.first
+    try assertCondition(initial?.segments == [.text("看图"), .emoji(alt: "[笑哭]", url: "https://example.com/emoticon/smile.png")] &&
+                        initial?.images == [
+                            DouyinCommentImage(url: "https://example.com" + path, alt: "评论图片", width: nil, height: nil),
+                            DouyinCommentImage(url: photoURL + "?biz_tag=aweme_comment", alt: "评论图片", width: nil, height: nil),
+                            DouyinCommentImage(url: photoURL, alt: "评论图片", width: nil, height: nil),
+                            DouyinCommentImage(url: "https://example.com/Comment_Sticker.GIF", alt: "[大笑]", width: nil, height: nil)
+                        ], "配图与动画表情首帧应清理路径和占位尺寸，仅命名小表情保留在正文")
+
     let nested = Node(role: "AXButton", classes: ["comment-reply-expand-btn"],
                       frame: CGRect(x: 990, y: 756, width: 140, height: 16),
                       children: [group([Node(role: "AXStaticText", text: "查看展开",
@@ -263,8 +331,8 @@ private func checkDouyinCommentsParsing() throws {
     withButton.children.append(group([Node(classes: ["replyContainer"], children: [buttonWrapper])]))
     let changed = try reader.snapshot(panel: panel([withButton], title: splitTitle), viewport: viewport)
     let button = changed.comments.first?.expandButton
-    try assertCondition(button?.label == "查看展开1条回复" && button?.clickPoint(in: viewport) == CGPoint(x: 1015, y: 769) &&
-                        button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 2)) == CGPoint(x: 1060, y: 762) &&
+    try assertCondition(button?.label == "查看展开1条回复" && button?.clickPoint(in: viewport) == CGPoint(x: 1015, y: 768) &&
+                        button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 2)) == CGPoint(x: 1015, y: 767) &&
                         button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 3)) == nil,
                         "应拼接嵌套按钮文字、排除收起，优先点文字，裁剪后至少保留 12pt")
     let withReply = row(b.author, "这段好笑", y: 420, replies: [reply])
@@ -456,6 +524,7 @@ private func runSmokeTestMode() -> Never {
     do {
         try checkDouyinLaunchEnvironment()
         try checkDouyinWindowWait()
+        try checkDouyinCommentHits()
         try checkDouyinCommentsParsing()
         try checkRecommendMediaCardDetection()
         try checkOTAUpdateEngine()
@@ -745,6 +814,7 @@ private func runSmokeTestMode() -> Never {
                 "actionDryRun": true,
                 "commentsAuthAndEndpoint": true,
                 "commentsActionsDryRunAndReceipts": true,
+                "commentsHitTestingUnitTests": true,
                 "commentsParserUnitTests": true,
                 "recommendCardKindUnitTests": true,
                 "quitDouyinDryRunAndReceipt": true,
