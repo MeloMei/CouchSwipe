@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_CAMERA_ASKED = "camera_perm_asked";
     // "system", "light" or "dark", mirrored from the page so launch paints the palette the page will use.
     private static final String KEY_THEME = "theme_pref";
-    private static final int DEFAULT_PORT = 17890;
+    private static final String KEY_SCHEME = "scheme";
     private static final int REQ_CAMERA_PERMISSION = 1001;
     private static final int REQ_QR_SCAN = 1002;
     private static final long REDISCOVER_MIN_GAP_MS = 1200L;
@@ -75,16 +75,14 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private UpdateManager updates;
     private boolean pageLoaded = false;
-    private boolean pendingConfigPush = false;
-    private String pendingNativePairRaw = null;
+    private String pendingPairCandidate;
+    private boolean foreground;
     private boolean cameraRationaleBeforeRequest = false;
 
     private NsdManager nsdManager;
     private WifiManager.MulticastLock multicastLock;
     private NsdManager.DiscoveryListener discoveryListener;
-    private boolean discoveryActive = false;
-    private String lastDiscoveredHost = "";
-    private int lastDiscoveredPort = DEFAULT_PORT;
+    private volatile String discoveredBaseUrl = "";
     private long lastDiscoveryStartAt = 0L;
 
     // Stored as Object so class loading stays safe on API < 33/34.
@@ -131,14 +129,10 @@ public final class MainActivity extends Activity {
                 pageLoaded = true;
                 updates.publish();
                 Log.i(TAG, "WebView loaded: " + url);
-                if (pendingConfigPush) {
-                    pendingConfigPush = false;
-                    pushConfigToWebView();
-                }
-                if (pendingNativePairRaw != null) {
-                    String pairRaw = pendingNativePairRaw;
-                    pendingNativePairRaw = null;
-                    deliverQrResultToWebView(pairRaw);
+                pushDiscoveredEndpoint();
+                if (pendingPairCandidate != null) {
+                    deliverPairCandidate(pendingPairCandidate);
+                    pendingPairCandidate = null;
                 }
             }
 
@@ -175,7 +169,7 @@ public final class MainActivity extends Activity {
         applySystemBarStyle(resolveLaunchDark());
 
         registerBackHandler();
-        handlePairingIntent(getIntent(), false);
+        handlePairingIntent(getIntent());
         webView.loadUrl(LOCAL_ASSET_URL);
     }
 
@@ -183,7 +177,7 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handlePairingIntent(intent, true);
+        handlePairingIntent(intent);
     }
 
     private void configureWindow() {
@@ -299,12 +293,14 @@ public final class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
         }
+        foreground = true;
         updates.onResume();
         startDiscovery();
     }
 
     @Override
     protected void onPause() {
+        foreground = false;
         updates.onPause();
         stopDiscovery();
         if (webView != null) {
@@ -362,113 +358,93 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startDiscovery() {
-        if (nsdManager == null || discoveryActive) {
-            return;
-        }
-        acquireMulticastLock();
+    // The listener is the identity of one discovery round. Check it after the main-thread hop.
+    private void inDiscovery(NsdManager.DiscoveryListener owner, Runnable action) {
+        runOnUiThread(() -> {
+            if (owner == discoveryListener && foreground) action.run();
+        });
+    }
 
-        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+    private void startDiscovery() {
+        if (!foreground || nsdManager == null || discoveryListener != null) return;
+        acquireMulticastLock();
+        discoveryListener = new NsdManager.DiscoveryListener() {
             @Override
             public void onStartDiscoveryFailed(String serviceType, int errorCode) {
-                Log.w(TAG, "NSD startDiscoveryFailed code=" + errorCode);
-                discoveryActive = false;
-                releaseMulticastLock();
+                inDiscovery(this, () -> endDiscovery(false));
             }
 
             @Override
             public void onStopDiscoveryFailed(String serviceType, int errorCode) {
-                Log.w(TAG, "NSD stopDiscoveryFailed code=" + errorCode);
-                discoveryActive = false;
+                inDiscovery(this, () -> endDiscovery(false));
             }
 
             @Override
             public void onDiscoveryStarted(String regType) {
-                Log.i(TAG, "NSD discovery started: " + regType);
+                inDiscovery(this, () -> Log.i(TAG, "NSD discovery started"));
             }
 
             @Override
             public void onServiceFound(NsdServiceInfo serviceInfo) {
-                if (serviceInfo == null) {
-                    return;
-                }
-                String rawName = serviceInfo.getServiceName();
-                String decodedName = decodeDnsSdName(rawName);
-                if (!matchesTargetService(decodedName)) {
-                    return;
-                }
-                Log.i(TAG, "NSD matched service: " + decodedName);
-                runOnUiThread(() -> resolveMatchedService(serviceInfo));
+                inDiscovery(this, () -> {
+                    if (serviceInfo != null && matchesTargetService(decodeDnsSdName(serviceInfo.getServiceName()))) {
+                        resolveMatchedService(serviceInfo);
+                    }
+                });
             }
 
             @Override
             public void onServiceLost(NsdServiceInfo serviceInfo) {
-                if (serviceInfo != null) {
-                    String decoded = decodeDnsSdName(serviceInfo.getServiceName());
-                    if (matchesTargetService(decoded)) {
-                        Log.i(TAG, "NSD service lost: " + decoded);
+                inDiscovery(this, () -> {
+                    if (serviceInfo != null && matchesTargetService(decodeDnsSdName(serviceInfo.getServiceName()))) {
+                        discoveredBaseUrl = "";
                     }
-                }
+                });
             }
 
             @Override
             public void onDiscoveryStopped(String serviceType) {
-                Log.i(TAG, "NSD discovery stopped: " + serviceType);
-                discoveryActive = false;
+                inDiscovery(this, () -> endDiscovery(false));
             }
         };
-
-        discoveryListener = listener;
         lastDiscoveryStartAt = SystemClock.elapsedRealtime();
         try {
-            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
-            discoveryActive = true;
-        } catch (Throwable t) {
-            Log.w(TAG, "discoverServices threw: " + t.getMessage());
-            discoveryListener = null;
-            discoveryActive = false;
-            releaseMulticastLock();
+            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+        } catch (RuntimeException ex) {
+            Log.w(TAG, "Unable to start NSD", ex);
+            endDiscovery(false);
         }
     }
 
     private void restartDiscovery(boolean force) {
-        String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-        if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)
-                && (savedHost.isEmpty() || isLocalMdnsHost(savedHost))) {
-            prefs.edit()
-                    .putString(KEY_HOST, lastDiscoveredHost)
-                    .putInt(KEY_PORT, lastDiscoveredPort)
-                    .apply();
-            pushConfigToWebView();
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (!force && discoveryActive && now - lastDiscoveryStartAt < REDISCOVER_MIN_GAP_MS) {
-            return;
-        }
+        if (!foreground) return;
+        if (!force && discoveryListener != null
+                && SystemClock.elapsedRealtime() - lastDiscoveryStartAt < REDISCOVER_MIN_GAP_MS) return;
         stopDiscovery();
         startDiscovery();
     }
 
     private void stopDiscovery() {
+        endDiscovery(true);
+    }
+
+    private void endDiscovery(boolean requestStop) {
+        NsdManager.DiscoveryListener previous = discoveryListener;
+        discoveryListener = null;
+        discoveredBaseUrl = "";
         unregisterAllServiceInfoCallbacks();
         resolveQueue.clear();
         resolvingLegacy = false;
-
-        if (nsdManager != null && discoveryListener != null) {
+        if (requestStop && previous != null) {
             try {
-                nsdManager.stopServiceDiscovery(discoveryListener);
-            } catch (Throwable ignored) {
+                nsdManager.stopServiceDiscovery(previous);
+            } catch (RuntimeException ignored) {
             }
         }
-        discoveryListener = null;
-        discoveryActive = false;
         releaseMulticastLock();
     }
 
     private void resolveMatchedService(NsdServiceInfo serviceInfo) {
-        if (nsdManager == null || !discoveryActive) {
-            return;
-        }
         if (Build.VERSION.SDK_INT >= 34) {
             registerApi34ServiceInfoCallback(serviceInfo);
         } else {
@@ -481,6 +457,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 34) {
             return;
         }
+        NsdManager.DiscoveryListener owner = discoveryListener;
         NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
             @Override
             public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
@@ -501,7 +478,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onServiceLost() {
-                Log.i(TAG, "NSD resolved service lost");
+                discoveredBaseUrl = "";
             }
 
             @Override
@@ -510,7 +487,7 @@ public final class MainActivity extends Activity {
         };
 
         try {
-            nsdManager.registerServiceInfoCallback(serviceInfo, getMainExecutor(), callback);
+            nsdManager.registerServiceInfoCallback(serviceInfo, task -> inDiscovery(owner, task), callback);
             activeInfoCallbacks.add(callback);
         } catch (Throwable t) {
             Log.w(TAG, "registerServiceInfoCallback failed: " + t.getMessage());
@@ -531,20 +508,20 @@ public final class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void pumpLegacyResolveQueue() {
-        if (resolvingLegacy || !discoveryActive || nsdManager == null) {
+        if (resolvingLegacy || discoveryListener == null) {
             return;
         }
         NsdServiceInfo next = resolveQueue.poll();
         if (next == null) {
             return;
         }
+        NsdManager.DiscoveryListener owner = discoveryListener;
         resolvingLegacy = true;
         try {
             nsdManager.resolveService(next, new NsdManager.ResolveListener() {
                 @Override
                 public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                    Log.w(TAG, "NSD resolveFailed code=" + errorCode);
-                    runOnUiThread(() -> {
+                    inDiscovery(owner, () -> {
                         resolvingLegacy = false;
                         pumpLegacyResolveQueue();
                     });
@@ -552,11 +529,9 @@ public final class MainActivity extends Activity {
 
                 @Override
                 public void onServiceResolved(NsdServiceInfo resolved) {
-                    InetAddress host = resolved != null ? resolved.getHost() : null;
-                    int port = resolved != null ? resolved.getPort() : 0;
-                    runOnUiThread(() -> {
-                        if (host != null && isUsableAddress(host) && port > 0) {
-                            onDiscoveredEndpoint(host.getHostAddress(), port);
+                    inDiscovery(owner, () -> {
+                        if (resolved != null && isUsableAddress(resolved.getHost())) {
+                            onDiscoveredEndpoint(resolved.getHost().getHostAddress(), resolved.getPort());
                         }
                         resolvingLegacy = false;
                         pumpLegacyResolveQueue();
@@ -574,7 +549,8 @@ public final class MainActivity extends Activity {
                 && !addr.isLoopbackAddress()
                 && !addr.isLinkLocalAddress()
                 && !addr.isAnyLocalAddress()
-                && !addr.isMulticastAddress();
+                && !addr.isMulticastAddress()
+                && PairingPayload.isDirectHost(addr.getHostAddress());
     }
 
     private static InetAddress pickBestAddress(List<InetAddress> addresses) {
@@ -640,13 +616,9 @@ public final class MainActivity extends Activity {
         return c >= '0' && c <= '9';
     }
 
-    static boolean isLocalMdnsHost(String host) {
-        return PairingPayload.isLocalMdnsHost(host);
-    }
-
     private void migrateLegacyLocalHostIfNeeded() {
         String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-        if (!isLocalMdnsHost(savedHost)) {
+        if (!PairingPayload.isLocalMdnsHost(savedHost)) {
             return;
         }
         SharedPreferences.Editor editor = prefs.edit().remove(KEY_HOST);
@@ -659,82 +631,23 @@ public final class MainActivity extends Activity {
     }
 
     private void onDiscoveredEndpoint(String host, int port) {
-        String cleanHost = PairingPayload.normalizeHost(host);
-        if (cleanHost.isEmpty() || port <= 0 || port > 65535 || isLocalMdnsHost(cleanHost)) {
-            return;
-        }
-        lastDiscoveredHost = cleanHost;
-        lastDiscoveredPort = port;
-
-        String prevHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-        int prevPort = prefs.getInt(KEY_PORT, DEFAULT_PORT);
-        boolean wasLocal = isLocalMdnsHost(prevHost);
-        if (prevHost.isEmpty() || wasLocal || !cleanHost.equals(prevHost) || port != prevPort) {
-            prefs.edit()
-                    .putString(KEY_HOST, cleanHost)
-                    .putInt(KEY_PORT, port)
-                    .apply();
-            if (wasLocal) {
-                Log.i(TAG, "Recovered Mac endpoint from .local via NSD: " + cleanHost + ":" + port);
-            } else {
-                Log.i(TAG, "Updated Mac endpoint via NSD: " + cleanHost + ":" + port);
-            }
-        } else {
-            Log.i(TAG, "Confirmed Mac endpoint via NSD: " + cleanHost + ":" + port);
-        }
-
-        if (pageLoaded) {
-            pushConfigToWebView();
-        } else {
-            pendingConfigPush = true;
-        }
+        if (!PairingPayload.isDirectHost(host) || !PairingPayload.isValidPort(port)) return;
+        // Discovery supplies a candidate, never an authenticated replacement for the saved Mac.
+        discoveredBaseUrl = "http://" + PairingPayload.formatUrlHost(host) + ":" + port;
+        pushDiscoveredEndpoint();
     }
 
-    private void applyEndpointHost(String host, int port) {
-        String normalized = PairingPayload.normalizeHost(host);
-        if (normalized.isEmpty()) {
-            return;
-        }
-        int validPort = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
-
-        if (isLocalMdnsHost(normalized)) {
-            String existing = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-            SharedPreferences.Editor editor = prefs.edit().putString(KEY_LOCAL_HOST, normalized);
-
-            if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)) {
-                editor.putString(KEY_HOST, lastDiscoveredHost)
-                        .putInt(KEY_PORT, lastDiscoveredPort)
-                        .apply();
-                Log.i(TAG, "Rejected .local overwrite (" + normalized + "); keeping NSD IP "
-                        + lastDiscoveredHost + ":" + lastDiscoveredPort);
-                pushConfigToWebView();
-                return;
-            }
-            if (!existing.isEmpty() && !isLocalMdnsHost(existing)) {
-                editor.apply();
-                Log.i(TAG, "Rejected .local overwrite (" + normalized + "); keeping saved IP " + existing);
-                return;
-            }
-
-            if (isLocalMdnsHost(existing)) {
-                editor.remove(KEY_HOST);
-            }
-            editor.putInt(KEY_PORT, validPort).apply();
-            Log.i(TAG, "Deferred .local host (" + normalized + ") to NSD discovery");
-            runOnUiThread(() -> restartDiscovery(true));
-            return;
-        }
-
-        prefs.edit()
-                .putString(KEY_HOST, normalized)
-                .putInt(KEY_PORT, validPort)
-                .apply();
-        Log.i(TAG, "Saved Mac endpoint: " + normalized + ":" + validPort);
+    private void pushDiscoveredEndpoint() {
+        if (!pageLoaded || webView == null || discoveredBaseUrl.isEmpty()) return;
+        String url = JSONObject.quote(discoveredBaseUrl);
+        webView.evaluateJavascript(
+                "window.__applyNativeRemoteConfig && window.__applyNativeRemoteConfig({baseUrl:" + url + "});",
+                null);
     }
 
     /* ── QR pairing, camera permission & deep links ── */
 
-    private void handlePairingIntent(Intent intent, boolean warm) {
+    private void handlePairingIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return;
         }
@@ -744,9 +657,7 @@ public final class MainActivity extends Activity {
         }
         PairingPayload payload = PairingPayload.parse(data.toString());
         intent.setData(null);
-        if (payload != null) {
-            applyNativePairingPayload(payload, warm);
-        }
+        deliverPairCandidate(payload == null ? "null" : payload.toJson());
     }
 
     private void beginQrScanFlow() {
@@ -814,13 +725,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if (resultCode == RESULT_OK && data != null) {
-            String raw = data.getStringExtra(QrScannerActivity.EXTRA_RAW_RESULT);
-            PairingPayload payload = PairingPayload.parse(raw);
-            if (payload != null) {
-                applyNativePairingPayload(payload, true);
-            } else {
-                notifyQrError("invalid_qr", "这不是「躺刷」配对二维码");
-            }
+            String candidate = data.getStringExtra(QrScannerActivity.EXTRA_PAIR_CANDIDATE);
+            deliverPairCandidate(candidate == null ? "null" : candidate);
             return;
         }
         String reason = data != null ? data.getStringExtra(QrScannerActivity.EXTRA_ERROR_REASON) : null;
@@ -828,39 +734,13 @@ public final class MainActivity extends Activity {
         notifyQrError(reason != null ? reason : "cancelled", message != null ? message : "");
     }
 
-    private void applyNativePairingPayload(PairingPayload payload, boolean vibrateConfirm) {
-        if (!payload.token.isEmpty()) {
-            prefs.edit().putString(KEY_TOKEN, payload.token).apply();
-        }
-        if (!payload.host.isEmpty()) {
-            applyEndpointHost(payload.host, payload.port);
-        } else {
-            String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-            if (savedHost.isEmpty() || isLocalMdnsHost(savedHost)) {
-                runOnUiThread(() -> restartDiscovery(false));
-            }
-        }
-        if (vibrateConfirm) {
-            playHaptic("confirm");
-        }
-        deliverQrResultToWebView(payload.raw);
-    }
-
-    private void deliverQrResultToWebView(String raw) {
-        if (raw == null || raw.isEmpty()) {
+    private void deliverPairCandidate(String candidateJson) {
+        if (webView == null || !pageLoaded) {
+            pendingPairCandidate = candidateJson;
             return;
         }
-        runOnUiThread(() -> {
-            if (webView == null || !pageLoaded) {
-                pendingNativePairRaw = raw;
-                return;
-            }
-            String jsArg = JSONObject.quote(raw);
-            webView.evaluateJavascript(
-                    "window.__onNativeQrResult && window.__onNativeQrResult(" + jsArg + ");",
-                    null
-            );
-        });
+        webView.evaluateJavascript(
+                "window.__onNativeQrResult && window.__onNativeQrResult(" + candidateJson + ");", null);
     }
 
     private void notifyQrError(String reason, String message) {
@@ -879,53 +759,12 @@ public final class MainActivity extends Activity {
 
     /* ── config & JS bridge ── */
 
-    private String buildConfigJson() {
-        String savedHost = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
-        String localHost = PairingPayload.normalizeHost(prefs.getString(KEY_LOCAL_HOST, ""));
-        int port = prefs.getInt(KEY_PORT, DEFAULT_PORT);
-        if (port <= 0 || port > 65535) {
-            port = DEFAULT_PORT;
-        }
-        String token = prefs.getString(KEY_TOKEN, "");
-
-        String chosenHost = "";
-        int chosenPort = port;
-        if (!savedHost.isEmpty() && !isLocalMdnsHost(savedHost)) {
-            chosenHost = savedHost;
-        } else if (!lastDiscoveredHost.isEmpty() && !isLocalMdnsHost(lastDiscoveredHost)) {
-            chosenHost = lastDiscoveredHost;
-            chosenPort = lastDiscoveredPort;
-        }
-
-        String baseUrl = "";
-        if (!chosenHost.isEmpty()) {
-            baseUrl = "http://" + PairingPayload.formatUrlHost(chosenHost) + ":" + chosenPort;
-        }
-
-        JSONObject obj = new JSONObject();
-        try {
-            obj.put("baseUrl", baseUrl);
-            obj.put("host", chosenHost);
-            obj.put("localHost", localHost);
-            obj.put("port", chosenPort);
-            obj.put("token", token == null ? "" : token.trim());
-        } catch (Throwable ignored) {
-        }
-        return obj.toString();
-    }
-
-    private void pushConfigToWebView() {
-        runOnUiThread(() -> {
-            if (webView == null || !pageLoaded) {
-                pendingConfigPush = true;
-                return;
-            }
-            String jsArg = JSONObject.quote(buildConfigJson());
-            webView.evaluateJavascript(
-                    "window.__applyNativeRemoteConfig && window.__applyNativeRemoteConfig(" + jsArg + ");",
-                    null
-            );
-        });
+    private String savedBaseUrl() {
+        String host = PairingPayload.normalizeHost(prefs.getString(KEY_HOST, ""));
+        int port = prefs.getInt(KEY_PORT, PairingPayload.DEFAULT_PORT);
+        if (!PairingPayload.isDirectHost(host) || !PairingPayload.isValidPort(port)) return "";
+        String scheme = "https".equals(prefs.getString(KEY_SCHEME, "")) ? "https" : "http";
+        return scheme + "://" + PairingPayload.formatUrlHost(host) + ":" + port;
     }
 
     private void pushUpdateState(String json) {
@@ -1080,23 +919,49 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getConfigJson() {
-            return buildConfigJson();
-        }
-
-        @JavascriptInterface
-        public void saveToken(String token) {
-            if (token == null) {
-                return;
-            }
-            String trimmed = token.trim();
-            if (!trimmed.isEmpty()) {
-                prefs.edit().putString(KEY_TOKEN, trimmed).apply();
+            try {
+                String token = prefs.getString(KEY_TOKEN, "");
+                return new JSONObject().put("baseUrl", savedBaseUrl())
+                        .put("token", PairingPayload.isValidToken(token) ? token : "").toString();
+            } catch (org.json.JSONException impossible) {
+                throw new IllegalStateException(impossible);
             }
         }
 
         @JavascriptInterface
-        public void saveHost(String host, int port) {
-            applyEndpointHost(host, port);
+        public String parsePairing(String raw) {
+            PairingPayload candidate = PairingPayload.parse(raw);
+            return candidate == null ? "null" : candidate.toJson();
+        }
+
+        @JavascriptInterface
+        public String getPairingBaseUrl() {
+            // A .local link or bare code has no dialable address of its own.
+            String saved = savedBaseUrl();
+            return saved.isEmpty() ? discoveredBaseUrl : saved;
+        }
+
+        // WebView calls both methods synchronously on its bridge thread. Publish one preferences edit.
+        private SharedPreferences.Editor pendingEndpoint;
+
+        @JavascriptInterface
+        public boolean saveHost(String host, int port, String scheme, String localHost) {
+            pendingEndpoint = null;
+            if (!PairingPayload.isDirectHost(host) || !PairingPayload.isValidPort(port)
+                    || !("http".equals(scheme) || "https".equals(scheme))) return false;
+            pendingEndpoint = prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port)
+                    .putString(KEY_SCHEME, scheme);
+            if (PairingPayload.isLocalMdnsHost(localHost)) pendingEndpoint.putString(KEY_LOCAL_HOST, localHost);
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean saveToken(String token) {
+            SharedPreferences.Editor editor = pendingEndpoint;
+            pendingEndpoint = null;
+            if (editor == null || !PairingPayload.isValidToken(token)) return false;
+            editor.putString(KEY_TOKEN, token).apply();
+            return true;
         }
 
         @JavascriptInterface

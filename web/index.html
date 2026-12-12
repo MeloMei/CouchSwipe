@@ -844,14 +844,6 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     if (!bridge || typeof bridge.canScanQr !== 'function') return false;
     try { return Boolean(bridge.canScanQr()); } catch { return false; }
   };
-  const isLocalMdnsHost = (host) => /\.local\.?$/i.test(String(host || '').trim());
-  const urlHostname = (rawUrl) => {
-    try { return new URL(String(rawUrl || '')).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; }
-  };
-  const hasUsableNativeBaseUrl = () => {
-    const host = urlHostname(state.baseUrl);
-    return Boolean(host) && !isLocalMdnsHost(host);
-  };
   const triggerNativeRediscover = () => {
     if (!callBridge('rediscoverMac')) callBridge('rediscover');
   };
@@ -867,7 +859,6 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     muted: false,
     volumeAdjustable: true,
     mode: 'video',      // video | comment
-    pairPending: false,
     watching: false,
   };
 
@@ -926,41 +917,82 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     constructor(kind, data) { super(kind); this.kind = kind; this.data = data; }
   }
 
-  async function api(path, body, externalController, timeout = REQUEST_TIMEOUT_MS) {
-    if (!state.token) { onUnauthorized(); throw new ApiError('auth'); }
-    const controller = externalController || new AbortController();
+  let connectionGen = 0;
+  let pairAttempt = null;
+  const requests = new Set();
+
+  function invalidateConnection() {
+    connectionGen++;
+    stopPolling();
+    if (pairAttempt) clearTimeout(pairAttempt.discoveryTimeout);
+    pairAttempt = null;
+    statusController = null;
+    pendingVolume = null;
+    for (const controller of requests) controller.abort();
+    requests.clear();
+  }
+
+  // A cancelled fetch may already have headers or be waiting for its JSON body.
+  async function requestEndpoint({ baseUrl, token }, path, body, controller, timeout) {
+    const generation = connectionGen;
+    const stale = () => generation !== connectionGen || !requests.has(controller);
     const timer = setTimeout(() => controller.abort(), timeout);
-    const headers = { 'X-Auth-Token': state.token };
+    requests.add(controller);
+    const headers = { 'X-Auth-Token': token };
     if (body) headers['Content-Type'] = 'application/json';
     try {
-      const res = await fetch((state.baseUrl || '') + path, {
+      const res = await fetch(baseUrl + path, {
         method: body ? 'POST' : 'GET',
         headers,
         body: body ? JSON.stringify(body) : undefined,
         cache: 'no-store',
+        redirect: 'error',
         keepalive: Boolean(body),
         signal: controller.signal,
       });
-      if (res.status === 401) { onUnauthorized(); throw new ApiError('auth'); }
+      if (stale()) throw new ApiError('cancelled');
+      if (res.status === 401) throw new ApiError('auth');
       let data = null;
-      try { data = await res.json(); } catch { /* empty body */ }
-      setLink('ok');
-      if (!res.ok || (data && data.ok === false)) throw new ApiError('http', data);
+      try { data = await res.json(); } catch { /* status requires a JSON body below */ }
+      if (stale()) throw new ApiError('cancelled');
+      if (controller.signal.aborted) throw new ApiError('network');
+      if (!res.ok) throw new ApiError('http', data);
+      if (path === '/api/status' && !(data && data.ok === true
+          && typeof data.port === 'number' && typeof data.host === 'string')) {
+        throw new ApiError('protocol');
+      }
+      if (data && data.ok === false) throw new ApiError('http', data);
       return data || {};
     } catch (err) {
-      if (externalController && externalController.signal.aborted && externalController !== statusController) {
-        throw new ApiError('cancelled');
-      }
-      if (!(err instanceof ApiError)) { setLink('off'); throw new ApiError('network'); }
-      throw err;
+      if (stale()) throw new ApiError('cancelled');
+      throw err instanceof ApiError ? err : new ApiError('network');
     } finally {
       clearTimeout(timer);
+      requests.delete(controller);
+    }
+  }
+
+  async function api(path, body, controller = new AbortController(), timeout = REQUEST_TIMEOUT_MS) {
+    if (pairAttempt) throw new ApiError('cancelled');
+    if (!state.token) { onUnauthorized(); throw new ApiError('auth'); }
+    const generation = connectionGen;
+    try {
+      if (nativeBridge() && !state.baseUrl) throw new ApiError('network');
+      const data = await requestEndpoint(state, path, body, controller, timeout);
+      if (generation !== connectionGen) throw new ApiError('cancelled');
+      setLink('ok');
+      return data;
+    } catch (err) {
+      if (generation !== connectionGen || err.kind === 'cancelled') throw new ApiError('cancelled');
+      if (err.kind === 'auth') onUnauthorized();
+      else if (err.kind === 'network' || err.kind === 'protocol') setLink('off');
+      throw err;
     }
   }
 
   let lastFailureAt = 0;
   function reportFailure(err) {
-    if (err && err.kind === 'auth') return;
+    if (err?.kind === 'auth' || err?.kind === 'cancelled') return;
     const now = Date.now();
     if (now - lastFailureAt < FAILURE_TOAST_GAP_MS) return;
     lastFailureAt = now;
@@ -983,6 +1015,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         return data;
       },
       (err) => {
+        if (err.kind === 'cancelled') return;
         reportFailure(err);
         if (confirmVolume(volumeRevision)) refreshStatus(true);
         return null;
@@ -1003,7 +1036,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const timeout = body.mode === 'now' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     return api('/api/sleep', body, undefined, timeout).then(
       (data) => { mergeStatus(data, sequence); refreshStatus(); return data; },
-      (err) => { reportFailure(err); refreshStatus(); return null; },
+      (err) => { reportFailure(err); if (err.kind !== 'cancelled') refreshStatus(); return null; },
     );
   }
 
@@ -1037,10 +1070,22 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   /* ── status ── */
 
+  let rediscoveryTimer = 0;
+  function syncRediscovery() {
+    const active = nativeBridge() && state.link === 'off' && (!pairAttempt || pairAttempt.automatic) && document.visibilityState === 'visible';
+    if (active && !rediscoveryTimer) {
+      triggerNativeRediscover();
+      rediscoveryTimer = setInterval(triggerNativeRediscover, 8000);
+    } else if (!active) {
+      clearInterval(rediscoveryTimer);
+      rediscoveryTimer = 0;
+    }
+  }
+
   function setLink(link) {
     if (state.link === link) return;
     state.link = link;
-    if (link === 'off' && nativeBridge()) triggerNativeRediscover();
+    syncRediscovery();
     renderStatus();
   }
 
@@ -1066,10 +1111,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   let statusController = null;
   async function refreshStatus(force) {
-    if (!state.token || state.link === 'auth') return;
+    if (pairAttempt || !state.token || state.link === 'auth') return;
     if (statusController) {
       if (!force) return;
-      try { statusController.abort(); } catch { /* ignore */ }
+      requests.delete(statusController);
+      statusController.abort();
       statusController = null;
     }
     const controller = new AbortController();
@@ -1086,9 +1132,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   }
 
   let pollTimer = 0;
-  function startPolling(force) {
+  function startPolling({ force = false, immediate = true } = {}) {
     stopPolling();
-    refreshStatus(Boolean(force));
+    syncRediscovery();
+    if (pairAttempt || !state.token || state.link === 'auth' || document.visibilityState !== 'visible') return;
+    if (immediate) refreshStatus(force);
     pollTimer = setInterval(() => refreshStatus(false), POLL_MS);
   }
   function stopPolling() { clearInterval(pollTimer); pollTimer = 0; }
@@ -1262,7 +1310,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     haptic('tick');
     act('mute_toggle').then((data) => {
       if (data === null) { state.muted = previous; renderStatus(); return; }
-      setTimeout(refreshStatus, 300);
+      if (data) setTimeout(refreshStatus, 300);
     });
   }
 
@@ -2364,7 +2412,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.pairScanLbl.textContent = busy ? '正在打开相机…' : '扫码配对';
   }
 
+  let pairReason = '';
+  function userIsPairing() {
+    return els.pair.classList.contains('open') && (pairReason === 'manual' || !els.pairHintWrap.hidden
+      || !els.pairManualBox.hidden || els.pairScanBtn.disabled);
+  }
+
   function showPair(reason) {
+    pairReason = reason;
     const scanMode = canNativeScanQr();
     const copyMap = scanMode ? NATIVE_PAIR_COPY : PAIR_COPY;
     const [title, text] = copyMap[reason] || copyMap.missing;
@@ -2393,110 +2448,189 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.pair.classList.remove('open');
   }
 
-  function onUnauthorized() {
-    const reason = state.pairPending ? 'invalid' : state.token ? 'expired' : 'missing';
-    state.pairPending = false;
-    state.link = 'auth';
-    stopPolling();
-    renderStatus();
-    showPair(reason);
-  }
-
-  function parseToken(raw) {
-    const value = String(raw || '').trim();
-    if (!value) return '';
-    const match = value.match(/[?&#](?:t|token)=([^&#\s]+)/i);
-    if (match) {
-      try { return decodeURIComponent(match[1]); } catch { return match[1]; }
-    }
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return '';
-    return value;
-  }
-
-  function setToken(token) {
-    state.token = token;
-    storage.set(TOKEN_KEY, token);
-    callBridge('saveToken', token);
-  }
-
-  function applyPairUrlHostIfNative(raw) {
-    if (!nativeBridge()) return;
-    const trimmed = String(raw || '').trim();
-    if (!trimmed) return;
-    let host = '';
-    let port = 0;
-    let protocol = 'http:';
-    if (/^couchswipe:\/\//i.test(trimmed)) {
-      try {
-        const parsed = new URL(trimmed.replace(/^couchswipe:\/\//i, 'http://'));
-        host = (parsed.searchParams.get('host') || '').trim();
-        port = Number(parsed.searchParams.get('port')) || 17890;
-      } catch { return; }
-    } else if (/^https?:\/\//i.test(trimmed)) {
-      try {
-        const parsed = new URL(trimmed);
-        host = (parsed.hostname || '').trim();
-        protocol = parsed.protocol || 'http:';
-        port = Number(parsed.port) || (protocol === 'https:' ? 443 : 80);
-      } catch { return; }
-    } else {
-      return;
-    }
-
-    const cleanHost = host.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-    if (!cleanHost || isLocalMdnsHost(cleanHost)) {
-      // Never overwrite an active LAN IP with a .local hostname that WebView cannot resolve.
-      if (!hasUsableNativeBaseUrl()) {
-        state.baseUrl = '';
-        triggerNativeRediscover();
-      }
-      return;
-    }
-    const validPort = port > 0 && port <= 65535 ? port : 17890;
-    const urlHost = cleanHost.includes(':') ? `[${cleanHost}]` : cleanHost;
-    state.baseUrl = `${protocol}//${urlHost}:${validPort}`;
-    callBridge('saveHost', cleanHost, validPort);
-  }
-
-  async function connectWithPairRaw(raw, focusOnInvalid) {
-    const token = parseToken(raw);
-    if (!token) {
-      haptic('warn');
-      if (focusOnInvalid) {
-        if (canNativeScanQr()) setManualExpanded(true);
-        els.pairInput.focus();
-      } else {
-        showPair('invalid');
-      }
-      return;
-    }
-    applyPairUrlHostIfNative(raw);
-    setToken(token);
-    els.pairInput.value = '';
+  function dismissPair() {
+    if (pairAttempt) invalidateConnection();
     hidePair();
-    state.pairPending = true;
-    state.link = 'connecting';
-    renderStatus();
-    const sequence = ++audioSequence;
+    startPolling();
+  }
+
+  function onUnauthorized() {
+    stopPolling();
+    setLink('auth');
+    if (!userIsPairing()) showPair(state.token ? 'expired' : 'missing');
+  }
+
+  const validToken = (value) => typeof value === 'string' && /^[0-9a-fA-F]{32}$/.test(value);
+  const isLocalMdnsHost = (host) => host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+local$/.test(host);
+  const cleanHost = (host) => host.toLowerCase().replace(/^\[([0-9a-f:.]*:[0-9a-f:.]*)\]$/, '$1').replace(/\.local\.$/, '.local');
+  function isDirectHost(host) {
+    if (host === 'localhost') return true;
+    if (host.includes(':')) {
+      if (!/^[0-9a-f:.]+$/.test(host)) return false;
+      try {
+        const ip = new URL('http://[' + host + ']').hostname;
+        return ip === '[::1]' || /^\[f[cd][0-9a-f]{2}:/.test(ip);
+      } catch { return false; }
+    }
+    const parts = host.split('.');
+    if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return false;
+    const [a, b] = parts.map(Number);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+
+  function directEndpoint({ host, port, scheme = 'http' }) {
+    if (typeof host !== 'string' || !isDirectHost(host) || !Number.isInteger(port) || port < 1 || port > 65535
+        || !['http', 'https'].includes(scheme)) return null;
+    const address = host.includes(':') ? '[' + host + ']' : host;
+    return { host, port, scheme, baseUrl: scheme + '://' + address + ':' + port };
+  }
+
+  // Check the literal authority before URL can turn shorthand, octal or a dot segment into a different target.
+  function parseAddress(scheme, authority) {
+    const match = /^(\[[a-f0-9:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?$/i.exec(authority);
+    if (!match) return null;
+    const host = cleanHost(match[1]);
+    const port = match[2] ? Number(match[2]) : scheme === 'https' ? 443 : 80;
+    if (port < 1 || port > 65535) return null;
+    return { host, port, scheme, isLocal: isLocalMdnsHost(host) };
+  }
+
+  function endpointFromBase(raw) {
+    const match = /^(https?):\/\/([^/?#]+)\/?$/i.exec(raw);
+    const address = match && parseAddress(match[1].toLowerCase(), match[2]);
+    return address && directEndpoint(address);
+  }
+
+  // In the app all three input methods use PairingPayload. Standalone browsers lack the bridge.
+  function parsePairing(raw) {
+    const value = String(raw || '').trim();
+    const bridge = nativeBridge();
+    if (bridge) {
+      try { return JSON.parse(bridge.parsePairing(value)); } catch { return null; }
+    }
+    if (validToken(value)) return { token: value, host: '', port: 0, isLocal: false };
+    const match = /^(https?|couchswipe):\/\/([^/?#]+)(?:\/(?:pair)?)?(?:\?([^#]*))?(?:#([^#]*))?$/.exec(
+      value.replace(/^[A-Za-z]+:/, s => s.toLowerCase()));
+    if (!match || /[\s\\]|%(?![a-f\d]{2})/i.test(value)) return null;
+    const [, scheme, authority, query, fragment] = match;
+    const params = new URLSearchParams([query, fragment].filter(Boolean).join('&'));
+    const tokens = params.getAll('t').concat(params.getAll('token'));
+    if (tokens.length !== 1 || !validToken(tokens[0]) || params.getAll('host').length > 1
+        || params.getAll('port').length > 1) return null;
+    let address;
+    if (scheme === 'couchswipe') {
+      if (authority.toLowerCase() !== 'pair') return null;
+      const host = cleanHost(params.get('host') || '');
+      const port = params.get('port') ?? '17890';
+      if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+      address = { host, port: Number(port), isLocal: isLocalMdnsHost(host) };
+    } else {
+      address = parseAddress(scheme, authority);
+    }
+    if (!address || !(address.isLocal || isDirectHost(address.host))) return null;
+    return { ...address, token: tokens[0] };
+  }
+
+  function cancelPairAttempt() {
+    if (!pairAttempt) return;
+    invalidateConnection();
+    startPolling({ immediate: false });
+  }
+
+  function pairingError(message, focus = false, settings = false) {
+    cancelPairAttempt();
+    if (!els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'invalid');
+    els.pairHint.textContent = message;
+    els.pairHintWrap.hidden = false;
+    els.pairSettingsBtn.hidden = !settings;
+    if (focus) {
+      setManualExpanded(true);
+      els.pairInput.focus();
+    }
+    haptic('warn');
+  }
+
+  function failPairing(attempt, kind) {
+    if (pairAttempt !== attempt) return;
+    pairAttempt = null;
+    if (!attempt.automatic) {
+      const messages = {
+        auth: '配对码已失效，请重新扫描 Mac 上的配对二维码',
+        protocol: '该地址没有返回「躺刷」状态，请核对配对链接',
+        http: 'Mac 没有返回有效状态，请确认「躺刷」已打开',
+        save: '保存配对信息失败，请重试',
+      };
+      pairingError(messages[kind] || '找不到 Mac，请确认在同一网络并打开「躺刷」，或粘贴 IP 配对链接');
+    }
+    startPolling({ immediate: false });
+  }
+
+  async function verifyPairing(attempt, endpoint) {
+    clearTimeout(attempt.discoveryTimeout);
+    attempt.discoveryTimeout = 0;
+    const { baseUrl, host, port, scheme } = endpoint;
+    const { token, localHost, automatic } = attempt;
+    let data;
     try {
-      mergeStatus(await api('/api/status'), sequence);
-      state.pairPending = false;
+      data = await requestEndpoint({ baseUrl, token }, '/api/status', undefined, new AbortController(), REQUEST_TIMEOUT_MS);
+      if (pairAttempt !== attempt) return;
+      const bridge = nativeBridge();
+      if (bridge && (!bridge.saveHost(host, port, scheme, localHost) || !bridge.saveToken(token))) {
+        throw new ApiError('save');
+      }
+    } catch (err) {
+      failPairing(attempt, err.kind);
+      return;
+    }
+    pairAttempt = null;
+    Object.assign(state, { baseUrl, token, status: null });
+    if (!nativeBridge()) storage.set(TOKEN_KEY, token);
+    setLink('ok');
+    mergeStatus(data, ++audioSequence);
+    if (!automatic) {
+      els.pairInput.value = '';
+      hidePair();
       haptic('confirm');
       toast('已连接');
-      startPolling();
       maybeShowIntro();
-    } catch (err) {
-      if (err.kind !== 'auth') {
-        state.pairPending = false;
-        if (nativeBridge()) triggerNativeRediscover();
-        reportFailure(err);
-        startPolling();
-      }
+    } else if (els.pair.classList.contains('open') && !userIsPairing()) {
+      hidePair();
     }
+    startPolling({ immediate: false });
+  }
+
+  function connectCandidate(candidate, focus = false, automatic = false) {
+    const bridge = nativeBridge();
+    if (!candidate || !validToken(candidate.token) || typeof candidate.host !== 'string'
+        || candidate.isLocal !== isLocalMdnsHost(candidate.host)) {
+      if (!automatic) pairingError('请使用「躺刷」的配对链接或 32 位十六进制配对码', focus);
+      return;
+    }
+    const indirect = !candidate.host || candidate.isLocal;
+    let endpoint = null;
+    if (indirect) {
+      const saved = bridge ? bridge.getPairingBaseUrl() : state.baseUrl || location.origin;
+      endpoint = endpointFromBase(saved);
+    } else {
+      endpoint = directEndpoint(candidate);
+    }
+    if (!endpoint && !(bridge && indirect)) {
+      if (!automatic) pairingError('请使用 Mac 的局域网 IP 配对链接', focus);
+      return;
+    }
+    invalidateConnection();
+    const attempt = { token: candidate.token, localHost: candidate.isLocal ? candidate.host : '', automatic };
+    pairAttempt = attempt;
+    syncRediscovery();
+    if (!automatic && bridge && !els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'missing');
+    if (endpoint) return verifyPairing(attempt, endpoint);
+    attempt.discoveryTimeout = setTimeout(() => failPairing(attempt, 'network'), 8000);
+    triggerNativeRediscover();
   }
 
   function submitPair() {
-    return connectWithPairRaw(els.pairInput.value, true);
+    return connectCandidate(parsePairing(els.pairInput.value), true);
   }
 
   async function pasteToken() {
@@ -2508,13 +2642,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     }
   }
 
-  function captureTokenFromUrl() {
+  function capturePairFromUrl() {
     const url = new URL(location.href);
-    const token = url.searchParams.get('t');
-    if (!token) return;
-    setToken(token.trim());
+    if (!url.searchParams.has('t')) return undefined;
+    const candidate = parsePairing(url.href);
     url.searchParams.delete('t');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return candidate;
   }
 
   function maybeShowIntro() {
@@ -2527,6 +2661,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   async function startWatching() {
     if (state.watching || state.status?.douyinOpening) return;
+    const generation = connectionGen;
     const requestSequence = ++audioSequence;
     state.watching = true;
     haptic('tick');
@@ -2542,8 +2677,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         const deadline = Date.now() + 23000;
         do {
           await new Promise((done) => setTimeout(done, 700));
-          if (state.link === 'auth') return;
+          if (generation !== connectionGen || state.link === 'auth') return;
           await refreshStatus();
+          if (generation !== connectionGen) return;
           if (state.link === 'ok' && state.status?.douyinOpening === false) {
             result = state.status;
             break;
@@ -2608,16 +2744,16 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       closeSheets();
       triggerNativeRediscover();
       if (state.token) {
-        state.link = 'connecting';
-        renderStatus();
+        setLink('connecting');
         toast('正在刷新连接…');
-        startPolling(true);
+        startPolling({ force: true });
       } else {
         showPair('missing');
       }
     },
     pair: () => showPair('manual'),
     'pair-scan': () => {
+      cancelPairAttempt();
       haptic('tick');
       els.pairHintWrap.hidden = true;
       els.pairHint.textContent = '';
@@ -2645,7 +2781,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     },
     'pair-submit': submitPair,
     'pair-paste': pasteToken,
-    'pair-close': () => { hidePair(); if (state.token) startPolling(); },
+    'pair-close': dismissPair,
   };
 
   document.addEventListener('click', (e) => {
@@ -2702,6 +2838,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   document.addEventListener('touchmove', (e) => { if (!e.target.closest('input, .scroll-y')) e.preventDefault(); }, { passive: false });
 
   document.addEventListener('visibilitychange', () => {
+    syncRediscovery();
     if (document.visibilityState === 'visible') {
       fullscreenTried = false;
       requestWakeLock();
@@ -2775,63 +2912,43 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   function applyNativeConfigObject(cfg, triggerPoll) {
     if (!cfg || typeof cfg !== 'object') return;
-    let changed = false;
-    if (typeof cfg.baseUrl === 'string') {
-      const nextBase = cfg.baseUrl.replace(/\/+$/, '');
-      const nextHost = urlHostname(nextBase);
-      const nextUsable = Boolean(nextHost) && !isLocalMdnsHost(nextHost);
-      if (nextUsable) {
-        if (nextBase !== state.baseUrl) { state.baseUrl = nextBase; changed = true; }
-      } else if (!hasUsableNativeBaseUrl() && state.baseUrl !== '') {
-        state.baseUrl = '';
-        changed = true;
-      }
+    const endpoint = endpointFromBase(cfg.baseUrl);
+    const token = validToken(cfg.token) ? cfg.token : state.token;
+    if (!triggerPoll) {
+      state.baseUrl = endpoint?.baseUrl || '';
+      state.token = token;
+      return;
     }
-    if (typeof cfg.token === 'string' && cfg.token.trim()) {
-      const nextToken = cfg.token.trim();
-      if (nextToken !== state.token) {
-        state.token = nextToken;
-        storage.set(TOKEN_KEY, nextToken);
-        changed = true;
-      }
+    if (!endpoint) return;
+    if (pairAttempt) {
+      if (pairAttempt.discoveryTimeout) return verifyPairing(pairAttempt, endpoint);
+      return;
     }
-    if (triggerPoll && state.token) {
-      if (els.pair.classList.contains('open')) hidePair();
-      if (changed || state.link !== 'ok') {
-        state.link = 'connecting';
-        renderStatus();
-      }
-      if (!pollTimer) startPolling(true);
-      else refreshStatus(true);
-    }
+    if (!token || (endpoint.baseUrl === state.baseUrl && token === state.token)) return;
+    if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return;
+    return connectCandidate({ ...endpoint, token, isLocal: false }, false, true);
   }
 
   window.__applyNativeRemoteConfig = (jsonStr) => {
     try {
       const cfg = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      applyNativeConfigObject(cfg, true);
+      return applyNativeConfigObject(cfg, true);
     } catch { /* ignore malformed native config */ }
   };
 
-  window.__onNativeQrResult = (raw) => {
+  window.__onNativeQrResult = (candidate) => {
     setScanBusy(false);
-    connectWithPairRaw(raw, false);
+    return connectCandidate(candidate);
   };
 
   window.__onNativeQrError = (reason, message) => {
     setScanBusy(false);
     if (reason === 'cancelled') return;
-    haptic('warn');
     const text = typeof message === 'string' && message.trim()
       ? message.trim()
       : '无法启动扫码，请改用手动粘贴';
-    if (!els.pair.classList.contains('open')) {
-      if (state.token && state.link === 'ok') { toast(text, 'warn'); return; }
-      showPair(state.token ? 'manual' : 'missing');
-    }
-    els.pairHint.textContent = text;
-    els.pairHintWrap.hidden = false;
-    els.pairSettingsBtn.hidden = reason !== 'permission_permanently_denied';
+    if (!els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'missing');
+    pairingError(text, false, reason === 'permission_permanently_denied');
     setManualExpanded(true);
   };
 
@@ -2841,8 +2958,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       return true;
     }
     if (els.pair.classList.contains('open')) {
-      hidePair();
-      if (state.token && state.link !== 'auth') startPolling();
+      dismissPair();
       return true;
     }
     return false;
@@ -2853,9 +2969,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   buildRoll(els.railRoll);
   buildRuler();
   syncTheme();
-  captureTokenFromUrl();
-  state.token = storage.get(TOKEN_KEY) || '';
   const bridge = nativeBridge();
+  const initialPair = bridge ? undefined : capturePairFromUrl();
+  const storedToken = storage.get(TOKEN_KEY);
+  if (!bridge && validToken(storedToken)) state.token = storedToken;
   if (bridge && typeof bridge.getAppVersion === 'function') {
     try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); }
     catch { /* onPageFinished will push the native state */ }
@@ -2867,7 +2984,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   applyReaderSize(READER_SIZES.includes(storage.get(READER_SIZE_KEY)) ? storage.get(READER_SIZE_KEY) : 'm', false);
   setMode('video');
   renderStatus();
-  if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
+  if (initialPair !== undefined) connectCandidate(initialPair);
+  else if (state.token) { startPolling(); maybeShowIntro(); }
+  else onUnauthorized();
   requestWakeLock();
 })();
 </script>

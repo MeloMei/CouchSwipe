@@ -70,13 +70,14 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Camera2 + zxing-core QR scanner tuned for reading Mac pairing QR codes off bright screens.
  */
 public final class QrScannerActivity extends Activity {
 
-    static final String EXTRA_RAW_RESULT = "raw_result";
+    static final String EXTRA_PAIR_CANDIDATE = "pair_candidate";
     static final String EXTRA_ERROR_REASON = "error_reason";
     static final String EXTRA_ERROR_MESSAGE = "error_message";
 
@@ -85,9 +86,8 @@ public final class QrScannerActivity extends Activity {
     private static final long INVALID_QR_COOLDOWN_MS = 1500L;
     private static final long WARNING_DISPLAY_MS = 1800L;
 
-    private final Object cameraLock = new Object();
+    private final AtomicBoolean finished = new AtomicBoolean();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final QRCodeReader qrReader = new QRCodeReader();
     private final Map<DecodeHintType, Object> decodeHints = buildDecodeHints();
 
     private TextureView textureView;
@@ -95,26 +95,7 @@ public final class QrScannerActivity extends Activity {
     private FrameLayout hudLayer;
     private TextView warningView;
 
-    private HandlerThread cameraThread;
-    private Handler cameraHandler;
-    private CameraDevice cameraDevice;
-    private CameraCaptureSession captureSession;
-    private ImageReader imageReader;
-    private Surface previewSurface;
-
-    private Size previewSize;
-    private Size analysisSize;
-    private int sensorOrientation = 90;
-    private String selectedCameraId;
-    private int selectedAfMode = -1;
-
-    private byte[] yBuffer;
-    private long lastAnalyzeAtMs = 0L;
-    private long lastInvalidWarnAtMs = 0L;
-    private String lastInvalidContent = "";
-
-    private volatile boolean closing = false;
-    private volatile boolean resultDelivered = false;
+    private volatile CameraRun activeScan;
     private Object backInvokedCallback;
 
     private final Runnable hideWarningRunnable = () -> {
@@ -138,11 +119,6 @@ public final class QrScannerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            finishWithError("permission_denied", "需要相机权限才能扫码配对");
-            return;
-        }
 
         configureWindow();
         buildUi();
@@ -291,55 +267,49 @@ public final class QrScannerActivity extends Activity {
     }
 
     private void cancelScan() {
-        if (resultDelivered) {
-            return;
-        }
-        setResult(RESULT_CANCELED);
-        finish();
+        finishScan(activeScan, RESULT_CANCELED, null);
     }
 
-    private void finishWithError(String reason, String message) {
-        if (resultDelivered) {
-            return;
-        }
-        Intent data = new Intent();
-        data.putExtra(EXTRA_ERROR_REASON, reason);
-        data.putExtra(EXTRA_ERROR_MESSAGE, message);
-        setResult(RESULT_CANCELED, data);
-        finish();
+    private void finishScan(CameraRun scan, int resultCode, Intent data) {
+        runOnUiThread(() -> {
+            if (scan == null || scan != activeScan || isFinishing() || isDestroyed()
+                    || !finished.compareAndSet(false, true)) return;
+            setResult(resultCode, data);
+            finish();
+        });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (finished.get()) return;
+        CameraRun scan = new CameraRun();
+        activeScan = scan;
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            finishWithError("permission_denied", "需要相机权限才能扫码配对");
+            scan.fail("permission_denied", "需要相机权限才能扫码配对");
             return;
         }
-        closing = false;
         overlayView.startScanAnimation();
-        startBackgroundThread();
+        textureView.setSurfaceTextureListener(scan);
         if (textureView.isAvailable()) {
-            openCamera(textureView.getWidth(), textureView.getHeight());
-        } else {
-            textureView.setSurfaceTextureListener(surfaceTextureListener);
+            scan.onSurfaceTextureAvailable(textureView.getSurfaceTexture(), textureView.getWidth(), textureView.getHeight());
         }
     }
 
     @Override
     protected void onPause() {
+        CameraRun scan = activeScan;
+        activeScan = null;
+        textureView.setSurfaceTextureListener(null);
+        if (scan != null) scan.stop();
         overlayView.stopScanAnimation();
         mainHandler.removeCallbacks(hideWarningRunnable);
-        closeCamera();
-        stopBackgroundThread();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
-        closeCamera();
-        stopBackgroundThread();
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
@@ -350,139 +320,6 @@ public final class QrScannerActivity extends Activity {
             backInvokedCallback = null;
         }
         super.onDestroy();
-    }
-
-    private final TextureView.SurfaceTextureListener surfaceTextureListener =
-            new TextureView.SurfaceTextureListener() {
-                @Override
-                public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
-                    openCamera(width, height);
-                }
-
-                @Override
-                public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
-                    configureTransform(width, height);
-                }
-
-                @Override
-                public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
-                    return true;
-                }
-
-                @Override
-                public void onSurfaceTextureUpdated(SurfaceTexture surface) {
-                }
-            };
-
-    private void startBackgroundThread() {
-        if (cameraThread != null) {
-            return;
-        }
-        cameraThread = new HandlerThread("CouchSwipeQr");
-        cameraThread.start();
-        cameraHandler = new Handler(cameraThread.getLooper());
-    }
-
-    private void stopBackgroundThread() {
-        HandlerThread thread = cameraThread;
-        cameraThread = null;
-        cameraHandler = null;
-        if (thread != null) {
-            thread.quitSafely();
-            try {
-                thread.join(500L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private void openCamera(int viewWidth, int viewHeight) {
-        if (closing || resultDelivered || cameraHandler == null) {
-            return;
-        }
-        CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-        if (manager == null) {
-            finishWithError("camera_unavailable", "设备不支持相机服务，请改用手动粘贴");
-            return;
-        }
-        try {
-            if (!setupCameraOutputs(manager, viewWidth, viewHeight)) {
-                finishWithError("camera_unavailable", "未找到可用的后置摄像头，请改用手动粘贴");
-                return;
-            }
-            configureTransform(viewWidth, viewHeight);
-            manager.openCamera(selectedCameraId, stateCallback, cameraHandler);
-        } catch (SecurityException se) {
-            finishWithError("permission_denied", "相机权限不足，请在系统设置中开启");
-        } catch (CameraAccessException | IllegalArgumentException | IllegalStateException e) {
-            Log.w(TAG, "Failed to open camera: " + e.getMessage());
-            finishWithError("camera_error", "无法打开相机，请改用手动粘贴");
-        }
-    }
-
-    private boolean setupCameraOutputs(CameraManager manager, int viewWidth, int viewHeight)
-            throws CameraAccessException {
-        String[] ids = manager.getCameraIdList();
-        if (ids == null || ids.length == 0) {
-            return false;
-        }
-
-        String candidateId = null;
-        CameraCharacteristics candidateChars = null;
-        for (String id : ids) {
-            CameraCharacteristics chars = manager.getCameraCharacteristics(id);
-            StreamConfigurationMap map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            if (map == null) {
-                continue;
-            }
-            Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
-            if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                candidateId = id;
-                candidateChars = chars;
-                break;
-            }
-            if (candidateId == null) {
-                candidateId = id;
-                candidateChars = chars;
-            }
-        }
-        if (candidateId == null || candidateChars == null) {
-            return false;
-        }
-
-        StreamConfigurationMap map = candidateChars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-        if (map == null) {
-            return false;
-        }
-
-        Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
-        Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
-        if (yuvSizes == null || yuvSizes.length == 0 || previewSizes == null || previewSizes.length == 0) {
-            return false;
-        }
-
-        selectedCameraId = candidateId;
-        Integer orient = candidateChars.get(CameraCharacteristics.SENSOR_ORIENTATION);
-        sensorOrientation = orient != null ? orient : 90;
-        selectedAfMode = pickBestAfMode(candidateChars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
-
-        analysisSize = chooseAnalysisSize(yuvSizes);
-        previewSize = choosePreviewSize(previewSizes, viewWidth, viewHeight, analysisSize);
-
-        synchronized (cameraLock) {
-            if (imageReader != null) {
-                imageReader.close();
-            }
-            imageReader = ImageReader.newInstance(
-                    analysisSize.getWidth(),
-                    analysisSize.getHeight(),
-                    ImageFormat.YUV_420_888,
-                    2
-            );
-            imageReader.setOnImageAvailableListener(onImageAvailableListener, cameraHandler);
-        }
-        return true;
     }
 
     private static int pickBestAfMode(int[] modes) {
@@ -574,329 +411,424 @@ public final class QrScannerActivity extends Activity {
         return rot;
     }
 
-    /** Applies a uniform center-crop Matrix to TextureView so preview never stretches. */
-    private void configureTransform(int viewWidth, int viewHeight) {
-        if (textureView == null || previewSize == null || viewWidth <= 0 || viewHeight <= 0) {
-            return;
+    /** Each resume owns its Camera2 callbacks and reader, including callbacks delayed past pause. */
+    private final class CameraRun extends CameraDevice.StateCallback implements TextureView.SurfaceTextureListener {
+        private final HandlerThread cameraThread = new HandlerThread("CouchSwipeQr");
+        private final Handler cameraHandler;
+        private final QRCodeReader qrReader = new QRCodeReader();
+        private boolean opening;
+        private boolean closed;
+        private CameraDevice cameraDevice;
+        private CameraCaptureSession captureSession;
+        private ImageReader imageReader;
+        private Surface previewSurface;
+
+        private Size previewSize;
+        private int sensorOrientation = 90;
+        private String selectedCameraId;
+        private int selectedAfMode = -1;
+
+        private byte[] yBuffer;
+        private long lastAnalyzeAtMs = 0L;
+        private long lastInvalidWarnAtMs = 0L;
+        private String lastInvalidContent = "";
+
+        CameraRun() {
+            cameraThread.start();
+            cameraHandler = new Handler(cameraThread.getLooper());
         }
-        int rotation = getDisplayRotation();
-        boolean swapped = (sensorOrientation == 90 || sensorOrientation == 270);
-        int uprightW = swapped ? previewSize.getHeight() : previewSize.getWidth();
-        int uprightH = swapped ? previewSize.getWidth() : previewSize.getHeight();
 
-        Matrix matrix = new Matrix();
-        float centerX = viewWidth / 2f;
-        float centerY = viewHeight / 2f;
-
-        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-            RectF viewRect = new RectF(0, 0, viewWidth, viewHeight);
-            RectF bufferRect = new RectF(0, 0, previewSize.getHeight(), previewSize.getWidth());
-            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY());
-            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL);
-            float scale = Math.max(
-                    (float) viewHeight / previewSize.getHeight(),
-                    (float) viewWidth / previewSize.getWidth()
-            );
-            matrix.postScale(scale, scale, centerX, centerY);
-            matrix.postRotate(90f * (rotation - 2), centerX, centerY);
-        } else {
-            float scale = Math.max(
-                    (float) viewWidth / uprightW,
-                    (float) viewHeight / uprightH
-            );
-            float sx = (scale * uprightW) / viewWidth;
-            float sy = (scale * uprightH) / viewHeight;
-            matrix.setScale(sx, sy, centerX, centerY);
-            if (rotation == Surface.ROTATION_180) {
-                matrix.postRotate(180f, centerX, centerY);
-            }
+        private boolean active() {
+            return activeScan == this && !finished.get();
         }
-        runOnUiThread(() -> {
-            if (textureView != null) {
-                textureView.setTransform(matrix);
-            }
-        });
-    }
 
-    private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
+        private void fail(String reason, String message) {
+            Intent data = new Intent().putExtra(EXTRA_ERROR_REASON, reason).putExtra(EXTRA_ERROR_MESSAGE, message);
+            finishScan(this, RESULT_CANCELED, data);
+        }
+
         @Override
-        public void onOpened(CameraDevice camera) {
-            synchronized (cameraLock) {
-                if (closing || resultDelivered) {
-                    camera.close();
+        public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+            cameraHandler.post(() -> openCamera(surface, width, height));
+        }
+
+        @Override
+        public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+            cameraHandler.post(() -> configureTransform(width, height));
+        }
+
+        @Override
+        public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+            if (active()) fail("camera_error", "相机预览已中断，请重试或手动粘贴");
+            return true;
+        }
+
+        @Override
+        public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+        }
+
+        void stop() {
+            cameraHandler.post(this::closeCameraResources);
+            try {
+                cameraThread.join(500L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private void openCamera(SurfaceTexture texture, int viewWidth, int viewHeight) {
+            if (!active() || imageReader != null) return;
+            CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            if (manager == null) {
+                fail("camera_unavailable", "设备不支持相机服务，请改用手动粘贴");
+                return;
+            }
+            try {
+                if (!setupCameraOutputs(manager, viewWidth, viewHeight)) {
+                    fail("camera_unavailable", "未找到可用的后置摄像头，请改用手动粘贴");
                     return;
                 }
-                cameraDevice = camera;
+                configureTransform(viewWidth, viewHeight);
+                texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
+                previewSurface = new Surface(texture);
+                if (!active()) return;
+                manager.openCamera(selectedCameraId, this, cameraHandler);
+                opening = true;
+            } catch (SecurityException se) {
+                fail("permission_denied", "相机权限不足，请在系统设置中开启");
+            } catch (CameraAccessException | RuntimeException e) {
+                Log.w(TAG, "Failed to open camera: " + e.getMessage());
+                fail("camera_error", "无法打开相机，请改用手动粘贴");
             }
-            createCameraPreviewSession();
+        }
+
+        private boolean setupCameraOutputs(CameraManager manager, int viewWidth, int viewHeight)
+                throws CameraAccessException {
+            String[] ids = manager.getCameraIdList();
+            if (ids == null || ids.length == 0) {
+                return false;
+            }
+
+            String candidateId = null;
+            CameraCharacteristics candidateChars = null;
+            for (String id : ids) {
+                CameraCharacteristics chars = manager.getCameraCharacteristics(id);
+                StreamConfigurationMap map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                if (map == null) {
+                    continue;
+                }
+                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    candidateId = id;
+                    candidateChars = chars;
+                    break;
+                }
+                if (candidateId == null) {
+                    candidateId = id;
+                    candidateChars = chars;
+                }
+            }
+            if (candidateId == null || candidateChars == null) {
+                return false;
+            }
+
+            StreamConfigurationMap map = candidateChars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map == null) {
+                return false;
+            }
+
+            Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
+            Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
+            if (yuvSizes == null || yuvSizes.length == 0 || previewSizes == null || previewSizes.length == 0) {
+                return false;
+            }
+
+            selectedCameraId = candidateId;
+            Integer orient = candidateChars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            sensorOrientation = orient != null ? orient : 90;
+            selectedAfMode = pickBestAfMode(candidateChars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
+
+            Size analysisSize = chooseAnalysisSize(yuvSizes);
+            previewSize = choosePreviewSize(previewSizes, viewWidth, viewHeight, analysisSize);
+
+            imageReader = ImageReader.newInstance(
+                    analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 2);
+            imageReader.setOnImageAvailableListener(this::onImageAvailable, cameraHandler);
+            return true;
+        }
+
+        /** Applies a uniform center-crop Matrix to TextureView so preview never stretches. */
+        private void configureTransform(int viewWidth, int viewHeight) {
+            if (!active() || previewSize == null || viewWidth <= 0 || viewHeight <= 0) {
+                return;
+            }
+            int rotation = getDisplayRotation();
+            boolean swapped = (sensorOrientation == 90 || sensorOrientation == 270);
+            int uprightW = swapped ? previewSize.getHeight() : previewSize.getWidth();
+            int uprightH = swapped ? previewSize.getWidth() : previewSize.getHeight();
+
+            Matrix matrix = new Matrix();
+            float centerX = viewWidth / 2f;
+            float centerY = viewHeight / 2f;
+
+            if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+                RectF viewRect = new RectF(0, 0, viewWidth, viewHeight);
+                RectF bufferRect = new RectF(0, 0, previewSize.getHeight(), previewSize.getWidth());
+                bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY());
+                matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL);
+                float scale = Math.max(
+                        (float) viewHeight / previewSize.getHeight(),
+                        (float) viewWidth / previewSize.getWidth()
+                );
+                matrix.postScale(scale, scale, centerX, centerY);
+                matrix.postRotate(90f * (rotation - 2), centerX, centerY);
+            } else {
+                float scale = Math.max(
+                        (float) viewWidth / uprightW,
+                        (float) viewHeight / uprightH
+                );
+                float sx = (scale * uprightW) / viewWidth;
+                float sy = (scale * uprightH) / viewHeight;
+                matrix.setScale(sx, sy, centerX, centerY);
+                if (rotation == Surface.ROTATION_180) {
+                    matrix.postRotate(180f, centerX, centerY);
+                }
+            }
+            runOnUiThread(() -> {
+                if (active()) {
+                    textureView.setTransform(matrix);
+                }
+            });
+        }
+
+        @Override
+        public void onOpened(CameraDevice camera) {
+            opening = false;
+            if (!active()) {
+                camera.close();
+                if (closed) cameraThread.quitSafely();
+                return;
+            }
+            cameraDevice = camera;
+            createCameraPreviewSession(camera);
         }
 
         @Override
         public void onDisconnected(CameraDevice camera) {
-            synchronized (cameraLock) {
-                if (cameraDevice == camera) {
-                    cameraDevice = null;
-                }
-            }
-            camera.close();
+            cameraFailed(camera, "相机连接已断开，请重试或手动粘贴");
         }
 
         @Override
         public void onError(CameraDevice camera, int error) {
-            synchronized (cameraLock) {
-                if (cameraDevice == camera) {
-                    cameraDevice = null;
-                }
-            }
-            camera.close();
             Log.w(TAG, "CameraDevice error=" + error);
-            if (!closing && !resultDelivered) {
-                runOnUiThread(() -> finishWithError("camera_error", "相机启动失败，请改用手动粘贴"));
-            }
-        }
-    };
-
-    @SuppressWarnings("deprecation")
-    private void createCameraPreviewSession() {
-        SurfaceTexture texture = textureView != null ? textureView.getSurfaceTexture() : null;
-        if (texture == null || previewSize == null) {
-            return;
-        }
-        texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
-        Surface preview;
-        ImageReader reader;
-        CameraDevice device;
-        synchronized (cameraLock) {
-            if (closing || cameraDevice == null || imageReader == null) {
-                return;
-            }
-            if (previewSurface != null) {
-                previewSurface.release();
-            }
-            previewSurface = new Surface(texture);
-            preview = previewSurface;
-            reader = imageReader;
-            device = cameraDevice;
+            cameraFailed(camera, "相机启动失败，请重试或手动粘贴");
         }
 
-        try {
-            CaptureRequest.Builder builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            builder.addTarget(preview);
-            builder.addTarget(reader.getSurface());
-            if (selectedAfMode >= 0) {
-                builder.set(CaptureRequest.CONTROL_AF_MODE, selectedAfMode);
-            }
-            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-            builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+        private void cameraFailed(CameraDevice camera, String message) {
+            opening = false;
+            camera.close();
+            if (cameraDevice == camera) cameraDevice = null;
+            if (closed) cameraThread.quitSafely();
+            if (active()) fail("camera_error", message);
+        }
 
-            device.createCaptureSession(
-                    Arrays.asList(preview, reader.getSurface()),
-                    new CameraCaptureSession.StateCallback() {
-                        @Override
-                        public void onConfigured(CameraCaptureSession session) {
-                            synchronized (cameraLock) {
-                                if (closing || cameraDevice == null) {
+        @SuppressWarnings("deprecation")
+        private void createCameraPreviewSession(CameraDevice device) {
+            try {
+                CaptureRequest.Builder builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                builder.addTarget(previewSurface);
+                builder.addTarget(imageReader.getSurface());
+                if (selectedAfMode >= 0) {
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, selectedAfMode);
+                }
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+
+                device.createCaptureSession(
+                        Arrays.asList(previewSurface, imageReader.getSurface()),
+                        new CameraCaptureSession.StateCallback() {
+                            @Override
+                            public void onConfigured(CameraCaptureSession session) {
+                                if (!active() || cameraDevice != device) {
                                     session.close();
                                     return;
                                 }
                                 captureSession = session;
+                                try {
+                                    session.setRepeatingRequest(builder.build(), null, cameraHandler);
+                                } catch (CameraAccessException | RuntimeException e) {
+                                    Log.w(TAG, "setRepeatingRequest failed", e);
+                                    fail("camera_error", "无法启动相机预览，请重试或手动粘贴");
+                                }
                             }
-                            try {
-                                session.setRepeatingRequest(builder.build(), null, cameraHandler);
-                            } catch (CameraAccessException | IllegalStateException e) {
-                                Log.w(TAG, "setRepeatingRequest failed: " + e.getMessage());
-                            }
-                        }
 
-                        @Override
-                        public void onConfigureFailed(CameraCaptureSession session) {
-                            Log.w(TAG, "CameraCaptureSession configuration failed");
-                            if (!closing && !resultDelivered) {
-                                runOnUiThread(() -> finishWithError("camera_error", "相机预览初始化失败，请改用手动粘贴"));
+                            @Override
+                            public void onConfigureFailed(CameraCaptureSession session) {
+                                session.close();
+                                fail("camera_error", "相机预览初始化失败，请重试或手动粘贴");
                             }
-                        }
-                    },
-                    cameraHandler
-            );
-        } catch (CameraAccessException | IllegalStateException e) {
-            Log.w(TAG, "createCameraPreviewSession threw: " + e.getMessage());
-            if (!closing && !resultDelivered) {
-                runOnUiThread(() -> finishWithError("camera_error", "无法创建相机预览，请改用手动粘贴"));
+                        },
+                        cameraHandler
+                );
+            } catch (CameraAccessException | RuntimeException e) {
+                Log.w(TAG, "createCameraPreviewSession failed", e);
+                fail("camera_error", "无法创建相机预览，请重试或手动粘贴");
             }
         }
-    }
 
-    private void closeCamera() {
-        closing = true;
-        synchronized (cameraLock) {
+        private void closeCameraResources() {
+            closed = true;
             if (captureSession != null) {
-                try {
-                    captureSession.close();
-                } catch (Throwable ignored) {
-                }
+                try { captureSession.close(); } catch (RuntimeException ignored) {}
                 captureSession = null;
             }
             if (cameraDevice != null) {
-                try {
-                    cameraDevice.close();
-                } catch (Throwable ignored) {
-                }
+                try { cameraDevice.close(); } catch (RuntimeException ignored) {}
                 cameraDevice = null;
             }
             if (imageReader != null) {
-                try {
-                    imageReader.close();
-                } catch (Throwable ignored) {
-                }
+                try { imageReader.close(); } catch (RuntimeException ignored) {}
                 imageReader = null;
             }
             if (previewSurface != null) {
-                try {
-                    previewSurface.release();
-                } catch (Throwable ignored) {
-                }
+                previewSurface.release();
                 previewSurface = null;
             }
+            // Camera2 may still owe us a device. Keep its callback alive long enough to close it.
+            if (!opening) cameraThread.quitSafely();
         }
-    }
 
-    private final ImageReader.OnImageAvailableListener onImageAvailableListener = reader -> {
-        Image image = null;
-        try {
-            image = reader.acquireLatestImage();
-            if (image == null || closing || resultDelivered) {
-                return;
-            }
-            long now = SystemClock.elapsedRealtime();
-            if (now - lastAnalyzeAtMs < ANALYZE_INTERVAL_MS) {
-                return;
-            }
-            lastAnalyzeAtMs = now;
-            analyzeYuvFrame(image);
-        } catch (Throwable t) {
-            Log.w(TAG, "Frame analysis error: " + t.getClass().getSimpleName());
-        } finally {
-            if (image != null) {
-                try {
-                    image.close();
-                } catch (Throwable ignored) {
+        private void onImageAvailable(ImageReader reader) {
+            if (!active() || reader != imageReader) return;
+            Image image = null;
+            try {
+                image = reader.acquireLatestImage();
+                if (image == null || !active()) {
+                    return;
                 }
-            }
-        }
-    };
-
-    private void analyzeYuvFrame(Image image) {
-        int width = image.getWidth();
-        int height = image.getHeight();
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        Image.Plane[] planes = image.getPlanes();
-        if (planes == null || planes.length == 0) {
-            return;
-        }
-        Image.Plane yPlane = planes[0];
-        ByteBuffer buffer = yPlane.getBuffer();
-        int rowStride = yPlane.getRowStride();
-        int pixelStride = yPlane.getPixelStride();
-        int required = width * height;
-        if (yBuffer == null || yBuffer.length != required) {
-            yBuffer = new byte[required];
-        }
-
-        buffer.rewind();
-        int capacity = buffer.remaining();
-        if (pixelStride == 1 && rowStride == width && capacity >= required) {
-            buffer.get(yBuffer, 0, required);
-        } else {
-            for (int row = 0; row < height; row++) {
-                int rowStart = row * rowStride;
-                if (rowStart >= capacity) {
-                    break;
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastAnalyzeAtMs < ANALYZE_INTERVAL_MS) {
+                    return;
                 }
-                buffer.position(rowStart);
-                int dstOffset = row * width;
-                if (pixelStride == 1) {
-                    int readable = Math.min(width, capacity - rowStart);
-                    buffer.get(yBuffer, dstOffset, readable);
-                } else {
-                    int maxCols = Math.min(width, (capacity - rowStart + pixelStride - 1) / pixelStride);
-                    for (int col = 0; col < maxCols; col++) {
-                        yBuffer[dstOffset + col] = buffer.get(rowStart + col * pixelStride);
+                lastAnalyzeAtMs = now;
+                analyzeYuvFrame(image);
+            } catch (Throwable t) {
+                Log.w(TAG, "Frame analysis error: " + t.getClass().getSimpleName());
+            } finally {
+                if (image != null) {
+                    try {
+                        image.close();
+                    } catch (Throwable ignored) {
                     }
                 }
             }
         }
 
-        PlanarYUVLuminanceSource fullSource = new PlanarYUVLuminanceSource(
-                yBuffer, width, height, 0, 0, width, height, false
-        );
+        private void analyzeYuvFrame(Image image) {
+            int width = image.getWidth();
+            int height = image.getHeight();
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            Image.Plane[] planes = image.getPlanes();
+            if (planes == null || planes.length == 0) {
+                return;
+            }
+            Image.Plane yPlane = planes[0];
+            ByteBuffer buffer = yPlane.getBuffer();
+            int rowStride = yPlane.getRowStride();
+            int pixelStride = yPlane.getPixelStride();
+            int required = width * height;
+            if (yBuffer == null || yBuffer.length != required) {
+                yBuffer = new byte[required];
+            }
 
-        Result result = null;
-        int cropSide = Math.min(width, height) * 4 / 5;
-        if (cropSide >= 120) {
-            LuminanceSource centerSource = fullSource.crop(
-                    (width - cropSide) / 2,
-                    (height - cropSide) / 2,
-                    cropSide,
-                    cropSide
+            buffer.rewind();
+            int capacity = buffer.remaining();
+            if (pixelStride == 1 && rowStride == width && capacity >= required) {
+                buffer.get(yBuffer, 0, required);
+            } else {
+                for (int row = 0; row < height; row++) {
+                    int rowStart = row * rowStride;
+                    if (rowStart >= capacity) {
+                        break;
+                    }
+                    buffer.position(rowStart);
+                    int dstOffset = row * width;
+                    if (pixelStride == 1) {
+                        int readable = Math.min(width, capacity - rowStart);
+                        buffer.get(yBuffer, dstOffset, readable);
+                    } else {
+                        int maxCols = Math.min(width, (capacity - rowStart + pixelStride - 1) / pixelStride);
+                        for (int col = 0; col < maxCols; col++) {
+                            yBuffer[dstOffset + col] = buffer.get(rowStart + col * pixelStride);
+                        }
+                    }
+                }
+            }
+
+            PlanarYUVLuminanceSource fullSource = new PlanarYUVLuminanceSource(
+                    yBuffer, width, height, 0, 0, width, height, false
             );
-            result = decodeLuminance(centerSource);
-        }
-        if (result == null) {
-            result = decodeLuminance(fullSource);
-        }
-        if (result == null) {
-            return;
+
+            Result result = null;
+            int cropSide = Math.min(width, height) * 4 / 5;
+            if (cropSide >= 120) {
+                LuminanceSource centerSource = fullSource.crop(
+                        (width - cropSide) / 2,
+                        (height - cropSide) / 2,
+                        cropSide,
+                        cropSide
+                );
+                result = decodeLuminance(centerSource);
+            }
+            if (result == null) {
+                result = decodeLuminance(fullSource);
+            }
+            if (result == null) {
+                return;
+            }
+
+            String text = result.getText();
+            if (text == null || text.trim().isEmpty()) {
+                return;
+            }
+            String trimmed = text.trim();
+            PairingPayload payload = PairingPayload.parse(trimmed);
+            if (payload != null) {
+                Intent data = new Intent().putExtra(EXTRA_PAIR_CANDIDATE, payload.toJson());
+                finishScan(this, RESULT_OK, data);
+                return;
+            }
+
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastInvalidWarnAtMs >= INVALID_QR_COOLDOWN_MS || !trimmed.equals(lastInvalidContent)) {
+                lastInvalidWarnAtMs = now;
+                lastInvalidContent = trimmed;
+                mainHandler.post(() -> { if (active()) showInvalidQrHint(); });
+            }
         }
 
-        String text = result.getText();
-        if (text == null || text.trim().isEmpty()) {
-            return;
-        }
-        String trimmed = text.trim();
-        PairingPayload payload = PairingPayload.parse(trimmed);
-        if (payload != null) {
-            resultDelivered = true;
-            mainHandler.post(() -> {
-                Intent data = new Intent();
-                data.putExtra(EXTRA_RAW_RESULT, trimmed);
-                setResult(RESULT_OK, data);
-                finish();
-            });
-            return;
+        private Result decodeLuminance(LuminanceSource source) {
+            Result res = decodeWithBinarizer(new HybridBinarizer(source));
+            if (res != null) {
+                return res;
+            }
+            return decodeWithBinarizer(new GlobalHistogramBinarizer(source));
         }
 
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastInvalidWarnAtMs >= INVALID_QR_COOLDOWN_MS || !trimmed.equals(lastInvalidContent)) {
-            lastInvalidWarnAtMs = now;
-            lastInvalidContent = trimmed;
-            mainHandler.post(this::showInvalidQrHint);
-        }
-    }
-
-    private Result decodeLuminance(LuminanceSource source) {
-        Result res = decodeWithBinarizer(new HybridBinarizer(source));
-        if (res != null) {
-            return res;
-        }
-        return decodeWithBinarizer(new GlobalHistogramBinarizer(source));
-    }
-
-    private Result decodeWithBinarizer(Binarizer binarizer) {
-        try {
-            return qrReader.decode(new BinaryBitmap(binarizer), decodeHints);
-        } catch (ReaderException ignored) {
-            return null;
-        } finally {
-            qrReader.reset();
+        private Result decodeWithBinarizer(Binarizer binarizer) {
+            try {
+                return qrReader.decode(new BinaryBitmap(binarizer), decodeHints);
+            } catch (ReaderException ignored) {
+                return null;
+            } finally {
+                qrReader.reset();
+            }
         }
     }
 
     private void showInvalidQrHint() {
-        if (warningView == null || closing || resultDelivered) {
-            return;
-        }
         mainHandler.removeCallbacks(hideWarningRunnable);
         warningView.animate().cancel();
         warningView.setVisibility(View.VISIBLE);
