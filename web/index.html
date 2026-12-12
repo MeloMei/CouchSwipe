@@ -371,10 +371,93 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .pair-actions .primary{background:var(--grad);color:#FFFFFF}
 #pairClose{margin-top:10px;width:100%;height:44px;color:var(--ink-2);font-size:14px;letter-spacing:.1em}
 
+/* ── comment reader: bedside-size type, the phone reads what the big screen shows ── */
+#commentSheet{--fs:19px}
+#commentSheet[data-size="s"]{--fs:16px}
+#commentSheet[data-size="l"]{--fs:22px}
+#commentSheet .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
+.rd-head{flex:none;position:relative;padding:10px 6px 4px 20px}
+.rd-head .grip{margin:0 auto 6px}
+.rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--edge);opacity:0;transition:opacity .18s var(--ease)}
+#commentSheet.scrolled .rd-head::after{opacity:1}
+.rd-bar{display:flex;align-items:center;gap:2px;height:46px}
+.rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
+.rd-count{font:600 15px/1 var(--round);color:var(--ink-3)}
+.rd-size{flex:none;display:flex;align-items:center;height:36px;margin-right:4px;border-radius:18px;background:var(--chip)}
+.rd-size button{width:42px;height:36px;display:grid;place-items:center;color:var(--ink);font-family:var(--round);font-weight:600;line-height:1;transition:opacity .15s}
+.rd-size button:first-child{font-size:13px;padding-top:2px}
+.rd-size button:last-child{font-size:19px}
+.rd-size button:disabled{opacity:.3;cursor:default}
+.rd-size i{width:1px;height:16px;background:var(--chip-2)}
+#cmtRefresh.busy svg{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+#cmtScroll{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
+
+.cmt{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.cmt:last-child{border-bottom:0}
+.cmt.enter{animation:rowIn .26s var(--ease) both}
+@keyframes rowIn{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
+.av{position:relative;flex:none;width:calc(var(--fs)*2);height:calc(var(--fs)*2);border-radius:50%;overflow:hidden;background:var(--chip-2);color:var(--ink-2);
+  display:grid;place-items:center;font:600 calc(var(--fs)*.82)/1 var(--font)}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.av.loaded img{opacity:1}
+.c-main{flex:1;min-width:0}
+.c-head{display:flex;align-items:center;gap:6px;min-height:calc(var(--fs)*1.3)}
+.c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--ink-2)}
+.c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--chip);color:var(--ink-2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
+.c-tag.author{background:var(--coral-soft);color:var(--coral-ink)}
+.c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font:500 calc(var(--fs)*.72)/1 var(--round);color:var(--ink-3)}
+.c-likes svg{width:1.15em;height:1.15em}
+.c-body{margin-top:5px;font-size:var(--fs);line-height:1.58;color:var(--ink);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-wrap}
+.c-body img{display:inline-block;width:1.3em;height:1.3em;margin:0 .04em;vertical-align:-.3em;object-fit:contain}
+.c-meta{margin-top:7px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
+.c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--chip-2)}
+.c-replies.enter{animation:fadeIn .24s var(--ease) both}
+.c-replies .cmt{gap:10px;padding:4px 0 14px;border:0}
+.c-replies .cmt:last-child{padding-bottom:4px}
+.c-replies .av{width:calc(var(--fs)*1.5);height:calc(var(--fs)*1.5);font-size:calc(var(--fs)*.64)}
+.c-replies .c-body{font-size:calc(var(--fs)*.95)}
+.pill{position:relative;margin-top:12px;height:max(40px,calc(var(--fs)*2));padding:0 16px 0 14px;border-radius:99px;background:var(--chip);color:var(--ink);
+  display:inline-flex;align-items:center;gap:6px;font-size:max(13px,calc(var(--fs)*.74));font-weight:600;transition:transform .15s var(--ease)}
+.pill svg{width:1.1em;height:1.1em}
+.pill[aria-busy="true"]{color:var(--ink-2)}
+.spin{width:1em;height:1em;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+
+.rd-foot{display:flex;justify-content:center;padding:14px 0 6px}
+.rd-more{height:44px;padding:0 20px;border-radius:22px;background:var(--chip);color:var(--ink-2);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;transition:transform .15s var(--ease)}
+.rd-more.end{background:transparent;color:var(--ink-3);font-weight:500}
+
+.rd-skeleton{animation:pulse 1.4s ease-in-out infinite}
+.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.sk:last-child{border-bottom:0}
+.sk .av{background:var(--chip)}
+.sk-lines{flex:1;display:flex;flex-direction:column;gap:11px;padding-top:4px}
+.sk-lines i{display:block;height:calc(var(--fs)*.78);border-radius:7px;background:var(--chip)}
+.sk-lines i:first-child{width:34%;height:calc(var(--fs)*.62)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+
+.rd-state{display:flex;flex-direction:column;align-items:center;text-align:center;padding:56px 8px 24px}
+.rd-state .badge{width:54px;height:54px;margin-bottom:18px;border-radius:50%;display:grid;place-items:center;background:var(--chip);color:var(--ink-2)}
+.rd-state .badge svg{width:24px;height:24px}
+.rd-state h4{font-size:18px;font-weight:600;color:var(--ink);margin-bottom:8px}
+.rd-state p{max-width:300px;font-size:15px;line-height:1.6;color:var(--ink-2);margin-bottom:26px;text-wrap:pretty}
+.rd-state .opt{max-width:300px}
+.rd-in{animation:fadeIn .2s var(--ease) .04s both}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+#cmtNote{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:500;
+  box-shadow:var(--shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
+#cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip{transition-property:opacity!important}
+  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip,.pill,.rd-more,#cmtNote{transition-property:opacity!important}
+  #cmtNote{transform:translate3d(-50%,0,0)}
+  .cmt.enter,.c-replies.enter,.rd-in{animation:fadeIn .15s ease both!important}
+  .rd-skeleton,#cmtRefresh.busy svg,.spin{animation:none!important}
   .panel{transform:none!important;opacity:0}
   .sheet.open .panel{opacity:1}
   .press{transform:none}
@@ -548,6 +631,46 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   </div>
 </section>
 
+<section id="commentSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
+  <div class="scrim" data-cmd="close"></div>
+  <div class="panel">
+    <header class="rd-head">
+      <div class="grip"></div>
+      <div class="rd-bar">
+        <h3 id="cmtTitle" class="rd-title">评论<span id="cmtCount" class="rd-count"></span></h3>
+        <div class="rd-size" role="group" aria-label="评论字号">
+          <button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><i aria-hidden="true"></i><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
+        </div>
+        <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>
+        </button>
+        <button class="icon-btn" data-cmd="close" aria-label="关闭评论">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="cmtScroll" class="scroll-y">
+      <div id="cmtSkeleton" class="rd-skeleton" aria-hidden="true">
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:92%"></i><i style="width:58%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:76%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:88%"></i><i style="width:40%"></i></div></div>
+        <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:64%"></i></div></div>
+      </div>
+      <div id="cmtState" class="rd-state" hidden>
+        <div class="badge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></svg></div>
+        <h4 id="cmtStateTitle"></h4>
+        <p id="cmtStateText"></p>
+        <button class="opt primary" data-cmd="reader-retry">重试</button>
+        <button id="cmtLegacy" class="opt ghost" data-cmd="reader-legacy">改用大屏触控滚屏</button>
+      </div>
+      <div id="cmtFeed" role="feed" aria-labelledby="cmtTitle" aria-busy="false"></div>
+      <div id="cmtFoot" class="rd-foot" hidden><button id="cmtMore" class="rd-more" data-cmd="reader-more"></button></div>
+    </div>
+    <div id="cmtNote" aria-hidden="true"></div>
+    <div id="cmtLive" class="sr" role="status" aria-live="polite"></div>
+  </div>
+</section>
+
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
   <div class="pair-card">
     <div class="badge"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div>
@@ -622,6 +745,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
     launchTile: $('launchTile'), launchIcon: $('launchIcon'), launchLabel: $('launchLabel'),
     sleepSheet: $('sleepSheet'), powerSheet: $('powerSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
+    commentSheet: $('commentSheet'), cmtCount: $('cmtCount'), cmtSmaller: $('cmtSmaller'), cmtLarger: $('cmtLarger'), cmtRefresh: $('cmtRefresh'),
+    cmtScroll: $('cmtScroll'), cmtSkeleton: $('cmtSkeleton'), cmtState: $('cmtState'), cmtStateTitle: $('cmtStateTitle'), cmtStateText: $('cmtStateText'),
+    cmtLegacy: $('cmtLegacy'), cmtFeed: $('cmtFeed'), cmtFoot: $('cmtFoot'), cmtMore: $('cmtMore'), cmtNote: $('cmtNote'), cmtLive: $('cmtLive'),
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
     sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
@@ -1010,8 +1136,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return { x: clientX - r.left, y: clientY - r.top };
   };
 
-  function doNext() { haptic('confirm'); act('next'); }
-  function doPrev() { haptic('confirm'); act('prev'); }
+  function doNext() { haptic('confirm'); forgetComments(); act('next'); }
+  function doPrev() { haptic('confirm'); forgetComments(); act('prev'); }
   function doPlayPause(point) {
     haptic('tick');
     const { h } = zoneSize();
@@ -1035,7 +1161,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     state.mode = mode;
     const comment = mode === 'comment';
     document.body.classList.toggle('mode-comment', comment);
-    els.cmtBtn.classList.toggle('on', comment);
+    els.cmtBtn.classList.toggle('on', comment || reader.open);
   }
 
   function toggleComment() {
@@ -1429,10 +1555,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
   }
+  // Every close path (button, scrim, dock, Android back, popstate) funnels through here.
   function hideSheets() {
+    const readerWasOpen = els.commentSheet.classList.contains('open');
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
     resetSleepNowConfirm();
     endDialDrag(true);
+    if (readerWasOpen) onReaderHidden();
   }
   function closeSheets() {
     if (!openSheetEl()) return;
@@ -1441,6 +1570,494 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   }
   // Android back gesture closes the sheet instead of leaving the remote.
   window.addEventListener('popstate', hideSheets);
+
+  /* ── comment reader ── */
+
+  const READER_SIZE_KEY = 'couchswipe_comment_size';
+  const READER_SIZES = ['s', 'm', 'l'];
+  const READER_SIZE_LABEL = { s: '标准字号', m: '大字', l: '特大字' };
+  // Opening waits up to ~2s for the big-screen panel, then walks the accessibility tree.
+  const COMMENTS_TIMEOUT_MS = 6000;
+  const MORE_GAP_MS = 900;
+  const MORE_STALL_LIMIT = 2;
+  const EXPAND_PREFIX_CHARS = 24;
+  const NOTE_MS = 1800;
+
+  const reader = {
+    session: 0,          // bumped on close and on video switch so late replies never land in the wrong list
+    open: false,
+    items: [],           // this video's top-level comments in screen order, merged by id
+    nodes: new Map(),    // id → { el, rev }
+    total: '',
+    bigOpen: null,       // only a successful snapshot can confirm the panel is closed
+    loading: false,
+    loadingMore: false,
+    expanding: new Set(),
+    stalls: 0,
+    exhausted: false,
+    tailId: '',
+    lastMoreAt: 0,
+    footVisible: false,
+    problem: null,       // { title, text, legacy } when nothing readable is on screen
+    keepBigScreen: false,
+  };
+
+  const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
+  const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : '');
+  const loadedImages = new Set();
+  const failedImages = new Set();
+
+  function normalizeComment(raw) {
+    if (!raw || typeof raw !== 'object' || !cleanText(raw.id)) return null;
+    const body = typeof raw.text === 'string' ? raw.text : '';
+    const segments = (Array.isArray(raw.segments) ? raw.segments : []).flatMap((seg) => {
+      if (seg && seg.type === 'text' && typeof seg.text === 'string' && seg.text) return [{ type: 'text', text: seg.text }];
+      if (seg && seg.type === 'emoji') return [{ type: 'emoji', alt: cleanText(seg.alt), url: httpUrl(seg.url) }];
+      return [];
+    });
+    const label = cleanText(raw.expandLabel);
+    return {
+      id: cleanText(raw.id),
+      author: cleanText(raw.author),
+      avatarUrl: httpUrl(raw.avatarUrl),
+      segments: segments.length ? segments : (body ? [{ type: 'text', text: body }] : []),
+      text: body,
+      meta: cleanText(raw.meta),
+      likes: cleanText(raw.likes),
+      tags: (Array.isArray(raw.tags) ? raw.tags : []).map(cleanText).filter(Boolean),
+      // Collapsing is left to the big screen; the reader only ever adds replies.
+      expandLabel: label && !label.includes('收起') ? label : null,
+      replies: (Array.isArray(raw.replies) ? raw.replies : []).map(normalizeComment).filter(Boolean),
+      rev: 0,
+    };
+  }
+
+  function readSnapshot(raw) {
+    if (!raw || typeof raw.open !== 'boolean') return null;
+    return {
+      open: raw.open,
+      total: cleanText(raw.totalText),
+      error: cleanText(raw.error),
+      comments: (Array.isArray(raw.comments) ? raw.comments : []).map(normalizeComment).filter(Boolean),
+    };
+  }
+
+  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'text', 'meta', 'likes', 'tags', 'expandLabel'];
+
+  function updateComment(known, next) {
+    let changed = false;
+    for (const key of COMMENT_FIELDS) {
+      if (JSON.stringify(known[key]) !== JSON.stringify(next[key])) { known[key] = next[key]; changed = true; }
+    }
+    const replies = mergeComments(known.replies, next.replies);
+    if (replies.added || replies.changed) changed = true;
+    if (changed) known.rev++;
+    return changed;
+  }
+
+  // Douyin recycles rows that scroll away, so each snapshot is only a window onto the list:
+  // refresh what it shows in place, slot unseen rows next to their on-screen neighbours, keep everything else.
+  function mergeComments(list, incoming) {
+    const byId = new Map(list.map((item) => [item.id, item]));
+    const pending = [];
+    let added = 0, changed = false, anchor = -1;
+    for (const next of incoming) {
+      const known = byId.get(next.id);
+      if (known) {
+        let at = list.indexOf(known);
+        if (at < 0) continue;
+        if (updateComment(known, next)) changed = true;
+        if (pending.length) { list.splice(at, 0, ...pending); at += pending.length; added += pending.length; pending.length = 0; }
+        anchor = at;
+      } else {
+        byId.set(next.id, next);
+        if (anchor >= 0) { list.splice(++anchor, 0, next); added++; } else pending.push(next);
+      }
+    }
+    if (pending.length) { list.push(...pending); added += pending.length; }
+    return { added, changed };
+  }
+
+  /* rendering — every comment string goes in through textContent, never markup */
+
+  function createEl(tag, className, content) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content) node.textContent = content;
+    return node;
+  }
+
+  const firstGlyph = (name) => (Array.from(name)[0] || '·').toUpperCase();
+
+  function buildAvatar(item) {
+    const avatar = createEl('span', 'av', firstGlyph(item.author));
+    avatar.setAttribute('aria-hidden', 'true');
+    const url = item.avatarUrl;
+    if (!url || failedImages.has(url)) return avatar;
+    const img = new Image();
+    img.alt = '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    if (loadedImages.has(url)) avatar.classList.add('loaded');
+    img.addEventListener('load', () => { loadedImages.add(url); avatar.classList.add('loaded'); });
+    img.addEventListener('error', () => { failedImages.add(url); img.remove(); });
+    img.src = url;
+    avatar.appendChild(img);
+    return avatar;
+  }
+
+  const emojiText = (alt) => (alt ? (alt.startsWith('[') ? alt : `[${alt}]`) : '');
+
+  function buildBody(item) {
+    const body = createEl('p', 'c-body');
+    for (const seg of item.segments) {
+      if (seg.type === 'text') { body.appendChild(document.createTextNode(seg.text)); continue; }
+      const fallback = emojiText(seg.alt);
+      if (!seg.url || failedImages.has(seg.url)) { if (fallback) body.appendChild(document.createTextNode(fallback)); continue; }
+      const img = new Image();
+      img.alt = fallback;
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => { failedImages.add(seg.url); img.replaceWith(document.createTextNode(fallback)); });
+      img.src = seg.url;
+      body.appendChild(img);
+    }
+    return body;
+  }
+
+  const HEART_PATH = 'M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function icon(paths) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'i');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  function fillExpandButton(button, label, busy) {
+    button.replaceChildren(busy ? createEl('i', 'spin') : icon(['M7 10l5 5 5-5']), document.createTextNode(busy ? '正在展开…' : label));
+    button.setAttribute('aria-busy', String(busy));
+  }
+
+  function buildComment(item, isReply) {
+    const row = createEl('article', 'cmt');
+    row.dataset.id = item.id;
+    const main = createEl('div', 'c-main');
+    const head = createEl('div', 'c-head');
+    head.appendChild(createEl('span', 'c-name', item.author || '抖音用户'));
+    for (const tag of item.tags) head.appendChild(createEl('span', tag.includes('作者') ? 'c-tag author' : 'c-tag', tag));
+    if (item.likes && item.likes !== '0') {
+      const likes = createEl('span', 'c-likes');
+      likes.append(icon([HEART_PATH]), document.createTextNode(item.likes));
+      likes.setAttribute('aria-label', `${item.likes} 赞`);
+      head.appendChild(likes);
+    }
+    main.append(head, buildBody(item));
+    if (item.meta) main.appendChild(createEl('div', 'c-meta', item.meta));
+    if (!isReply && item.replies.length) {
+      const replies = createEl('div', 'c-replies');
+      for (const reply of item.replies) replies.appendChild(buildComment(reply, true));
+      main.appendChild(replies);
+    }
+    if (!isReply && item.expandLabel) {
+      const button = createEl('button', 'pill');
+      button.dataset.cmd = 'reader-expand';
+      button.dataset.id = item.id;
+      fillExpandButton(button, item.expandLabel, reader.expanding.has(item.id));
+      main.appendChild(button);
+    }
+    row.append(buildAvatar(item), main);
+    return row;
+  }
+
+  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only changed rows rebuild.
+  function renderFeed(animateNew) {
+    const feed = els.cmtFeed;
+    const live = new Set();
+    let previous = null;
+    for (const item of reader.items) {
+      live.add(item.id);
+      let node = reader.nodes.get(item.id);
+      if (!node || node.rev !== item.rev) {
+        const row = buildComment(item, false);
+        if (node) node.el.replaceWith(row);
+        else if (animateNew) row.classList.add('enter');
+        node = { el: row, rev: item.rev };
+        reader.nodes.set(item.id, node);
+      }
+      const slot = previous ? previous.nextSibling : feed.firstChild;
+      if (slot !== node.el) feed.insertBefore(node.el, slot);
+      previous = node.el;
+    }
+    for (const [id, node] of reader.nodes) {
+      if (!live.has(id)) { node.el.remove(); reader.nodes.delete(id); }
+    }
+  }
+
+  function revealView(node, visible) {
+    if (node.hidden === !visible) return;
+    node.hidden = !visible;
+    node.classList.remove('rd-in');
+    if (visible) { void node.offsetWidth; node.classList.add('rd-in'); }
+  }
+
+  function renderFooter() {
+    const more = els.cmtMore;
+    more.classList.toggle('end', reader.exhausted && !reader.loadingMore);
+    more.setAttribute('aria-busy', String(reader.loadingMore));
+    if (reader.loadingMore) more.replaceChildren(createEl('i', 'spin'), document.createTextNode('正在加载更多…'));
+    else more.textContent = reader.exhausted ? '已显示当前全部 · 点此重试加载' : '加载更多评论';
+  }
+
+  function renderReader() {
+    const hasItems = reader.items.length > 0;
+    const view = hasItems ? 'list' : reader.loading ? 'loading' : 'problem';
+    revealView(els.cmtSkeleton, view === 'loading');
+    revealView(els.cmtState, view === 'problem');
+    els.cmtFeed.hidden = !hasItems;
+    els.cmtFoot.hidden = !hasItems;
+    if (view === 'problem') {
+      const problem = reader.problem || describeProblem({});
+      els.cmtStateTitle.textContent = problem.title;
+      els.cmtStateText.textContent = problem.text;
+      els.cmtLegacy.hidden = !problem.legacy;
+    }
+    els.cmtCount.textContent = reader.total;
+    els.cmtRefresh.classList.toggle('busy', reader.loading);
+    els.cmtFeed.setAttribute('aria-busy', String(reader.loading || reader.loadingMore));
+    renderFooter();
+  }
+
+  let noteTimer = 0;
+  function readerNote(message) {
+    els.cmtNote.textContent = message;
+    els.cmtLive.textContent = message;
+    els.cmtNote.classList.add('on');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => els.cmtNote.classList.remove('on'), NOTE_MS);
+  }
+
+  /* network */
+
+  async function commentRequest(action, extra) {
+    const sequence = ++audioSequence;
+    try {
+      const data = await api('/api/action', Object.assign({ action }, extra), undefined, COMMENTS_TIMEOUT_MS);
+      mergeStatus(data, sequence);
+      return { snapshot: readSnapshot(data.comments), error: '' };
+    } catch (err) {
+      if (err.kind === 'http' && err.data) {
+        mergeStatus(err.data, sequence);
+        const snapshot = readSnapshot(err.data.comments);
+        return { snapshot, error: cleanText(err.data.error) || (snapshot && snapshot.error) || 'Mac 端没能读取评论' };
+      }
+      return { snapshot: null, error: '', offline: err.kind !== 'auth' };
+    }
+  }
+
+  function describeProblem(result) {
+    if (result.offline) return { title: '连不上 Mac', text: '请确认 Mac 已打开「躺刷」，再点重试', legacy: false };
+    const snap = result.snapshot;
+    const error = result.error || snap?.error;
+    if (error) return { title: '没读到评论', text: error, legacy: true };
+    if (snap && !snap.open) return { title: '大屏没打开评论区', text: '可能不在普通视频页，比如直播间', legacy: true };
+    return { title: '暂时没读到评论', text: '这条视频可能还没有评论，或大屏评论还在加载', legacy: true };
+  }
+
+  function absorb({ snapshot: snap, error }) {
+    reader.bigOpen = snap && !snap.error && !error ? Boolean(snap.open) : null;
+    if (!snap?.open || !snap.comments.length) return null;
+    if (snap.total) reader.total = snap.total;
+    reader.tailId = snap.comments[snap.comments.length - 1].id;
+    return mergeComments(reader.items, snap.comments);
+  }
+
+  async function loadSnapshot() {
+    if (!reader.open || reader.loading) return;
+    const session = reader.session;
+    const firstLoad = !reader.items.length;
+    reader.loading = true;
+    renderReader();
+    const result = await commentRequest('comments_open');
+    if (session !== reader.session) return;
+    reader.loading = false;
+    if (absorb(result)) {
+      reader.problem = null;
+      reader.exhausted = false;
+      reader.stalls = 0;
+      renderFeed(!firstLoad);
+    } else {
+      reader.problem = describeProblem(result);
+      if (reader.items.length) readerNote(reader.problem.title);
+      haptic('warn');
+    }
+    renderReader();
+    if (reader.footVisible) loadMore(false);
+  }
+
+  async function loadMore(manual) {
+    if (!reader.open || reader.loading || reader.loadingMore || !reader.items.length) return;
+    if (!manual && (reader.exhausted || performance.now() - reader.lastMoreAt < MORE_GAP_MS)) return;
+    if (manual) { reader.exhausted = false; reader.stalls = 0; }
+    const session = reader.session;
+    const tailBefore = reader.tailId;
+    reader.loadingMore = true;
+    reader.lastMoreAt = performance.now();
+    renderReader();
+    const result = await commentRequest('comments_more');
+    if (session !== reader.session) return;
+    reader.loadingMore = false;
+    let progressed = false;
+    const merged = absorb(result);
+    if (merged) {
+      // After a reopen the big screen starts from the top again: a moving tail means it is still catching up.
+      progressed = merged.added > 0 || reader.tailId !== tailBefore;
+      renderFeed(true);
+    } else {
+      readerNote(describeProblem(result).title);
+    }
+    reader.stalls = progressed ? 0 : reader.stalls + 1;
+    reader.exhausted = reader.stalls >= MORE_STALL_LIMIT;
+    renderReader();
+    if (!reader.exhausted && reader.footVisible) setTimeout(() => { if (session === reader.session) loadMore(false); }, MORE_GAP_MS);
+  }
+
+  function setExpandBusy(id) {
+    const node = reader.nodes.get(id);
+    const button = node && node.el.querySelector(':scope > .c-main > .pill');
+    const item = reader.items.find((entry) => entry.id === id);
+    if (button && item && item.expandLabel) fillExpandButton(button, item.expandLabel, reader.expanding.has(id));
+  }
+
+  async function expandReplies(id) {
+    const item = reader.items.find((entry) => entry.id === id);
+    if (!item || !item.expandLabel || reader.expanding.has(id)) return;
+    const session = reader.session;
+    const before = { replies: item.replies.length, label: item.expandLabel };
+    reader.expanding.add(id);
+    setExpandBusy(id);
+    haptic('tick');
+    const result = await commentRequest('comments_expand', {
+      id: item.id,
+      author: item.author,
+      textPrefix: Array.from(item.text).slice(0, EXPAND_PREFIX_CHARS).join(''),
+      expandLabel: item.expandLabel,
+    });
+    if (session !== reader.session) return;
+    reader.expanding.delete(id);
+    absorb(result);
+    renderFeed(true);
+    setExpandBusy(id);
+    if (item.replies.length > before.replies || item.expandLabel !== before.label) {
+      haptic('confirm');
+      reader.nodes.get(id)?.el.querySelector('.c-replies')?.classList.add('enter');
+    } else {
+      haptic('warn');
+      readerNote(result.offline ? '连不上 Mac' : (result.error || '没能展开，请再点一次'));
+    }
+  }
+
+  /* open, close, hand-off */
+
+  function openReader() {
+    reader.open = true;
+    reader.keepBigScreen = false;
+    haptic('tick');
+    openSheet(els.commentSheet);
+    els.cmtBtn.classList.add('on');
+    loadSnapshot();
+  }
+
+  function onReaderHidden() {
+    const ids = [...reader.expanding];
+    reader.open = false;
+    reader.session++;
+    reader.loading = false;
+    reader.loadingMore = false;
+    reader.expanding.clear();
+    ids.forEach(setExpandBusy);
+    clearTimeout(noteTimer);
+    els.cmtNote.classList.remove('on');
+    els.cmtBtn.classList.toggle('on', state.mode === 'comment');
+    reader.bigOpen = null;
+    if (reader.keepBigScreen) { reader.keepBigScreen = false; return; }
+    // An open request may still land on the Mac after a client-side timeout, so close unless we know it is unreachable.
+    if (state.link !== 'off') act('comments_close');
+  }
+
+  function commentEntry() {
+    if (state.mode === 'comment') { toggleComment(); return; }
+    if (reader.open) closeSheets(); else openReader();
+  }
+
+  // Falls back to the touchpad ruler that scrolls the big-screen comments, so nothing regresses when reading fails.
+  function useBigScreenScroll() {
+    const needsOpen = reader.bigOpen === false;
+    reader.keepBigScreen = true;
+    closeSheets();
+    setMode('comment');
+    haptic('confirm');
+    if (!needsOpen) return;
+    act('comment').then((data) => { if (data === null) setMode('video'); });
+  }
+
+  function forgetComments() {
+    reader.session++;
+    reader.bigOpen = null;
+    reader.items = [];
+    reader.nodes.forEach((node) => node.el.remove());
+    reader.nodes.clear();
+    Object.assign(reader, { total: '', loading: false, loadingMore: false, stalls: 0, exhausted: false, tailId: '', problem: null });
+    reader.expanding.clear();
+    els.cmtScroll.scrollTop = 0;
+    renderReader();
+  }
+
+  /* type size — keeps the comment you are reading in place while the text reflows */
+
+  function applyReaderSize(size, keepPlace) {
+    const scroller = els.cmtScroll;
+    const top = scroller.getBoundingClientRect().top;
+    const anchor = keepPlace ? [...els.cmtFeed.children].find((row) => row.getBoundingClientRect().bottom > top) : null;
+    const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+    els.commentSheet.dataset.size = size;
+    if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - top - offset;
+    els.cmtSmaller.disabled = size === READER_SIZES[0];
+    els.cmtLarger.disabled = size === READER_SIZES[READER_SIZES.length - 1];
+  }
+
+  function stepReaderSize(direction) {
+    const current = READER_SIZES.indexOf(els.commentSheet.dataset.size);
+    const next = READER_SIZES[clamp(current + direction, 0, READER_SIZES.length - 1)];
+    if (next === els.commentSheet.dataset.size) return;
+    storage.set(READER_SIZE_KEY, next);
+    applyReaderSize(next, true);
+    haptic('detent');
+    readerNote(READER_SIZE_LABEL[next]);
+  }
+
+  /* scrolling */
+
+  let readerScrolled = false;
+  els.cmtScroll.addEventListener('scroll', () => {
+    const scrolled = els.cmtScroll.scrollTop > 2;
+    if (scrolled === readerScrolled) return;
+    readerScrolled = scrolled;
+    els.commentSheet.classList.toggle('scrolled', scrolled);
+  }, { passive: true });
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      reader.footVisible = entries.some((entry) => entry.isIntersecting);
+      if (reader.footVisible) loadMore(false);
+    }, { root: els.cmtScroll, rootMargin: '0px 0px 520px 0px' }).observe(els.cmtFoot);
+  }
 
   /* ── sleep dial ── */
 
@@ -1800,7 +2417,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   const COMMANDS = {
     like: () => likeFromDock(),
-    comment: toggleComment,
+    comment: commentEntry,
+    'reader-smaller': () => stepReaderSize(-1),
+    'reader-larger': () => stepReaderSize(1),
+    'reader-refresh': () => { haptic('tick'); loadSnapshot(); },
+    'reader-retry': () => { haptic('tick'); loadSnapshot(); },
+    'reader-more': () => { haptic('tick'); loadMore(true); },
+    'reader-expand': (btn) => expandReplies(btn.dataset.id),
+    'reader-legacy': useBigScreenScroll,
     mute: toggleMute,
     theme: toggleTheme,
     'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
@@ -1853,7 +2477,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   let pressed = null;
   const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile');
+    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more');
     if (btn) { pressed = btn; btn.classList.add('press'); }
   }, true);
   document.addEventListener('pointerup', release, true);
@@ -1884,7 +2508,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
-  document.addEventListener('touchmove', (e) => { if (!e.target.closest('input')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (!e.target.closest('input, .scroll-y')) e.preventDefault(); }, { passive: false });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -1961,6 +2585,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     try { applyNativeConfigObject(JSON.parse(bridge.getConfigJson()), false); } catch { /* ignore */ }
   }
   renderQuitSwitch();
+  applyReaderSize(READER_SIZES.includes(storage.get(READER_SIZE_KEY)) ? storage.get(READER_SIZE_KEY) : 'm', false);
   setMode('video');
   renderStatus();
   if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();

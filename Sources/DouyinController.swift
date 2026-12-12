@@ -63,7 +63,68 @@ struct ActionOutcome {
     let error: String?
     // The receipt describes the instant the request was accepted, even if the worker has since finished.
     var pendingFeed: DouyinFeedSnapshot? = nil
+    var commentsSnapshot: DouyinCommentsSnapshot? = nil
     var pending: Bool { pendingFeed != nil }
+}
+
+enum DouyinCommentSegment: Equatable {
+    case text(String)
+    case emoji(alt: String, url: String)
+
+    var plainText: String {
+        switch self {
+        case .text(let value): return value
+        case .emoji(let alt, _): return alt
+        }
+    }
+
+    func toDictionary() -> [String: Any] {
+        switch self {
+        case .text(let value):
+            return ["type": "text", "text": value]
+        case .emoji(let alt, let url):
+            return ["type": "emoji", "alt": alt, "url": url]
+        }
+    }
+}
+
+struct DouyinCommentItem {
+    let id: String
+    let author: String
+    let avatarUrl: String?
+    let segments: [DouyinCommentSegment]
+    let text: String
+    let meta: String
+    let likes: String
+    let tags: [String]
+    let expandLabel: String?
+    let replies: [DouyinCommentItem]
+    let expandButton: AXUIElement?
+
+    func toDictionary() -> [String: Any] {
+        [
+            "id": id, "author": author, "avatarUrl": avatarUrl as Any? ?? NSNull(),
+            "segments": segments.map { $0.toDictionary() }, "text": text,
+            "meta": meta, "likes": likes, "tags": tags,
+            "expandLabel": expandLabel as Any? ?? NSNull(), "replies": replies.map { $0.toDictionary() }
+        ]
+    }
+}
+
+struct DouyinCommentsSnapshot {
+    var open = false
+    var totalText: String?
+    var comments: [DouyinCommentItem] = []
+    var error: String?
+
+    func toDictionary() -> [String: Any] {
+        ["open": open, "totalText": totalText as Any? ?? NSNull(),
+         "comments": comments.map { $0.toDictionary() }, "error": error as Any? ?? NSNull()]
+    }
+}
+
+enum CommentAction: String {
+    case open = "comments_open", close = "comments_close", more = "comments_more", expand = "comments_expand"
 }
 
 /// What the phone last did, read by the Mac window for its connection light and action receipt.
@@ -112,6 +173,7 @@ final class DouyinController {
     private let audioQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
 
     private let feedQueue = DispatchQueue(label: "com.melomei.couchswipe.feed", qos: .userInitiated)
+    private let commentQueue = DispatchQueue(label: "com.melomei.couchswipe.comments", qos: .userInitiated)
     private var enhancedPID: pid_t? // Only accessed on feedQueue.
     private var feed = DouyinFeedSnapshot()
     private var feedPID: pid_t?
@@ -361,9 +423,22 @@ final class DouyinController {
         return remaining > 0 ? (remaining, sleepTotalSec) : (0, 0)
     }
 
-    func statusDictionary(boundPort: Int? = nil, forceAudioRefresh: Bool = false, pendingFeed: DouyinFeedSnapshot? = nil) -> [String: Any] {
+    func statusDictionary(
+        boundPort: Int? = nil,
+        forceAudioRefresh: Bool = false,
+        pendingFeed: DouyinFeedSnapshot? = nil,
+        preferCachedAudio: Bool = false
+    ) -> [String: Any] {
         let app = douyinRunningApp()
-        let audio = pendingFeed == nil ? currentAudioState(forceRefresh: forceAudioRefresh) : cachedAudioStateNonBlocking()
+        let audio: AudioState
+        if pendingFeed != nil || preferCachedAudio {
+            audio = cachedAudioStateNonBlocking()
+            if preferCachedAudio && !isDryRunSmokeTest && Date().timeIntervalSince(audio.updatedAt) >= 2.0 {
+                refreshAudioAsync()
+            }
+        } else {
+            audio = currentAudioState(forceRefresh: forceAudioRefresh)
+        }
         let trusted = isAccessibilityTrusted()
         let pid = app?.processIdentifier
         refreshFeedStateAsync(for: pid, trusted: trusted)
@@ -436,6 +511,10 @@ final class DouyinController {
         }
 
         if action == "launch_douyin" || action == "start_watching" { return startWatching() }
+        if let command = CommentAction(rawValue: action) {
+            let snapshot = commentsSnapshot(command, payload: payload)
+            return ActionOutcome(ok: snapshot.error == nil, error: snapshot.error, commentsSnapshot: snapshot)
+        }
         return actionQueue.sync {
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
@@ -1334,38 +1413,53 @@ final class DouyinController {
             return ActionOutcome(ok: true, error: nil)
         }
 
-        // Web frontend sends positive deltaY when finger swipes up to scroll comments downward.
-        // CoreGraphics pixel scroll uses negative wheel1 to scroll downward.
-        let clampedWheelY = Int32(max(-2000, min(2000, -deltaY)))
-        guard let source = CGEventSource(stateID: .hidSystemState),
-              let event = CGEvent(
-                  scrollWheelEvent2Source: source,
-                  units: .pixel,
-                  wheelCount: 2,
-                  wheel1: clampedWheelY,
-                  wheel2: 0,
-                  wheel3: 0
-              ) else {
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
             return ActionOutcome(ok: false, error: "创建滚轮事件失败")
         }
 
-        // WindowServer routes .cghidEventTap scroll events by live cursor position.
-        // Move cursor into the comment drawer when it rests elsewhere so Electron scrolls comments instead of switching videos.
-        let currentPos = CGEvent(source: nil)?.location ?? .zero
-        if hypot(currentPos.x - targetPoint.x, currentPos.y - targetPoint.y) > 24 {
-            CGWarpMouseCursorPosition(targetPoint)
-            if let moveEvent = CGEvent(
-                mouseEventSource: source,
-                mouseType: .mouseMoved,
-                mouseCursorPosition: targetPoint,
-                mouseButton: .left
-            ) {
-                moveEvent.post(tap: .cghidEventTap)
-            }
+        guard postPixelScroll(deltaY: Int32(max(-2000, min(2000, deltaY))), at: targetPoint, source: source) else {
+            return ActionOutcome(ok: false, error: "创建滚轮事件失败")
         }
-        event.location = targetPoint
-        event.post(tap: .cghidEventTap)
         return ActionOutcome(ok: true, error: nil)
+    }
+
+    private func postPixelScroll(deltaY: Int32, at point: CGPoint, source: CGEventSource) -> Bool {
+        // CoreGraphics pixel scroll uses negative wheel1 to scroll downward.
+        let clampedWheelY = Int32(max(-2000, min(2000, -deltaY)))
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: clampedWheelY,
+            wheel2: 0,
+            wheel3: 0
+        ) else {
+            return false
+        }
+        // WindowServer routes scrolling by the live cursor, even with an explicit event location.
+        let cursor = CGEvent(source: nil)?.location ?? .zero
+        if hypot(cursor.x - point.x, cursor.y - point.y) > 24 {
+            guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                     mouseCursorPosition: point, mouseButton: .left),
+                  CGWarpMouseCursorPosition(point) == .success else { return false }
+            move.post(tap: .cghidEventTap)
+        }
+        event.location = point
+        event.post(tap: .cghidEventTap)
+        return true
+    }
+
+    private func postMouseClick(at point: CGPoint, pid: pid_t) -> Bool {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
+            return false
+        }
+        move.postToPid(pid)
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
     }
 
     private func douyinWindowBounds(pid: pid_t) -> CGRect? {
@@ -1666,5 +1760,468 @@ final class DouyinController {
         DispatchQueue.main.async {
             callback?()
         }
+    }
+}
+
+// MARK: - Douyin 8.8.1 comment panel
+
+struct CommentNode {
+    var role = "AXGroup"
+    var domID = ""
+    var classes: [String] = []
+    var text = ""
+    var url: String?
+    var frame: CGRect?
+    var children: [CommentNode] = []
+    var element: AXUIElement?
+
+    func matches(_ name: String) -> Bool {
+        domID == name || classes.contains { $0.contains(name) }
+    }
+}
+
+enum CommentPanel {
+    case open(CommentNode, CGRect)
+    case closed
+    case indeterminate
+}
+
+enum CommentFailure: String, LocalizedError {
+    case timeout = "读取抖音评论超时，请重试"
+    case unknown = "无法确认抖音评论区状态，请等页面加载后重试"
+    case inactive = "请先把抖音主窗口切到前台"
+    case changed = "抖音窗口或评论位置已变化，请刷新后重试"
+    case target = "未找到唯一匹配的展开按钮，请刷新评论"
+    case input = "未能发送评论操作"
+    case unconfirmed = "未能确认评论操作已生效，请刷新评论"
+
+    var errorDescription: String? { rawValue }
+}
+
+struct CommentSelector {
+    let id: String?
+    let details: (author: String, prefix: String, label: String)?
+
+    init?(_ payload: [String: Any]) {
+        func field(_ name: String) -> String? {
+            (payload[name] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        id = field("id")
+        if payload["id"] != nil && (id ?? "").isEmpty { return nil }
+        if id == nil || ["author", "textPrefix", "expandLabel"].contains(where: { payload[$0] != nil }) {
+            guard let author = field("author"), !author.isEmpty, let prefix = field("textPrefix"), !prefix.isEmpty,
+                  let label = field("expandLabel"), !label.isEmpty else { return nil }
+            details = (author, prefix, label)
+        } else {
+            details = nil
+        }
+    }
+
+    func unique(in items: [DouyinCommentItem]) -> DouyinCommentItem? {
+        func matchesDetails(_ item: DouyinCommentItem) -> Bool {
+            guard let details else { return true }
+            return item.author == details.author && item.text.hasPrefix(details.prefix) && item.expandLabel == details.label
+        }
+        let matches = items.filter { item in id.map { item.id == $0 } ?? matchesDetails(item) }
+        guard matches.count == 1, let item = matches.first, item.expandLabel != nil, matchesDetails(item) else { return nil }
+        return item
+    }
+}
+
+final class CommentReader {
+    let deadline: DispatchTime
+    // The caller can hit the deadline while the worker is still inside an AX read.
+    let deadlineFailure = OSAllocatedUnfairLock(initialState: CommentFailure.timeout)
+    private var remaining: Int
+
+    init(deadline: DispatchTime, limit: Int = 4000) {
+        self.deadline = deadline
+        self.remaining = limit
+    }
+
+    var secondsLeft: Double {
+        (Double(deadline.uptimeNanoseconds) - Double(DispatchTime.now().uptimeNanoseconds)) / 1e9
+    }
+
+    func prepare(_ element: AXUIElement) throws {
+        let time = secondsLeft
+        guard time > 0 else { throw CommentFailure.timeout }
+        AXUIElementSetMessagingTimeout(element, Float(min(time, 0.10)))
+    }
+
+    func values(_ names: [String], of element: AXUIElement) throws -> [Any] {
+        try prepare(element)
+        var output: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, .init(rawValue: 0), &output) == .success,
+              let values = output as? [Any], values.count == names.count else { throw CommentFailure.unknown }
+        for raw in values where CFGetTypeID(raw as CFTypeRef) == AXValueGetTypeID() {
+            let value = raw as! AXValue
+            guard AXValueGetType(value) == .axError else { continue }
+            var error = AXError.success
+            if AXValueGetValue(value, .axError, &error), error != .attributeUnsupported && error != .noValue {
+                throw CommentFailure.unknown
+            }
+        }
+        return values
+    }
+
+    // Reject overlays and moved controls. A hit may be a text leaf inside the requested control.
+    func verifyHit(at point: CGPoint, inside target: AXUIElement, app: AXUIElement) throws {
+        try prepare(app)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+              var element = hit else { throw CommentFailure.changed }
+        for _ in 0..<20 {
+            if CFEqual(element, target) { return }
+            let parent = try values([kAXParentAttribute], of: element)[0]
+            guard CFGetTypeID(parent as CFTypeRef) == AXUIElementGetTypeID() else { break }
+            element = parent as! AXUIElement
+        }
+        throw CommentFailure.changed
+    }
+
+    private static let attributes = [
+        kAXRoleAttribute, "AXDOMIdentifier", "AXDOMClassList", kAXPositionAttribute, kAXSizeAttribute,
+        kAXChildrenAttribute, kAXValueAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXURLAttribute
+    ]
+
+    // Fetch just one level per IPC. Child references stay unread until their row is selected.
+    func read(_ reference: CommentNode) throws -> CommentNode {
+        guard remaining > 0, secondsLeft > 0 else { throw CommentFailure.timeout }
+        remaining -= 1
+        guard let element = reference.element else { return reference }
+        let v = try values(Self.attributes, of: element)
+        guard let role = v[0] as? String else { throw CommentFailure.unknown }
+        var origin = CGPoint.zero, size = CGSize.zero
+        var frame: CGRect?
+        if CFGetTypeID(v[3] as CFTypeRef) == AXValueGetTypeID(), CFGetTypeID(v[4] as CFTypeRef) == AXValueGetTypeID(),
+           AXValueGetValue(v[3] as! AXValue, .cgPoint, &origin), AXValueGetValue(v[4] as! AXValue, .cgSize, &size) {
+            frame = CGRect(origin: origin, size: size)
+        }
+        let children = (v[5] as? [AXUIElement] ?? []).map { CommentNode(element: $0) }
+        let labels: [Any]
+        switch role {
+        case "AXButton": labels = [v[8], v[7], v[6]]
+        case "AXLink", "AXImage": labels = [v[7], v[8], v[6]]
+        default: labels = [v[6], v[7], v[8]]
+        }
+        let text = labels.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+        return CommentNode(role: role, domID: v[1] as? String ?? "", classes: v[2] as? [String] ?? [],
+                           text: text, url: (v[9] as? URL)?.absoluteString ?? v[9] as? String,
+                           frame: frame, children: children, element: element)
+    }
+
+    func locate(in window: CommentNode) -> CommentPanel {
+        guard let bounds = window.frame, bounds.width >= 120, bounds.height >= 120 else { return .indeterminate }
+        var queue = window.children.map { (node: $0, inPage: false) }
+        var index = 0
+        var pageReady = false, unresolvedCard = false
+        while index < queue.count {
+            guard index < 600, let node = try? read(queue[index].node) else { return .indeterminate }
+            var inPage = queue[index].inPage
+            index += 1
+            if node.matches("videoSideBar") || node.matches("douyin-navigation") { continue }
+            if let rect = node.frame, !rect.isEmpty, !rect.intersects(bounds) { continue }
+            if node.role == "AXWebArea" {
+                guard DouyinController.classifyFeedState(urlString: node.url) != .unknown,
+                      let frame = node.frame?.intersection(bounds), frame.width >= 120, frame.height >= 120,
+                      !node.children.isEmpty else { continue }
+                pageReady = true
+                inPage = true
+            }
+            let panel = node.matches("merge-all-comment-container")
+            if inPage && (panel || node.matches("videoSideCard") || node.matches("relatedVideoCard")) {
+                guard let rect = node.frame else { return .indeterminate }
+                let visible = rect.intersection(bounds)
+                guard visible.width >= 120, visible.height >= 120 else { continue }
+                if panel { return .open(node, visible) }
+                unresolvedCard = true
+            }
+            switch node.role {
+            case "AXStaticText", "AXImage", "AXButton", "AXLink", "AXSlider", "AXTextField", "AXTextArea",
+                 "AXScrollBar", "AXCheckBox", "AXRadioButton", "AXMenu", "AXMenuItem", "AXToolbar": continue
+            default: queue.append(contentsOf: node.children.map { ($0, inPage) })
+            }
+        }
+        return pageReady && !unresolvedCard && remaining > 0 && secondsLeft > 0 ? .closed : .indeterminate
+    }
+
+    // A section owns its descendants up to the next structural boundary, e.g. a tag or the list.
+    private func section(_ root: CommentNode, stopAt boundary: String? = nil) throws -> [CommentNode] {
+        var result: [CommentNode] = []
+        var stack = [root]
+        while let node = stack.popLast() {
+            if node.domID.hasPrefix("tooltip_") || node.text.trimmingCharacters(in: .whitespacesAndNewlines) == "..." { continue }
+            result.append(node)
+            if let boundary, node.matches(boundary) { continue }
+            if node.role == "AXStaticText" || node.role == "AXImage" { continue }
+            stack.append(contentsOf: try node.children.reversed().map(read))
+        }
+        return result
+    }
+
+    private func staticText(_ nodes: [CommentNode]) -> String {
+        nodes.filter { $0.role == "AXStaticText" }.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func snapshot(panel: CommentNode, viewport: CGRect) throws -> DouyinCommentsSnapshot {
+        let header = try section(panel, stopAt: "comment-mainContent")
+        let title = staticText(header).replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+        let count = title.firstMatch(of: #/全部评论[（(]?([\d.]+[万千wWkK]?\+?)|([\d.]+[万千wWkK]?\+?)条评论/#)
+        let total = (count?.1 ?? count?.2).map(String.init)
+        guard let list = header.first(where: { $0.matches("comment-mainContent") }) else {
+            return DouyinCommentsSnapshot(open: true, totalText: total)
+        }
+        let comments = try rows(in: list, viewport: viewport, parentID: nil)
+        return DouyinCommentsSnapshot(open: true, totalText: total, comments: comments)
+    }
+
+    private func rows(in list: CommentNode, viewport: CGRect, parentID: String?) throws -> [DouyinCommentItem] {
+        var rows = try list.children.map(read)
+        if rows.count == 1, let wrapper = rows.first, wrapper.role == "AXList" || wrapper.classes.contains("comment-list") {
+            rows = try wrapper.children.map(read)
+        }
+        let ordered = rows.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }
+            .sorted { ($0.frame?.minY ?? .infinity) < ($1.frame?.minY ?? .infinity) }
+        let visible = ordered.filter { $0.frame?.intersection(viewport).isEmpty == false }
+        var items = try visible.compactMap { try parseRow($0, viewport: viewport, parentID: parentID) }
+
+        // Spend only the remaining budget on the neighbours. Return them in document order.
+        let before = ordered.last { ($0.frame?.maxY ?? .infinity) <= viewport.minY }
+        let after = ordered.first { ($0.frame?.minY ?? .infinity) >= viewport.maxY }
+        if remaining > 64, secondsLeft > 0.12, let after,
+           let item = try? parseRow(after, viewport: viewport, parentID: parentID) { items.append(item) }
+        if remaining > 64, secondsLeft > 0.12, let before,
+           let item = try? parseRow(before, viewport: viewport, parentID: parentID) { items.insert(item, at: 0) }
+        return items
+    }
+
+    private func parseRow(_ row: CommentNode, viewport: CGRect, parentID: String?) throws -> DouyinCommentItem? {
+        let parts = try row.children.map(read)
+        guard parts.count >= 2 else { return nil }
+        let avatar = try section(parts[0])
+        let content = try parts[1].children.map(read)
+        guard content.count >= 4 else { return nil }
+
+        let name = try section(content[0], stopAt: "comment-item-tag")
+        guard let link = name.first(where: { $0.role == "AXLink" }) else { return nil }
+        let tags = try name.filter { $0.matches("comment-item-tag") }.map { tag in
+            let value = staticText(try section(tag))
+            return value.isEmpty ? tag.text : value
+        }.filter { !$0.isEmpty }
+        let nickname = staticText(name.filter { !$0.matches("comment-item-tag") })
+        let description = link.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let portrait = avatar.first { $0.role == "AXLink" }?.text
+        let bareName = portrait.flatMap { $0.hasSuffix("头像") ? String($0.dropLast(2)) : nil }
+        let author: String
+        if !nickname.isEmpty { author = nickname }
+        else if let bareName, description == bareName + tags.joined() { author = bareName }
+        else { author = description }
+        guard !author.isEmpty else { return nil }
+
+        var segments: [DouyinCommentSegment] = []
+        for block in content.dropFirst().dropLast(2) {
+            for leaf in try section(block) {
+                switch leaf.role {
+                case "AXStaticText": segments.append(.text(leaf.text))
+                case "AXImage":
+                    let alt = leaf.text.isEmpty ? "[图片]" : leaf.text
+                    if let url = leaf.url, !url.isEmpty { segments.append(.emoji(alt: alt, url: url)) }
+                    else { segments.append(.text(alt)) }
+                default: break
+                }
+            }
+        }
+        let text = segments.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let meta = staticText(try section(content[content.count - 2]))
+        let footer = try section(content[content.count - 1])
+        let likes = footer.map(\.text).first { $0.wholeMatch(of: #/[1-9]\d*(?:\.\d+)?[万千wWkK]?\+?/#) != nil } ?? ""
+        let key = [parentID, author, text].compactMap { $0 }.joined(separator: "\u{1f}")
+        let hash = key.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+        let id = String(format: "c_%016llx", hash)
+
+        let controls = parts.dropFirst(2)
+        let buttons = controls.filter { $0.role == "AXButton" && $0.matches("comment-reply-expand-btn") && $0.text.hasPrefix("展开") }
+        let button = parentID == nil && buttons.count == 1 ? buttons.first : nil
+        var replies: [DouyinCommentItem] = []
+        if parentID == nil, let container = controls.first(where: { $0.matches("replyContainer") }) {
+            replies = try rows(in: container, viewport: viewport, parentID: id)
+        }
+        return DouyinCommentItem(id: id, author: author, avatarUrl: avatar.first { $0.role == "AXImage" }?.url,
+                                 segments: segments, text: text, meta: meta, likes: likes, tags: tags,
+                                 expandLabel: button?.text, replies: replies, expandButton: button?.element)
+    }
+}
+
+extension DouyinController {
+    func commentsSnapshot(_ action: CommentAction? = nil, payload: [String: Any] = [:]) -> DouyinCommentsSnapshot {
+        let selector = CommentSelector(payload)
+        if action == .expand && selector == nil {
+            return DouyinCommentsSnapshot(error: "展开回复需要有效的 id，或完整的作者、正文开头和按钮文字")
+        }
+        if isDryRunSmokeTest { return DouyinCommentsSnapshot(open: action != nil && action != .close) }
+        guard isAccessibilityTrusted() else { return DouyinCommentsSnapshot(error: "请先在 Mac 授予辅助功能权限") }
+        guard let app = douyinRunningApp() else { return DouyinCommentsSnapshot(error: "抖音未运行，请先点「一键开刷」") }
+
+        // Include queueing, AX calls and confirmation in one request deadline.
+        let reader = CommentReader(deadline: .now() + 2.6)
+        var result = DouyinCommentsSnapshot()
+        let work = DispatchWorkItem {
+            do { try self.performCommentAction(action, app: app, reader: reader, selector: selector, result: &result) }
+            catch { result.error = error.localizedDescription }
+        }
+        commentQueue.async(execute: work)
+        guard work.wait(timeout: reader.deadline) == .success else {
+            return DouyinCommentsSnapshot(error: reader.deadlineFailure.withLock { $0.rawValue })
+        }
+        return result
+    }
+
+    private func performCommentAction(_ action: CommentAction?, app: NSRunningApplication, reader: CommentReader,
+                                      selector: CommentSelector?, result: inout DouyinCommentsSnapshot) throws {
+        let pid = app.processIdentifier
+        let axApp = AXUIElementCreateApplication(pid)
+        try feedQueue.sync {
+            try reader.prepare(axApp)
+            configureElectron(axApp, pid: pid)
+        }
+        var originalWindow: AXUIElement?
+        func window() throws -> CommentNode {
+            let refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute], of: axApp)
+            guard !app.isHidden, !app.isTerminated, CFGetTypeID(refs[0] as CFTypeRef) == AXUIElementGetTypeID(),
+                  let screenBounds = douyinWindowBounds(pid: pid) else { throw CommentFailure.unknown }
+            let main = refs[0] as! AXUIElement
+            if let originalWindow, !CFEqual(main, originalWindow) { throw CommentFailure.changed }
+            if action != nil && (!app.isActive || !CFEqual(main, refs[1] as CFTypeRef)) {
+                throw CommentFailure.inactive
+            }
+            originalWindow = main
+            var node = try reader.read(CommentNode(element: main))
+            guard let frame = node.frame?.intersection(screenBounds), frame.width >= 120, frame.height >= 120 else {
+                throw CommentFailure.unknown
+            }
+            node.frame = frame
+            return node
+        }
+
+        typealias Panel = (node: CommentNode, viewport: CGRect)
+        func locate() throws -> Panel? {
+            switch reader.locate(in: try window()) {
+            case .open(let node, let rect): return (node, rect)
+            case .closed: return nil
+            case .indeterminate: throw CommentFailure.unknown
+            }
+        }
+
+        // Only retry reads. During a re-render an unknown panel is neither open nor closed.
+        func confirm(after initialDelay: Double, until ready: (Panel?) throws -> Bool) throws {
+            reader.deadlineFailure.withLock { $0 = .unconfirmed }
+            var delay = initialDelay
+            while true {
+                let remaining = reader.secondsLeft
+                guard remaining > 0 else { break }
+                Thread.sleep(forTimeInterval: min(delay, remaining))
+                delay = 0.10
+                do {
+                    if try ready(locate()) { return }
+                } catch CommentFailure.unknown {
+                    continue
+                } catch CommentFailure.timeout {
+                    break
+                }
+            }
+            throw CommentFailure.unconfirmed
+        }
+
+        func send(hit: (CGPoint, AXUIElement)? = nil, _ post: () -> Bool) throws {
+            let main = try window()
+            if let (point, target) = hit {
+                guard main.frame?.contains(point) == true else { throw CommentFailure.changed }
+                try reader.verifyHit(at: point, inside: target, app: axApp)
+            }
+            // A busy queue must never turn a verified position into a delayed click.
+            let freshUntil = min(reader.deadline, .now() + .milliseconds(60))
+            try actionQueue.sync {
+                guard DispatchTime.now() < freshUntil, app.isActive else { throw CommentFailure.changed }
+                releaseSpeedHoldIfNeededLocked()
+                guard post() else { throw CommentFailure.input }
+            }
+        }
+
+        func readComments(_ panel: Panel) throws -> Bool {
+            result = try reader.snapshot(panel: panel.node, viewport: panel.viewport)
+            return action != .open || !result.comments.isEmpty || result.totalText == "0"
+        }
+
+        let panel = try locate()
+        if action == .open || action == .close {
+            let wantOpen = action == .open
+            if (panel != nil) != wantOpen {
+                try send {
+                    let down = postKeyboardEvent(keyCode: 7, keyDown: true, flags: [])
+                    return postKeyboardEvent(keyCode: 7, keyDown: false, flags: []) && down
+                }
+                try confirm(after: 0.10) { next in
+                    guard let next else { return !wantOpen }
+                    guard wantOpen else { return false }
+                    return try readComments(next)
+                }
+                return
+            }
+        }
+        guard var current = panel else {
+            if action == .more || action == .expand { throw CommentFailure.changed }
+            return
+        }
+        result.open = true
+        func refresh(_ next: Panel?) throws -> Bool {
+            guard let next else { throw CommentFailure.changed }
+            current = next
+            return try readComments(next)
+        }
+
+        if action == .more {
+            let point = CGPoint(x: current.viewport.midX, y: current.viewport.midY)
+            guard let element = current.node.element else { throw CommentFailure.unknown }
+            try send(hit: (point, element)) {
+                guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
+                return postPixelScroll(deltaY: 600, at: point, source: source)
+            }
+            try confirm(after: 0.30, until: refresh)
+            return
+        }
+
+        if try !readComments(current) {
+            try confirm(after: 0.12, until: refresh)
+        }
+        guard action == .expand, let selector else { return }
+        guard let target = selector.unique(in: result.comments), let button = target.expandButton else {
+            throw CommentFailure.target
+        }
+        for click in [false, true] {
+            guard let item = selector.unique(in: result.comments), item.id == target.id,
+                  let liveButton = item.expandButton, CFEqual(liveButton, button) else { throw CommentFailure.target }
+            let freshPanel = try reader.read(current.node)
+            let live = try reader.read(CommentNode(element: liveButton))
+            guard live.role == "AXButton", live.matches("comment-reply-expand-btn"), live.text == item.expandLabel,
+                  let frame = live.frame, let bounds = freshPanel.frame,
+                  bounds.intersection(current.viewport).contains(frame), !frame.isEmpty else { throw CommentFailure.changed }
+            if click {
+                let point = CGPoint(x: frame.midX, y: frame.midY)
+                try send(hit: (point, liveButton)) { postMouseClick(at: point, pid: pid) }
+            } else {
+                try reader.prepare(liveButton)
+                try send {
+                    _ = AXUIElementPerformAction(liveButton, kAXPressAction as CFString)
+                    return true
+                }
+            }
+            try confirm(after: 0.35, until: refresh)
+            let updated = result.comments.filter { $0.id == target.id }
+            guard updated.count == 1, let match = updated.first else { throw CommentFailure.target }
+            if match.replies.count > target.replies.count || match.expandLabel != target.expandLabel { return }
+        }
+        throw CommentFailure.unconfirmed
     }
 }

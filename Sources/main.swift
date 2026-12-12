@@ -120,6 +120,107 @@ private func checkDouyinWindowWait() throws {
     try assertCondition(timeout == .failure(.notReady) && lookups == 1, "进程存活但窗口超时，应报告窗口尚未就绪")
 }
 
+private func checkDouyinCommentsParsing() throws {
+    typealias Node = CommentNode
+    let window = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let viewport = CGRect(x: 900, y: 60, width: 540, height: 710)
+    let label = "展开1条回复"
+    func text(_ value: String) -> Node { Node(role: "AXStaticText", text: value) }
+    func group(_ children: [Node]) -> Node { Node(children: children) }
+    func row(_ author: String, _ body: String, y: CGFloat, tags: [String] = [],
+             replies: [Node] = [], expand: Bool = true, meta: String = "10小时前·江西") -> Node {
+        let avatar = Node(role: "AXImage", url: "https://example.com/avatar.jpg")
+        let avatarLink = Node(role: "AXLink", text: author + "头像", children: [group([avatar])])
+        let badges = tags.map { Node(classes: ["comment-item-tag"], children: [text($0)]) }
+        let link = Node(role: "AXLink", text: author + tags.joined(),
+                        children: expand && !tags.isEmpty ? [text(author)] + badges : badges)
+        let content = group([
+            group([group([link])]),
+            group([Node(domID: "tooltip_123", children: [text("..."), text("举报")])]),
+            group([text("..."), text(body), Node(role: "AXImage", text: "[思考]", url: "https://example.com/think.png")]),
+            group([text(meta)]),
+            group([text("88"), Node(role: "AXButton", text: "回复")])
+        ])
+        var parts = [group([avatarLink]), content]
+        if !replies.isEmpty { parts.append(Node(classes: ["replyContainer"], children: replies)) }
+        if expand { parts.append(Node(role: "AXButton", classes: ["comment-reply-expand-btn"], text: label)) }
+        return Node(frame: CGRect(x: 920, y: y, width: 490, height: 240), children: parts)
+    }
+    func panel(_ rows: [Node], title: [Node]) -> Node {
+        Node(domID: "merge-all-comment-container", frame: viewport,
+             children: [group(title), Node(classes: ["comment-mainContent"], frame: viewport, children: rows)])
+    }
+    func page(_ cards: [Node]) -> Node {
+        let web = Node(role: "AXWebArea", url: "https://www.douyin.com/?recommend=1", frame: window, children: cards)
+        return Node(role: "AXWindow", frame: window, children: [group([web])])
+    }
+    let reply = row("严枫说剧", "说得对", y: 180, tags: ["作者"], expand: false)
+    let first = row("年少有为。", "这段好看...", y: 90, replies: [reply], meta: "59分钟前·江西")
+    let second = row("年少有为。", "这段好笑", y: 420, tags: ["置顶"])
+    let splitTitle = [text("全部评论("), text("82"), text(")")]
+    let root = panel([first, second], title: splitTitle)
+    let card = Node(domID: "videoSideCard", frame: viewport,
+                    children: [Node(domID: "relatedVideoCard", frame: viewport, children: [root])])
+    let bar = Node(domID: "videoSideBar", frame: CGRect(x: 900, y: 60, width: 1, height: 710), children: [root])
+    let preload = Node(classes: ["videoSideCard"], frame: viewport.offsetBy(dx: 1600, dy: 0), children: [root])
+    var multiplePages = page([bar, preload, card])
+    multiplePages.children.insert(contentsOf: page([bar]).children, at: 0)
+    let reader = CommentReader(deadline: .now() + 2)
+    guard case .closed = reader.locate(in: page([bar, preload])),
+          case .indeterminate = reader.locate(in: Node(role: "AXWindow", frame: window)),
+          case .indeterminate = CommentReader(deadline: .now()).locate(in: page([card])),
+          case .indeterminate = CommentReader(deadline: .now() + 1, limit: 3).locate(in: page([card])),
+          case .open(let found, let bounds) = reader.locate(in: multiplePages) else {
+        throw CommentFailure.unknown
+    }
+    var classPanel = root
+    classPanel.domID = ""
+    classPanel.classes = ["merge-all-comment-container"]
+    guard case .open = reader.locate(in: page([Node(classes: ["relatedVideoCard"], frame: viewport, children: [classPanel])])) else {
+        throw CommentFailure.unknown
+    }
+    let snapshot = try reader.snapshot(panel: found, viewport: bounds)
+    try assertCondition(snapshot.open && snapshot.totalText == "82" && snapshot.comments.count == 2,
+                        "拆分标题或完整一级评论组解析失败")
+    let a = snapshot.comments[0], b = snapshot.comments[1]
+    try assertCondition(a.author == "年少有为。" && a.avatarUrl == "https://example.com/avatar.jpg" &&
+                        a.meta == "59分钟前·江西" && a.likes == "88" && a.expandLabel == label,
+                        "头像、作者、属地、点赞和展开按钮应属于同一条评论")
+    try assertCondition(a.segments == [.text("这段好看..."), .emoji(alt: "[思考]", url: "https://example.com/think.png")] &&
+                        a.text == "这段好看...[思考]", "正文应保留文字和表情，排除菜单")
+    try assertCondition(a.replies.count == 1 && a.replies.first?.author == "严枫说剧" &&
+                        a.replies.first?.tags == ["作者"] && a.replies.first?.text == "说得对[思考]" &&
+                        b.author == "年少有为。" && b.tags == ["置顶"], "嵌套标签不应进入昵称或正文")
+    let later = row("年少有为。", "这段好看...", y: 90, replies: [reply], meta: "1小时前·江西")
+    let refreshed = try reader.snapshot(panel: panel([later, second], title: splitTitle), viewport: viewport)
+    try assertCondition(refreshed.comments.first?.meta == "1小时前·江西" && refreshed.comments.first?.id == a.id,
+                        "相对时间跨小时后同一条评论的 id 应保持不变")
+    let ambiguous = CommentSelector(["author": a.author, "textPrefix": "这段", "expandLabel": label])
+    let precise = CommentSelector(["author": a.author, "textPrefix": "这段好笑", "expandLabel": label])
+    try assertCondition(ambiguous != nil && ambiguous?.unique(in: snapshot.comments) == nil &&
+                        precise?.unique(in: snapshot.comments)?.id == b.id &&
+                        CommentSelector(["id": a.id])?.unique(in: snapshot.comments)?.id == a.id &&
+                        CommentSelector(["id": a.id])?.unique(in: [a, a]) == nil &&
+                        CommentSelector(["id": "stale"])?.unique(in: snapshot.comments) == nil,
+                        "同名按钮或重复 id 必须拒绝歧义，只接受唯一目标")
+    for title in ["全部评论(82)", "82条评论"] {
+        let empty = panel([text("暂无评论，来抢首评吧")], title: [text(title)])
+        let snap = try reader.snapshot(panel: empty, viewport: viewport)
+        try assertCondition(snap.totalText == "82" && snap.comments.isEmpty && snap.error == nil, "单节点标题或空评论解析失败")
+    }
+    let old = (1...60).map { row("旧评论", "\($0)", y: -CGFloat($0 * 300)) }
+    let scrolled = panel(old + [second, first, row("下一屏", "后续", y: 930)], title: splitTitle)
+    let limited = CommentReader(deadline: .now() + 1, limit: 160)
+    let current = try limited.snapshot(panel: scrolled, viewport: viewport)
+    try assertCondition(current.comments.map(\.id) == [a.id, b.id], "60 条屏外旧评论不应耗尽正文预算，屏内评论应从上到下排列")
+    let wrapped = panel([Node(role: "AXList", children: [first])], title: splitTitle)
+    let single = try reader.snapshot(panel: wrapped, viewport: viewport)
+    try assertCondition(single.comments.map(\.id) == [a.id], "只展开列表包装层，不拆散单条评论")
+    let encoded = try JSONSerialization.data(withJSONObject: snapshot.toDictionary())
+    let decoded = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+    try assertCondition((decoded?["comments"] as? [[String: Any]])?.count == 2, "评论应可被 JSON 往返编码")
+}
+
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
@@ -128,6 +229,7 @@ private func runSmokeTestMode() -> Never {
     do {
         try checkDouyinLaunchEnvironment()
         try checkDouyinWindowWait()
+        try checkDouyinCommentsParsing()
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -150,6 +252,8 @@ private func runSmokeTestMode() -> Never {
         // 1. Missing token -> 401
         let unauth = try performSyncHTTP(url: URL(string: "\(base)/api/status")!)
         try assertCondition(unauth.statusCode == 401, "无 token /api/status 应返回 401，实际为 \(unauth.statusCode)")
+        let unauthComments = try performSyncHTTP(url: URL(string: "\(base)/api/comments")!)
+        try assertCondition(unauthComments.statusCode == 401, "无 token /api/comments 应返回 401，实际为 \(unauthComments.statusCode)")
 
         // 2. Wrong token -> 401
         let wrong = try performSyncHTTP(
@@ -157,6 +261,14 @@ private func runSmokeTestMode() -> Never {
             headers: ["X-Auth-Token": "00000000000000000000000000000000"]
         )
         try assertCondition(wrong.statusCode == 401, "错误 token /api/status 应返回 401，实际为 \(wrong.statusCode)")
+        let wrongComments = try performSyncHTTP(
+            url: URL(string: "\(base)/api/comments")!,
+            headers: ["X-Auth-Token": "00000000000000000000000000000000"]
+        )
+        try assertCondition(wrongComments.statusCode == 401, "错误 token /api/comments 应返回 401，实际为 \(wrongComments.statusCode)")
+        let unauthorizedAction = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
+                                                    bodyObject: ["action": "comments_open"])
+        try assertCondition(unauthorizedAction.statusCode == 401, "评论操作必须先鉴权")
         try assertCondition(!controller.remoteActivity().clientConnected(), "未鉴权请求不应记录手机心跳")
 
         // 3. Valid token -> 200 and full status JSON
@@ -280,6 +392,62 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(actResp.statusCode == 200 && (actResp.json?["ok"] as? Bool) == true, "POST /api/action dry-run 失败")
         try assertCondition(controller.remoteActivity().actionLabel == "上滑 · 下一条", "/api/action 应记录动作回执")
 
+        // 7b. GET /api/comments & comment actions dry-run
+        let commentsResp = try performSyncHTTP(
+            url: URL(string: "\(base)/api/comments")!,
+            headers: ["X-Auth-Token": token]
+        )
+        try assertCondition(commentsResp.statusCode == 200, "有效 token /api/comments 应返回 200，实际为 \(commentsResp.statusCode)")
+        let commentsJSON = commentsResp.json ?? [:]
+        try assertCondition((commentsJSON["ok"] as? Bool) == true, "/api/comments ok 应为 true")
+        try assertCondition((commentsJSON["open"] as? Bool) == false, "dry-run /api/comments open 应为 false")
+        try assertCondition((commentsJSON["comments"] as? [Any])?.isEmpty == true, "dry-run /api/comments comments 应为空数组")
+        try assertCondition(commentsJSON["totalText"] is NSNull && commentsJSON["error"] is NSNull,
+                            "dry-run /api/comments totalText 与 error 应为 null")
+
+        let commentActions: [(body: [String: Any], expectedOpen: Bool, expectedReceipt: String)] = [
+            (["action": "comments_open"], true, "打开评论"),
+            (["action": "comments_more"], true, "加载更多评论"),
+            (["action": "comments_expand", "id": "c_123"], true, "展开回复"),
+            (["action": "comments_expand", "author": "张三", "textPrefix": "正文", "expandLabel": "展开5条回复"], true, "展开回复"),
+            (["action": "comments_close"], false, "收起评论"),
+            (["action": "comment"], false, "评论模式")
+        ]
+        for check in commentActions {
+            let resp = try performSyncHTTP(
+                url: URL(string: "\(base)/api/action")!,
+                method: "POST",
+                headers: ["X-Auth-Token": token],
+                bodyObject: check.body
+            )
+            let actionName = check.body["action"] as? String ?? ""
+            try assertCondition(resp.statusCode == 200 && (resp.json?["ok"] as? Bool) == true, "\(actionName) dry-run 失败")
+            if actionName != "comment" {
+                let c = resp.json?["comments"] as? [String: Any]
+                try assertCondition((c?["open"] as? Bool) == check.expectedOpen && c?["comments"] is [Any] &&
+                                    resp.json?["receipt"] as? String == check.expectedReceipt,
+                                    "\(actionName) 应附带 comments 快照且 open=\(check.expectedOpen)")
+            }
+            try assertCondition(controller.remoteActivity().actionLabel == check.expectedReceipt,
+                                "\(actionName) 回执应为 \(check.expectedReceipt)")
+        }
+
+        let invalidSelectors: [[String: Any]] = [
+            [:], ["id": 42], ["id": "  "], ["expandLabel": "展开1条回复"],
+            ["author": "甲", "expandLabel": "展开1条回复", "textPrefix": ""],
+            ["author": "甲", "expandLabel": "展开1条回复", "textPrefix": false],
+            ["id": NSNull(), "author": "甲", "textPrefix": "好", "expandLabel": "展开1条回复"]
+        ]
+        for var payload in invalidSelectors {
+            payload["action"] = "comments_expand"
+            let res = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
+                                          headers: ["X-Auth-Token": token], bodyObject: payload)
+            let snapshot = res.json?["comments"] as? [String: Any]
+            try assertCondition(res.json?["ok"] as? Bool == false && snapshot?["error"] is String &&
+                                res.json?["receipt"] == nil && controller.remoteActivity().actionLabel == "评论模式",
+                                "无效展开参数应返回明确错误，不能产生成功回执")
+        }
+
         for action in ["launch_douyin", "start_watching"] {
             let launch = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
                                              headers: ["X-Auth-Token": token], bodyObject: ["action": action])
@@ -340,6 +508,9 @@ private func runSmokeTestMode() -> Never {
                 "douyinLaunchEnvironment": true,
                 "windowWaitExitHandoffAndTimeout": true,
                 "actionDryRun": true,
+                "commentsAuthAndEndpoint": true,
+                "commentsActionsDryRunAndReceipts": true,
+                "commentsParserUnitTests": true,
                 "quitDouyinDryRunAndReceipt": true,
                 "lockAndDisplaySleepDryRunAndReceipt": true,
                 "sleepNowPreservesSleepAction": true,
