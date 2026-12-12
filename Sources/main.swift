@@ -128,19 +128,18 @@ private func checkDouyinCommentsParsing() throws {
     func text(_ value: String) -> Node { Node(role: "AXStaticText", text: value) }
     func group(_ children: [Node]) -> Node { Node(children: children) }
     func row(_ author: String, _ body: String, y: CGFloat, tags: [String] = [],
-             replies: [Node] = [], expand: Bool = true, meta: String = "10小时前·江西") -> Node {
+             replies: [Node] = [], expand: Bool = true, meta: String = "10小时前·江西", blocks: [Node]? = nil) -> Node {
         let avatar = Node(role: "AXImage", url: "https://example.com/avatar.jpg")
         let avatarLink = Node(role: "AXLink", text: author + "头像", children: [group([avatar])])
         let badges = tags.map { Node(classes: ["comment-item-tag"], children: [text($0)]) }
         let link = Node(role: "AXLink", text: author + tags.joined(),
                         children: expand && !tags.isEmpty ? [text(author)] + badges : badges)
-        let content = group([
-            group([group([link])]),
-            group([Node(domID: "tooltip_123", children: [text("..."), text("举报")])]),
-            group([text("..."), text(body), Node(role: "AXImage", text: "[思考]", url: "https://example.com/think.png")]),
-            group([text(meta)]),
-            group([text("88"), Node(role: "AXButton", text: "回复")])
-        ])
+        let menu = Node(domID: "tooltip_123", children: [text("..."), text("举报")])
+        let emoji = Node(role: "AXImage", text: "[思考]", url: "https://example.com/think.png",
+                         frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+        let bodyBlocks = blocks ?? [group([text("..."), text(body), emoji])]
+        let footer = group([text("88"), Node(role: "AXButton", text: "回复")])
+        let content = group([group([group([link])]), group([menu])] + bodyBlocks + [group([text(meta)]), footer])
         var parts = [group([avatarLink]), content]
         if !replies.isEmpty { parts.append(Node(classes: ["replyContainer"], children: replies)) }
         if expand { parts.append(Node(role: "AXButton", classes: ["comment-reply-expand-btn"], text: label)) }
@@ -213,12 +212,70 @@ private func checkDouyinCommentsParsing() throws {
     let limited = CommentReader(deadline: .now() + 1, limit: 160)
     let current = try limited.snapshot(panel: scrolled, viewport: viewport)
     try assertCondition(current.comments.map(\.id) == [a.id, b.id], "60 条屏外旧评论不应耗尽正文预算，屏内评论应从上到下排列")
+    let oldSelector = CommentSelector(["author": "旧评论", "textPrefix": "35[思考]", "expandLabel": label])
+    let sought = try reader.snapshot(panel: scrolled, viewport: viewport, seeking: oldSelector)
+    try assertCondition(oldSelector?.unique(in: sought.comments)?.text == "35[思考]", "展开时应能找到已滚出屏幕的渲染行")
     let wrapped = panel([Node(role: "AXList", children: [first])], title: splitTitle)
     let single = try reader.snapshot(panel: wrapped, viewport: viewport)
     try assertCondition(single.comments.map(\.id) == [a.id], "只展开列表包装层，不拆散单条评论")
     let encoded = try JSONSerialization.data(withJSONObject: snapshot.toDictionary())
     let decoded = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
-    try assertCondition((decoded?["comments"] as? [[String: Any]])?.count == 2, "评论应可被 JSON 往返编码")
+    let decodedComments = decoded?["comments"] as? [[String: Any]]
+    try assertCondition(decodedComments?.count == 2 && (decodedComments?.first?["images"] as? [Any])?.isEmpty == true,
+                        "评论应可被 JSON 往返编码，无配图时 images 应为空数组")
+
+    let photoURL = "https://example.com/photo.jpg"
+    let photo = Node(role: "AXImage", text: "评论图片", url: photoURL, frame: CGRect(x: 0, y: 0, width: 136, height: 96))
+    let small = Node(role: "AXImage", text: "[笑哭]", url: "https://example.com/smile.png",
+                     frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+    let sticker = Node(role: "AXImage", text: "[大笑]", url: "https://example.com/sticker.png",
+                       frame: CGRect(x: 0, y: 0, width: 26, height: 38))
+    let mixed = row("图文", "", y: 80, blocks: [group([text("看图"), small, photo, sticker]), group([photo]), group([small])])
+    let pure = row("同一人", "", y: 320, blocks: [group([Node(role: "AXImage", text: "[图片]", url: photoURL)])])
+    let another = row("同一人", "", y: 580, blocks: [Node(role: "AXImage", url: "http://example.com/other.jpg")])
+    let media = try reader.snapshot(panel: panel([mixed, pure, another], title: splitTitle), viewport: viewport)
+    try assertCondition(media.comments.count == 3, "纯图评论不能被当成空评论丢弃")
+    let combined = media.comments[0], imageOnly = media.comments[1]
+    let smile = DouyinCommentSegment.emoji(alt: "[笑哭]", url: "https://example.com/smile.png")
+    try assertCondition(combined.segments == [.text("看图"), smile, smile] && combined.text == "看图[笑哭][笑哭]" &&
+                        combined.images == [
+                            DouyinCommentImage(url: photoURL, alt: "评论图片", width: 136, height: 96),
+                            DouyinCommentImage(url: "https://example.com/sticker.png", alt: "[大笑]", width: 26, height: 38)
+                        ], "大图和大表情应按网址去重，行内及独立的小表情应留在正文")
+    let reread = try reader.snapshot(panel: panel([pure], title: splitTitle), viewport: viewport)
+    let imageJSON = (imageOnly.toDictionary()["images"] as? [[String: Any]])?.first
+    try assertCondition(imageOnly.segments.isEmpty && imageOnly.text.isEmpty && imageJSON?["url"] as? String == photoURL &&
+                        imageJSON?["width"] is NSNull && imageJSON?["height"] is NSNull &&
+                        imageOnly.id == reread.comments.first?.id && imageOnly.id != media.comments[2].id,
+                        "缺尺寸的纯图应保留且尺寸为 null，同作者不同图片的 id 应稳定且不同")
+    let byImage = CommentSelector(["id": imageOnly.id, "author": "同一人", "textPrefix": "", "expandLabel": label])
+    try assertCondition(byImage?.unique(in: media.comments)?.id == imageOnly.id &&
+                        CommentSelector(["author": "同一人", "textPrefix": "", "expandLabel": label]) == nil,
+                        "只有携带有效 id 才能用空正文前缀展开纯图评论")
+
+    let nested = Node(role: "AXButton", classes: ["comment-reply-expand-btn"],
+                      frame: CGRect(x: 990, y: 756, width: 140, height: 16),
+                      children: [group([Node(role: "AXStaticText", text: "查看展开",
+                                            frame: CGRect(x: 1000, y: 766, width: 30, height: 6)), text("1条回复")])])
+    var withButton = row(b.author, "这段好笑", y: 420, expand: false)
+    let collapse = Node(role: "AXButton", classes: ["comment-reply-expand-btn"], text: "收起已展开回复")
+    let buttonWrapper = Node(classes: ["comment-reply-expand-btn-wrapper"], children: [nested, collapse])
+    withButton.children.append(group([Node(classes: ["replyContainer"], children: [buttonWrapper])]))
+    let changed = try reader.snapshot(panel: panel([withButton], title: splitTitle), viewport: viewport)
+    let button = changed.comments.first?.expandButton
+    try assertCondition(button?.label == "查看展开1条回复" && button?.clickPoint(in: viewport) == CGPoint(x: 1015, y: 769) &&
+                        button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 2)) == CGPoint(x: 1060, y: 762) &&
+                        button?.clickPoint(in: viewport.insetBy(dx: 0, dy: 3)) == nil,
+                        "应拼接嵌套按钮文字、排除收起，优先点文字，裁剪后至少保留 12pt")
+    let withReply = row(b.author, "这段好笑", y: 420, replies: [reply])
+    let loaded = try reader.snapshot(panel: panel([withReply], title: splitTitle), viewport: viewport)
+    var polls = 0
+    try reader.confirm(after: 0, within: 0.6) {
+        polls += 1
+        return (polls == 1 ? snapshot : loaded).expanded(b)
+    }
+    try assertCondition(polls == 2 && changed.expanded(b) && !DouyinCommentsSnapshot(comments: [b, b]).expanded(b),
+                        "首轮未变化必须继续等，同一条评论回复增加或按钮变化才算展开")
 }
 
 private func checkRecommendMediaCardDetection() throws {
@@ -585,6 +642,8 @@ private func runSmokeTestMode() -> Never {
             (["action": "comments_open"], true, "打开评论"),
             (["action": "comments_more"], true, "加载更多评论"),
             (["action": "comments_expand", "id": "c_123"], true, "展开回复"),
+            (["action": "comments_expand", "id": "c_123", "author": "张三", "textPrefix": "", "expandLabel": "展开1条回复"],
+             true, "展开回复"),
             (["action": "comments_expand", "author": "张三", "textPrefix": "正文", "expandLabel": "展开5条回复"], true, "展开回复"),
             (["action": "comments_close"], false, "收起评论"),
             (["action": "comment"], false, "评论模式")

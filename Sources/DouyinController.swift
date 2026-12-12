@@ -104,23 +104,51 @@ enum DouyinCommentSegment: Equatable {
     }
 }
 
+struct DouyinCommentImage: Equatable {
+    let url: String
+    let alt: String
+    let width: Int?
+    let height: Int?
+
+    func toDictionary() -> [String: Any] {
+        ["url": url, "alt": alt, "width": width as Any? ?? NSNull(), "height": height as Any? ?? NSNull()]
+    }
+}
+
+struct CommentExpandButton {
+    let element: AXUIElement?
+    let label: String
+    let frame: CGRect?
+    let textFrames: [CGRect]
+
+    func clickPoint(in viewport: CGRect) -> CGPoint? {
+        guard let visible = frame?.intersection(viewport), visible.width >= 12, visible.height >= 12 else { return nil }
+        for text in textFrames where !text.isEmpty {
+            let center = CGPoint(x: text.midX, y: text.midY)
+            if visible.contains(center) { return center }
+        }
+        return CGPoint(x: visible.midX, y: visible.midY)
+    }
+}
+
 struct DouyinCommentItem {
     let id: String
     let author: String
     let avatarUrl: String?
     let segments: [DouyinCommentSegment]
+    let images: [DouyinCommentImage]
     let text: String
     let meta: String
     let likes: String
     let tags: [String]
-    let expandLabel: String?
+    let expandButton: CommentExpandButton?
     let replies: [DouyinCommentItem]
-    let expandButton: AXUIElement?
+    var expandLabel: String? { expandButton?.label }
 
     func toDictionary() -> [String: Any] {
         [
             "id": id, "author": author, "avatarUrl": avatarUrl as Any? ?? NSNull(),
-            "segments": segments.map { $0.toDictionary() }, "text": text,
+            "segments": segments.map { $0.toDictionary() }, "images": images.map { $0.toDictionary() }, "text": text,
             "meta": meta, "likes": likes, "tags": tags,
             "expandLabel": expandLabel as Any? ?? NSNull(), "replies": replies.map { $0.toDictionary() }
         ]
@@ -132,6 +160,12 @@ struct DouyinCommentsSnapshot {
     var totalText: String?
     var comments: [DouyinCommentItem] = []
     var error: String?
+
+    func expanded(_ target: DouyinCommentItem) -> Bool {
+        let matches = comments.filter { $0.id == target.id }
+        guard matches.count == 1, let match = matches.first else { return false }
+        return match.replies.count > target.replies.count || match.expandLabel != target.expandLabel
+    }
 
     func toDictionary() -> [String: Any] {
         ["open": open, "totalText": totalText as Any? ?? NSNull(),
@@ -1644,16 +1678,23 @@ final class DouyinController {
         return true
     }
 
-    private func postMouseClick(at point: CGPoint, pid: pid_t) -> Bool {
+    private func postMouseClick(at point: CGPoint, app: NSRunningApplication) -> Bool {
+        dispatchPrecondition(condition: .onQueue(actionQueue))
         guard let source = CGEventSource(stateID: .hidSystemState),
               let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left),
+              app.isActive, CGWarpMouseCursorPosition(point) == .success else {
             return false
         }
-        move.postToPid(pid)
-        down.postToPid(pid)
-        up.postToPid(pid)
+        down.setIntegerValueField(.mouseEventClickState, value: 1)
+        up.setIntegerValueField(.mouseEventClickState, value: 1)
+        move.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.015)
+        guard app.isActive else { return false }
+        down.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.020)
+        up.post(tap: .cghidEventTap)
         return true
     }
 
@@ -2004,7 +2045,7 @@ struct CommentSelector {
         id = field("id")
         if payload["id"] != nil && (id ?? "").isEmpty { return nil }
         if id == nil || ["author", "textPrefix", "expandLabel"].contains(where: { payload[$0] != nil }) {
-            guard let author = field("author"), !author.isEmpty, let prefix = field("textPrefix"), !prefix.isEmpty,
+            guard let author = field("author"), !author.isEmpty, let prefix = field("textPrefix"), id != nil || !prefix.isEmpty,
                   let label = field("expandLabel"), !label.isEmpty else { return nil }
             details = (author, prefix, label)
         } else {
@@ -2012,12 +2053,17 @@ struct CommentSelector {
         }
     }
 
+    private func matchesDetails(_ item: DouyinCommentItem) -> Bool {
+        guard let details else { return true }
+        return item.author == details.author && item.text.hasPrefix(details.prefix) && item.expandLabel == details.label
+    }
+
+    func matchesIdentity(_ item: DouyinCommentItem) -> Bool {
+        id.map { item.id == $0 } ?? matchesDetails(item)
+    }
+
     func unique(in items: [DouyinCommentItem]) -> DouyinCommentItem? {
-        func matchesDetails(_ item: DouyinCommentItem) -> Bool {
-            guard let details else { return true }
-            return item.author == details.author && item.text.hasPrefix(details.prefix) && item.expandLabel == details.label
-        }
-        let matches = items.filter { item in id.map { item.id == $0 } ?? matchesDetails(item) }
+        let matches = items.filter(matchesIdentity)
         guard matches.count == 1, let item = matches.first, item.expandLabel != nil, matchesDetails(item) else { return nil }
         return item
     }
@@ -2027,21 +2073,47 @@ final class CommentReader {
     let deadline: DispatchTime
     // The caller can hit the deadline while the worker is still inside an AX read.
     let deadlineFailure = OSAllocatedUnfairLock(initialState: CommentFailure.timeout)
+    private var readDeadline: DispatchTime
+    private let limit: Int
     private var remaining: Int
 
     init(deadline: DispatchTime, limit: Int = 4000) {
         self.deadline = deadline
+        self.readDeadline = deadline
+        self.limit = limit
         self.remaining = limit
     }
 
     var secondsLeft: Double {
-        deadline.secondsRemaining
+        readDeadline.secondsRemaining
     }
 
     func prepare(_ element: AXUIElement) throws {
-        guard deadline.prepareAX(element, cap: 0.10) else {
+        guard readDeadline.prepareAX(element, cap: 0.10) else {
             throw secondsLeft > 0 ? CommentFailure.unknown : CommentFailure.timeout
         }
+    }
+
+    // Retry only reads. A short AXPress confirmation must leave time for a verified click.
+    func confirm(after initialDelay: TimeInterval, within interval: TimeInterval? = nil,
+                 until ready: () throws -> Bool) throws {
+        deadlineFailure.withLock { $0 = .unconfirmed }
+        if let interval { readDeadline = min(deadline, .now() + interval) }
+        defer { readDeadline = deadline }
+        var delay = initialDelay
+        while secondsLeft > 0 {
+            Thread.sleep(forTimeInterval: max(0, min(delay, secondsLeft)))
+            guard secondsLeft > 0 else { break }
+            delay = 0.10
+            do {
+                if try ready() { return }
+            } catch CommentFailure.unknown {
+                continue
+            } catch CommentFailure.timeout {
+                break
+            }
+        }
+        throw CommentFailure.unconfirmed
     }
 
     func values(_ names: [String], of element: AXUIElement) throws -> [Any] {
@@ -2108,6 +2180,8 @@ final class CommentReader {
     }
 
     func locate(in window: CommentNode) -> CommentPanel {
+        // A new panel traversal gets a fresh node budget, but never a new request deadline.
+        remaining = limit
         guard let bounds = window.frame, bounds.width >= 120, bounds.height >= 120 else { return .indeterminate }
         var queue = window.children.map { (node: $0, inPage: false) }
         var index = 0
@@ -2143,13 +2217,13 @@ final class CommentReader {
     }
 
     // A section owns its descendants up to the next structural boundary, e.g. a tag or the list.
-    private func section(_ root: CommentNode, stopAt boundary: String? = nil) throws -> [CommentNode] {
+    private func section(_ root: CommentNode, stopAt boundary: (CommentNode) -> Bool = { _ in false }) throws -> [CommentNode] {
         var result: [CommentNode] = []
         var stack = [root]
         while let node = stack.popLast() {
             if node.domID.hasPrefix("tooltip_") || node.text.trimmingCharacters(in: .whitespacesAndNewlines) == "..." { continue }
             result.append(node)
-            if let boundary, node.matches(boundary) { continue }
+            if boundary(node) { continue }
             if node.role == "AXStaticText" || node.role == "AXImage" { continue }
             stack.append(contentsOf: try node.children.reversed().map(read))
         }
@@ -2160,46 +2234,115 @@ final class CommentReader {
         nodes.filter { $0.role == "AXStaticText" }.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func snapshot(panel: CommentNode, viewport: CGRect) throws -> DouyinCommentsSnapshot {
-        let header = try section(panel, stopAt: "comment-mainContent")
+    private func body(in blocks: ArraySlice<CommentNode>) throws -> (segments: [DouyinCommentSegment], images: [DouyinCommentImage]) {
+        func dimension(_ value: CGFloat?) -> Int? {
+            guard let value, let size = Int(exactly: value.rounded()), size > 0 else { return nil }
+            return size
+        }
+
+        var segments: [DouyinCommentSegment] = []
+        var images: [DouyinCommentImage] = []
+        var imageURLs = Set<String>()
+        for block in blocks {
+            let leaves = try section(block)
+            let hasText = leaves.contains { $0.role == "AXStaticText" }
+            for leaf in leaves {
+                if leaf.role == "AXStaticText" {
+                    segments.append(.text(leaf.text))
+                    continue
+                }
+                guard leaf.role == "AXImage" else { continue }
+                let label = leaf.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let alt = label.isEmpty ? "[图片]" : label
+                guard let url = leaf.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https", parsed.host?.isEmpty == false else {
+                    segments.append(.text(alt))
+                    continue
+                }
+                let large = leaf.frame.map { $0.width >= 38 || $0.height >= 38 } ?? false
+                let namedEmoji = alt != "[图片]" && alt.wholeMatch(of: #/\[[^\[\]]+\]/#) != nil
+                if large || (!hasText && !namedEmoji) {
+                    guard imageURLs.insert(url).inserted else { continue }
+                    images.append(DouyinCommentImage(url: url, alt: alt, width: dimension(leaf.frame?.width),
+                                                     height: dimension(leaf.frame?.height)))
+                } else {
+                    segments.append(.emoji(alt: alt, url: url))
+                }
+            }
+        }
+        return (segments, images)
+    }
+
+    func expandButton(_ node: CommentNode) throws -> CommentExpandButton? {
+        guard node.role == "AXButton", node.matches("comment-reply-expand-btn") else { return nil }
+        let words = try section(node).filter { $0.role == "AXStaticText" }
+        let title = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.isEmpty ? staticText(words) : title
+        guard label.contains("展开"), !label.contains("收起") else { return nil }
+        return CommentExpandButton(element: node.element, label: label, frame: node.frame, textFrames: words.compactMap(\.frame))
+    }
+
+    func snapshot(panel: CommentNode, viewport: CGRect, seeking selector: CommentSelector? = nil) throws -> DouyinCommentsSnapshot {
+        let header = try section(panel, stopAt: { $0.matches("comment-mainContent") })
         let title = staticText(header).replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
         let count = title.firstMatch(of: #/全部评论[（(]?([\d.]+[万千wWkK]?\+?)|([\d.]+[万千wWkK]?\+?)条评论/#)
         let total = (count?.1 ?? count?.2).map(String.init)
         guard let list = header.first(where: { $0.matches("comment-mainContent") }) else {
             return DouyinCommentsSnapshot(open: true, totalText: total)
         }
-        let comments = try rows(in: list, viewport: viewport, parentID: nil)
+        let comments = try rows(in: list, viewport: viewport, parentID: nil, seeking: selector)
         return DouyinCommentsSnapshot(open: true, totalText: total, comments: comments)
     }
 
-    private func rows(in list: CommentNode, viewport: CGRect, parentID: String?) throws -> [DouyinCommentItem] {
+    private func rows(in list: CommentNode, viewport: CGRect, parentID: String?,
+                      seeking selector: CommentSelector? = nil) throws -> [DouyinCommentItem] {
         var rows = try list.children.map(read)
         if rows.count == 1, let wrapper = rows.first, wrapper.role == "AXList" || wrapper.classes.contains("comment-list") {
             rows = try wrapper.children.map(read)
         }
         let ordered = rows.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }
             .sorted { ($0.frame?.minY ?? .infinity) < ($1.frame?.minY ?? .infinity) }
-        let visible = ordered.filter { $0.frame?.intersection(viewport).isEmpty == false }
-        var items = try visible.compactMap { try parseRow($0, viewport: viewport, parentID: parentID) }
+        let visible = ordered.indices.filter { ordered[$0].frame?.intersection(viewport).isEmpty == false }
+        var items = try visible.compactMap { try parseRow(ordered[$0], viewport: viewport, parentID: parentID) }
 
         // Spend only the remaining budget on the neighbours. Return them in document order.
-        let before = ordered.last { ($0.frame?.maxY ?? .infinity) <= viewport.minY }
-        let after = ordered.first { ($0.frame?.minY ?? .infinity) >= viewport.maxY }
+        let before = ordered.lastIndex { ($0.frame?.maxY ?? .infinity) <= viewport.minY }
+        let after = ordered.firstIndex { ($0.frame?.minY ?? .infinity) >= viewport.maxY }
+        var scanned = Set(visible)
         if remaining > 64, secondsLeft > 0.12, let after,
-           let item = try? parseRow(after, viewport: viewport, parentID: parentID) { items.append(item) }
+           let item = try? parseRow(ordered[after], viewport: viewport, parentID: parentID) {
+            items.append(item)
+            scanned.insert(after)
+        }
         if remaining > 64, secondsLeft > 0.12, let before,
-           let item = try? parseRow(before, viewport: viewport, parentID: parentID) { items.insert(item, at: 0) }
+           let item = try? parseRow(ordered[before], viewport: viewport, parentID: parentID) {
+            items.insert(item, at: 0)
+            scanned.insert(before)
+        }
+
+        // The phone keeps earlier comments even after the Mac scrolls past them.
+        if let selector, !items.contains(where: selector.matchesIdentity) {
+            for index in ordered.indices where !scanned.contains(index) {
+                let row = ordered[index]
+                guard let item = try parseRow(row, viewport: viewport, parentID: parentID, seeking: selector),
+                      selector.matchesIdentity(item) else { continue }
+                if let frame = row.frame, frame.maxY <= viewport.minY { items.insert(item, at: 0) }
+                else { items.append(item) }
+            }
+        }
         return items
     }
 
-    private func parseRow(_ row: CommentNode, viewport: CGRect, parentID: String?) throws -> DouyinCommentItem? {
+    private func parseRow(_ row: CommentNode, viewport: CGRect, parentID: String?,
+                          seeking selector: CommentSelector? = nil) throws -> DouyinCommentItem? {
         let parts = try row.children.map(read)
         guard parts.count >= 2 else { return nil }
         let avatar = try section(parts[0])
         let content = try parts[1].children.map(read)
         guard content.count >= 4 else { return nil }
 
-        let name = try section(content[0], stopAt: "comment-item-tag")
+        let name = try section(content[0], stopAt: { $0.matches("comment-item-tag") })
         guard let link = name.first(where: { $0.role == "AXLink" }) else { return nil }
         let tags = try name.filter { $0.matches("comment-item-tag") }.map { tag in
             let value = staticText(try section(tag))
@@ -2214,45 +2357,40 @@ final class CommentReader {
         else if let bareName, description == bareName + tags.joined() { author = bareName }
         else { author = description }
         guard !author.isEmpty else { return nil }
+        if let requested = selector?.details?.author, requested != author { return nil }
 
-        var segments: [DouyinCommentSegment] = []
-        for block in content.dropFirst().dropLast(2) {
-            for leaf in try section(block) {
-                switch leaf.role {
-                case "AXStaticText": segments.append(.text(leaf.text))
-                case "AXImage":
-                    let alt = leaf.text.isEmpty ? "[图片]" : leaf.text
-                    if let url = leaf.url, !url.isEmpty { segments.append(.emoji(alt: alt, url: url)) }
-                    else { segments.append(.text(alt)) }
-                default: break
-                }
-            }
-        }
+        let (segments, images) = try body(in: content.dropFirst().dropLast(2))
         let text = segments.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty || !images.isEmpty else { return nil }
+        var keyParts = [parentID, author, text].compactMap { $0 }
+        if text.isEmpty { keyParts.append(contentsOf: images.map(\.url)) }
+        let key = keyParts.joined(separator: "\u{1f}")
+        let hash = key.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+        let id = String(format: "c_%016llx", hash)
+        if let requested = selector?.id, requested != id { return nil }
+
         let meta = staticText(try section(content[content.count - 2]))
         let footer = try section(content[content.count - 1])
         let likes = footer.map(\.text).first { $0.wholeMatch(of: #/[1-9]\d*(?:\.\d+)?[万千wWkK]?\+?/#) != nil } ?? ""
-        let key = [parentID, author, text].compactMap { $0 }.joined(separator: "\u{1f}")
-        let hash = key.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
-        let id = String(format: "c_%016llx", hash)
-
-        let controls = parts.dropFirst(2)
-        let buttons = controls.filter { $0.role == "AXButton" && $0.matches("comment-reply-expand-btn") && $0.text.hasPrefix("展开") }
-        let button = parentID == nil && buttons.count == 1 ? buttons.first : nil
+        var button: CommentExpandButton?
         var replies: [DouyinCommentItem] = []
-        if parentID == nil, let container = controls.first(where: { $0.matches("replyContainer") }) {
-            replies = try rows(in: container, viewport: viewport, parentID: id)
+        if parentID == nil {
+            let controls = try parts.dropFirst(2).flatMap { try section($0, stopAt: { $0.role == "AXButton" }) }
+            let buttons = try controls.compactMap(expandButton)
+            if buttons.count == 1 { button = buttons.first }
+            if let container = controls.first(where: { $0.matches("replyContainer") }) {
+                replies = try rows(in: container, viewport: viewport, parentID: id)
+            }
         }
         return DouyinCommentItem(id: id, author: author, avatarUrl: avatar.first { $0.role == "AXImage" }?.url,
-                                 segments: segments, text: text, meta: meta, likes: likes, tags: tags,
-                                 expandLabel: button?.text, replies: replies, expandButton: button?.element)
+                                 segments: segments, images: images, text: text, meta: meta, likes: likes, tags: tags,
+                                 expandButton: button, replies: replies)
     }
 }
 
 extension DouyinController {
     func commentsSnapshot(_ action: CommentAction? = nil, payload: [String: Any] = [:]) -> DouyinCommentsSnapshot {
-        let selector = CommentSelector(payload)
+        let selector = action == .expand ? CommentSelector(payload) : nil
         if action == .expand && selector == nil {
             return DouyinCommentsSnapshot(error: "展开回复需要有效的 id，或完整的作者、正文开头和按钮文字")
         }
@@ -2261,7 +2399,7 @@ extension DouyinController {
         guard let app = douyinRunningApp() else { return DouyinCommentsSnapshot(error: "抖音未运行，请先点「一键开刷」") }
 
         // Include queueing, AX calls and confirmation in one request deadline.
-        let reader = CommentReader(deadline: .now() + 2.6)
+        let reader = CommentReader(deadline: .now() + (action == .expand ? 4.2 : 2.6))
         var result = DouyinCommentsSnapshot()
         let work = DispatchWorkItem {
             do { try self.performCommentAction(action, app: app, reader: reader, selector: selector, result: &result) }
@@ -2310,27 +2448,7 @@ extension DouyinController {
             }
         }
 
-        // Only retry reads. During a re-render an unknown panel is neither open nor closed.
-        func confirm(after initialDelay: Double, until ready: (Panel?) throws -> Bool) throws {
-            reader.deadlineFailure.withLock { $0 = .unconfirmed }
-            var delay = initialDelay
-            while true {
-                let remaining = reader.secondsLeft
-                guard remaining > 0 else { break }
-                Thread.sleep(forTimeInterval: min(delay, remaining))
-                delay = 0.10
-                do {
-                    if try ready(locate()) { return }
-                } catch CommentFailure.unknown {
-                    continue
-                } catch CommentFailure.timeout {
-                    break
-                }
-            }
-            throw CommentFailure.unconfirmed
-        }
-
-        func send(hit: (CGPoint, AXUIElement)? = nil, _ post: () -> Bool) throws {
+        func send<T>(hit: (CGPoint, AXUIElement)? = nil, _ post: () throws -> T) throws -> T {
             let main = try window()
             if let (point, target) = hit {
                 guard main.frame?.contains(point) == true else { throw CommentFailure.changed }
@@ -2338,86 +2456,134 @@ extension DouyinController {
             }
             // A busy queue must never turn a verified position into a delayed click.
             let freshUntil = min(reader.deadline, .now() + .milliseconds(60))
-            try actionQueue.sync {
+            return try actionQueue.sync {
                 guard DispatchTime.now() < freshUntil, app.isActive else { throw CommentFailure.changed }
                 releaseSpeedHoldIfNeededLocked()
-                guard post() else { throw CommentFailure.input }
+                return try post()
             }
-        }
-
-        func readComments(_ panel: Panel) throws -> Bool {
-            result = try reader.snapshot(panel: panel.node, viewport: panel.viewport)
-            return action != .open || !result.comments.isEmpty || result.totalText == "0"
         }
 
         let panel = try locate()
         if action == .open || action == .close {
             let wantOpen = action == .open
-            if (panel != nil) != wantOpen {
+            let toggle = (panel != nil) != wantOpen
+            if toggle {
                 try send {
                     let down = postKeyboardEvent(keyCode: 7, keyDown: true, flags: [])
-                    return postKeyboardEvent(keyCode: 7, keyDown: false, flags: []) && down
+                    guard postKeyboardEvent(keyCode: 7, keyDown: false, flags: []) && down else { throw CommentFailure.input }
                 }
-                try confirm(after: 0.10) { next in
-                    guard let next else { return !wantOpen }
-                    guard wantOpen else { return false }
-                    return try readComments(next)
-                }
+            }
+            if !wantOpen {
+                if toggle { try reader.confirm(after: 0.10) { try locate() == nil } }
                 return
             }
+            func loaded(_ next: Panel?) throws -> Bool {
+                guard let next else { return false }
+                result = try reader.snapshot(panel: next.node, viewport: next.viewport)
+                return !result.comments.isEmpty || result.totalText == "0"
+            }
+            if try !loaded(panel) {
+                try reader.confirm(after: 0.10) { try loaded(locate()) }
+            }
+            return
         }
         guard var current = panel else {
             if action == .more || action == .expand { throw CommentFailure.changed }
             return
         }
         result.open = true
-        func refresh(_ next: Panel?) throws -> Bool {
-            guard let next else { throw CommentFailure.changed }
+        func refresh(seeking target: CommentSelector? = nil) throws {
+            guard let next = try locate() else { throw CommentFailure.changed }
             current = next
-            return try readComments(next)
+            result = try reader.snapshot(panel: next.node, viewport: next.viewport, seeking: target)
         }
 
-        if action == .more {
+        func scroll(_ delta: Int32) throws {
             let point = CGPoint(x: current.viewport.midX, y: current.viewport.midY)
             guard let element = current.node.element else { throw CommentFailure.unknown }
             try send(hit: (point, element)) {
-                guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
-                return postPixelScroll(deltaY: 600, at: point, source: source)
+                guard let source = CGEventSource(stateID: .hidSystemState),
+                      postPixelScroll(deltaY: delta, at: point, source: source) else { throw CommentFailure.input }
             }
-            try confirm(after: 0.30, until: refresh)
+        }
+        if action == .more {
+            try scroll(600)
+            try reader.confirm(after: 0.30) {
+                try refresh()
+                return true
+            }
             return
         }
 
-        if try !readComments(current) {
-            try confirm(after: 0.12, until: refresh)
-        }
+        result = try reader.snapshot(panel: current.node, viewport: current.viewport, seeking: selector)
         guard action == .expand, let selector else { return }
-        guard let target = selector.unique(in: result.comments), let button = target.expandButton else {
-            throw CommentFailure.target
-        }
-        for click in [false, true] {
-            guard let item = selector.unique(in: result.comments), item.id == target.id,
-                  let liveButton = item.expandButton, CFEqual(liveButton, button) else { throw CommentFailure.target }
+        guard let selected = selector.unique(in: result.comments) else { throw CommentFailure.target }
+
+        // Electron can replace the AX element while scrolling. Re-bind by comment and label before each input.
+        typealias LiveButton = (item: DouyinCommentItem, element: AXUIElement, frame: CGRect?, point: CGPoint?)
+        func liveButton() throws -> LiveButton {
+            guard let item = selector.unique(in: result.comments), item.id == selected.id,
+                  item.expandLabel == selected.expandLabel, let element = item.expandButton?.element else {
+                throw CommentFailure.target
+            }
             let freshPanel = try reader.read(current.node)
-            let live = try reader.read(CommentNode(element: liveButton))
-            guard live.role == "AXButton", live.matches("comment-reply-expand-btn"), live.text == item.expandLabel,
-                  let frame = live.frame, let bounds = freshPanel.frame,
-                  bounds.intersection(current.viewport).contains(frame), !frame.isEmpty else { throw CommentFailure.changed }
-            if click {
-                let point = CGPoint(x: frame.midX, y: frame.midY)
-                try send(hit: (point, liveButton)) { postMouseClick(at: point, pid: pid) }
-            } else {
-                try reader.prepare(liveButton)
-                try send {
-                    _ = AXUIElementPerformAction(liveButton, kAXPressAction as CFString)
-                    return true
+            guard let bounds = freshPanel.frame,
+                  let button = try reader.expandButton(reader.read(CommentNode(element: element))),
+                  button.label == item.expandLabel else {
+                throw CommentFailure.changed
+            }
+            return (item, element, button.frame, button.clickPoint(in: bounds.intersection(current.viewport)))
+        }
+        func perform(_ action: String, on element: AXUIElement) throws -> AXError {
+            try reader.prepare(element)
+            return try send { AXUIElementPerformAction(element, action as CFString) }
+        }
+
+        var live = try liveButton()
+        if live.point == nil, try perform("AXScrollToVisible", on: live.element) == .success {
+            Thread.sleep(forTimeInterval: 0.12)
+            try refresh(seeking: selector)
+            live = try liveButton()
+        }
+        // Pixel scroll is capped at 2,000 per event. Continue only while closing a longer gap.
+        while live.point == nil {
+            guard let frame = live.frame, !frame.isEmpty else { throw CommentFailure.changed }
+            let delta = (frame.midY - current.viewport.midY).rounded()
+            guard delta.isFinite, delta != 0 else { throw CommentFailure.changed }
+            let step = max(-2000, min(2000, delta))
+            try scroll(Int32(step))
+            Thread.sleep(forTimeInterval: 0.20)
+            try refresh(seeking: selector)
+            live = try liveButton()
+            if live.point == nil {
+                guard step != delta, let next = live.frame, abs(next.midY - current.viewport.midY) < abs(delta) else {
+                    throw CommentFailure.changed
                 }
             }
-            try confirm(after: 0.35, until: refresh)
-            let updated = result.comments.filter { $0.id == target.id }
-            guard updated.count == 1, let match = updated.first else { throw CommentFailure.target }
-            if match.replies.count > target.replies.count || match.expandLabel != target.expandLabel { return }
         }
-        throw CommentFailure.unconfirmed
+
+        // Scrolling can expose already-loaded replies. Compare against the row just before pressing.
+        let target = live.item
+        func expanded() throws -> Bool {
+            try refresh()
+            return result.expanded(target)
+        }
+        if try perform(kAXPressAction, on: live.element) == .success {
+            do {
+                try reader.confirm(after: 0.15, within: 1.2, until: expanded)
+                return
+            } catch CommentFailure.unconfirmed {
+                guard reader.secondsLeft > 0 else { throw CommentFailure.unconfirmed }
+            }
+        }
+
+        // A late AXPress result must not turn a fallback click into a second expansion.
+        if try expanded() { return }
+        let fallback = try liveButton()
+        guard let point = fallback.point else { throw CommentFailure.changed }
+        try send(hit: (point, fallback.element)) {
+            guard reader.secondsLeft > 0.035, postMouseClick(at: point, app: app) else { throw CommentFailure.input }
+        }
+        try reader.confirm(after: 0.15, until: expanded)
     }
 }

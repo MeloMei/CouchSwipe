@@ -436,6 +436,23 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .c-likes svg{width:1.15em;height:1.15em}
 .c-body{margin-top:5px;font-size:var(--fs);line-height:1.58;color:var(--ink);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-wrap}
 .c-body img{display:inline-block;width:1.3em;height:1.3em;margin:0 .04em;vertical-align:-.3em;object-fit:contain}
+/* Attached photos and stickers sit under the text at a size you can read from bed; the box is sized before load so rows never jump. */
+.c-media{margin-top:10px}
+.c-head + .c-media{margin-top:8px}
+.c-media.grid{display:grid;gap:8px}
+.c-media.two{grid-template-columns:repeat(2,1fr);max-width:min(248px,100%)}
+.c-media.three{grid-template-columns:repeat(3,1fr);max-width:min(312px,100%)}
+.c-img-btn{position:relative;display:block;padding:0;border-radius:12px;overflow:hidden;background:var(--chip);transition:transform .15s var(--ease)}
+.c-img-btn::before,.c-img-btn::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none}
+.c-img-btn::before{box-shadow:inset 0 0 0 1px var(--edge)}
+.c-img-btn::after{background:var(--ink);opacity:0;transition:opacity .12s}
+.c-img-btn img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.c-img-btn.loaded img{opacity:1}
+.c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:88px;min-height:64px}
+.c-media.grid .c-img-btn{aspect-ratio:1;border-radius:10px}
+.c-img-btn.failed{display:grid;place-items:center;cursor:default}
+.c-media.one .c-img-btn.failed{display:inline-grid;min-width:0;min-height:0;height:40px;padding:0 14px}
+.c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--ink-3);text-align:center}
 .c-meta{margin-top:7px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
 .c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--chip-2)}
 .c-replies.enter{animation:fadeIn .24s var(--ease) both}
@@ -476,11 +493,38 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 #cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
+/* ── photo viewer: always dark so the picture carries the light, whatever the theme ── */
+#photoLightbox{
+  --lb-bg:rgba(12,12,14,.97);--lb-ink:#F2F1EE;--lb-ink-2:rgba(242,241,238,.68);--lb-chip:rgba(255,255,255,.12);
+  --sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
+  position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;opacity:0;color:var(--lb-ink);
+  transition:opacity .2s var(--ease),visibility 0s .2s}
+#photoLightbox.open{visibility:visible;pointer-events:auto;opacity:1;transition:opacity .22s var(--ease),visibility 0s}
+.lb-scrim{position:absolute;inset:0;background:var(--lb-bg)}
+.lb-stage{position:absolute;top:calc(var(--sa-t) + 68px);bottom:calc(var(--sa-b) + 68px);left:calc(var(--sa-l) + 12px);right:calc(var(--sa-r) + 12px);
+  display:flex;align-items:center;justify-content:center;pointer-events:none}
+#photoLightbox.multi .lb-stage{bottom:calc(var(--sa-b) + 84px)}
+.lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;pointer-events:auto;
+  transform:scale(.96);transition:transform .26s var(--ease),opacity .18s var(--ease)}
+#photoLightbox.open .lb-stage img{transform:none}
+.lb-stage.loading img{opacity:0;transition-duration:.26s,.1s}
+.lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
+.lb-stage.loading .lb-spin{opacity:1}
+.lb-fail{font-size:15px;color:var(--lb-ink-2)}
+.lb-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--lb-chip);color:var(--lb-ink);transition:transform .15s var(--ease),opacity .15s}
+.lb-btn svg{width:20px;height:20px}
+.lb-btn:disabled{opacity:.3;cursor:default}
+.lb-btn.press{transform:scale(.94)}
+.lb-close{position:absolute;top:calc(var(--sa-t) + 14px);right:calc(var(--sa-r) + 14px)}
+.lb-nav{position:absolute;left:0;right:0;bottom:calc(var(--sa-b) + 18px);display:flex;align-items:center;justify-content:center;gap:22px}
+.lb-count{min-width:52px;text-align:center;font:600 15px/1 var(--round);color:var(--lb-ink-2);letter-spacing:.04em}
+
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote{transition-property:opacity!important}
+  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote,.c-img-btn,.lb-btn,.lb-stage img{transition-property:opacity!important}
   #cmtNote{transform:translate3d(-50%,0,0)}
+  .lb-stage img{transform:none!important}
   .cmt.enter,.c-replies.enter,.rd-in{animation:fadeIn .15s ease both!important}
   .rd-skeleton,#cmtRefresh.busy svg,.spin{animation:none!important}
   .panel{transform:none!important;opacity:0}
@@ -715,6 +759,27 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   </div>
 </section>
 
+<section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
+  <div class="lb-scrim" data-cmd="photo-close"></div>
+  <div id="lbStage" class="lb-stage">
+    <img id="lbImg" alt="" decoding="async" referrerpolicy="no-referrer" draggable="false">
+    <i class="spin lb-spin" aria-hidden="true"></i>
+    <p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+  </div>
+  <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+  </button>
+  <div id="lbNav" class="lb-nav" hidden>
+    <button id="lbPrev" class="lb-btn" type="button" data-cmd="photo-prev" aria-label="上一张">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>
+    </button>
+    <span id="lbCount" class="lb-count" aria-live="polite"></span>
+    <button id="lbNext" class="lb-btn" type="button" data-cmd="photo-next" aria-label="下一张">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>
+    </button>
+  </div>
+</section>
+
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
   <div class="pair-card">
     <div class="badge">
@@ -809,6 +874,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     commentSheet: $('commentSheet'), cmtCount: $('cmtCount'), cmtSmaller: $('cmtSmaller'), cmtLarger: $('cmtLarger'), cmtRefresh: $('cmtRefresh'),
     cmtScroll: $('cmtScroll'), cmtSkeleton: $('cmtSkeleton'), cmtState: $('cmtState'), cmtStateTitle: $('cmtStateTitle'), cmtStateText: $('cmtStateText'),
     cmtLegacy: $('cmtLegacy'), cmtFeed: $('cmtFeed'), cmtFoot: $('cmtFoot'), cmtMore: $('cmtMore'), cmtNote: $('cmtNote'), cmtLive: $('cmtLive'),
+    photoLightbox: $('photoLightbox'), lbStage: $('lbStage'), lbImg: $('lbImg'), lbFail: $('lbFail'), lbClose: $('lbClose'),
+    lbNav: $('lbNav'), lbPrev: $('lbPrev'), lbNext: $('lbNext'), lbCount: $('lbCount'),
     sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
     customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
     sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
@@ -1690,25 +1757,138 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   // Every close path (button, scrim, dock, Android back, popstate) funnels through here.
   function hideSheets() {
     const readerWasOpen = els.commentSheet.classList.contains('open');
+    hidePhoto();
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
     resetSleepNowConfirm();
     endDialDrag(true);
     if (readerWasOpen) onReaderHidden();
   }
+  // In a browser tab the sheet and the photo viewer each own one history entry.
+  const historyDepth = () => (nativeBridge() || !history.state ? 0 : history.state.photo ? 2 : history.state.sheet ? 1 : 0);
   function closeSheets() {
     if (!openSheetEl()) return;
+    const depth = historyDepth();
     hideSheets();
-    if (!nativeBridge() && history.state && history.state.sheet) history.back();
+    if (depth) history.go(-depth);
   }
-  // Android back gesture closes the sheet instead of leaving the remote.
-  window.addEventListener('popstate', hideSheets);
+  // Android back gesture peels one layer at a time: the photo first, then the sheet, never the remote itself.
+  window.addEventListener('popstate', () => {
+    if (lightbox.open) { closePhoto(true); return; }
+    if (history.state && history.state.sheet) return;
+    hideSheets();
+  });
+
+  /* ── photo viewer ── */
+
+  const lightbox = { open: false, images: [], index: 0, url: '', returnFocus: null, swipe: null, swipedAt: 0 };
+
+  function renderPhoto() {
+    const { images, index } = lightbox;
+    const image = images[index];
+    const url = image.url;
+    const multi = images.length > 1;
+    lightbox.url = url;
+    els.photoLightbox.classList.toggle('multi', multi);
+    els.lbNav.hidden = !multi;
+    els.lbCount.textContent = `${index + 1} / ${images.length}`;
+    els.lbPrev.disabled = index === 0;
+    els.lbNext.disabled = index === images.length - 1;
+    const failed = failedImages.has(url);
+    els.lbFail.hidden = !failed;
+    els.lbImg.hidden = failed;
+    els.lbStage.classList.toggle('loading', !failed && !loadedImages.has(url));
+    if (failed) { els.lbImg.removeAttribute('src'); return; }
+    els.lbImg.alt = image.alt;
+    els.lbImg.onload = () => {
+      if (lightbox.url !== url) return;
+      loadedImages.add(url);
+      els.lbStage.classList.remove('loading');
+    };
+    els.lbImg.onerror = () => {
+      if (lightbox.url !== url) return;
+      failedImages.add(url);
+      renderPhoto();
+    };
+    els.lbImg.src = url;
+  }
+
+  function openPhoto(btn) {
+    const item = findComment(btn.dataset.id);
+    if (!item || !item.images.length) return;
+    if (!lightbox.open && !nativeBridge() && history.state && history.state.sheet) history.pushState({ sheet: true, photo: true }, '');
+    lightbox.images = item.images;
+    lightbox.index = clamp(Number(btn.dataset.index) || 0, 0, item.images.length - 1);
+    lightbox.returnFocus = btn;
+    renderPhoto();
+    if (!lightbox.open) {
+      lightbox.open = true;
+      els.photoLightbox.classList.add('open');
+      els.photoLightbox.setAttribute('aria-hidden', 'false');
+      els.lbClose.focus({ preventScroll: true });
+    }
+    haptic('tick');
+  }
+
+  // Silent teardown shared by every close path; closePhoto adds the feel and the history bookkeeping.
+  function hidePhoto() {
+    if (!lightbox.open) return;
+    lightbox.open = false;
+    lightbox.swipe = null;
+    lightbox.url = '';
+    els.photoLightbox.classList.remove('open');
+    els.photoLightbox.setAttribute('aria-hidden', 'true');
+    const back = lightbox.returnFocus;
+    lightbox.returnFocus = null;
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+  }
+
+  function closePhoto(fromHistory) {
+    if (!lightbox.open) return false;
+    hidePhoto();
+    haptic('tick');
+    if (!fromHistory && !nativeBridge() && history.state && history.state.photo) history.back();
+    return true;
+  }
+
+  function stepPhoto(direction) {
+    const next = clamp(lightbox.index + direction, 0, lightbox.images.length - 1);
+    if (!lightbox.open || next === lightbox.index) return;
+    lightbox.index = next;
+    renderPhoto();
+    haptic('detent');
+  }
+
+  // A drag past the tap slop is never a tap, so it can page but cannot close.
+  els.photoLightbox.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.target.closest('button')) return;
+    lightbox.swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  els.photoLightbox.addEventListener('pointerup', (e) => {
+    const swipe = lightbox.swipe;
+    lightbox.swipe = null;
+    if (!swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (Math.hypot(dx, dy) <= TAP_SLOP) return;
+    lightbox.swipedAt = performance.now();
+    if (Math.abs(dx) >= SWIPE_H_PX && Math.abs(dx) > Math.abs(dy) * 1.4) stepPhoto(dx < 0 ? 1 : -1);
+  });
+  els.photoLightbox.addEventListener('pointercancel', () => { lightbox.swipe = null; });
+  document.addEventListener('keydown', (e) => {
+    if (!lightbox.open) return;
+    if (e.key === 'Escape') closePhoto(false);
+    else if (e.key === 'ArrowLeft') stepPhoto(-1);
+    else if (e.key === 'ArrowRight') stepPhoto(1);
+    else return;
+    e.preventDefault();
+  });
 
   /* ── comment reader ── */
 
   const READER_SIZE_KEY = 'couchswipe_comment_size';
   const READER_SIZES = ['s', 'm', 'l'];
   const READER_SIZE_LABEL = { s: '标准字号', m: '大字', l: '特大字' };
-  // Opening waits up to ~2s for the big-screen panel, then walks the accessibility tree.
+  // Opening waits up to ~2s for the big-screen panel, then walks the accessibility tree;
+  // expanding replies waits up to ~4.2s on the Mac. One budget covers every comment action, with room for the round trip.
   const COMMENTS_TIMEOUT_MS = 6000;
   const MORE_GAP_MS = 900;
   const MORE_STALL_LIMIT = 2;
@@ -1736,6 +1916,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
   const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : '');
+  const positiveSize = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   const loadedImages = new Set();
   const failedImages = new Set();
 
@@ -1748,6 +1929,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       return [];
     });
     const label = cleanText(raw.expandLabel);
+    const seenImages = new Set();
+    const images = (Array.isArray(raw.images) ? raw.images : []).flatMap((image) => {
+      const url = httpUrl(image && image.url);
+      if (!url || seenImages.has(url)) return [];
+      seenImages.add(url);
+      return [{ url, alt: cleanText(image.alt) || '评论图片', width: positiveSize(image.width), height: positiveSize(image.height) }];
+    });
     return {
       id: cleanText(raw.id),
       author: cleanText(raw.author),
@@ -1757,6 +1945,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       meta: cleanText(raw.meta),
       likes: cleanText(raw.likes),
       tags: (Array.isArray(raw.tags) ? raw.tags : []).map(cleanText).filter(Boolean),
+      images,
       // Collapsing is left to the big screen; the reader only ever adds replies.
       expandLabel: label && !label.includes('收起') ? label : null,
       replies: (Array.isArray(raw.replies) ? raw.replies : []).map(normalizeComment).filter(Boolean),
@@ -1774,7 +1963,16 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     };
   }
 
-  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'text', 'meta', 'likes', 'tags', 'expandLabel'];
+  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'images', 'text', 'meta', 'likes', 'tags', 'expandLabel'];
+
+  function findComment(id) {
+    for (const item of reader.items) {
+      if (item.id === id) return item;
+      const reply = item.replies.find((entry) => entry.id === id);
+      if (reply) return reply;
+    }
+    return null;
+  }
 
   function updateComment(known, next) {
     let changed = false;
@@ -1857,7 +2055,61 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return body;
   }
 
-  const HEART_PATH = 'M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
+  // A lone photo keeps its own shape inside a comfortable reading box; the server reports its size, so the box is set before load.
+  // Growth stops at 2× the reported size so a small sticker never outgrows a real photo.
+  const SINGLE_PHOTO = { maxWidth: 220, maxHeight: 240, minWidth: 88, minHeight: 64, maxScale: 2 };
+  function sizeSinglePhoto(btn, width, height) {
+    const known = width > 0 && height > 0;
+    const ratio = known ? width / height : 1;
+    const fitWidth = Math.min(SINGLE_PHOTO.maxWidth, SINGLE_PHOTO.maxHeight * ratio, known ? width * SINGLE_PHOTO.maxScale : Infinity);
+    const boxWidth = clamp(Math.round(fitWidth), SINGLE_PHOTO.minWidth, SINGLE_PHOTO.maxWidth);
+    const boxHeight = clamp(Math.round(boxWidth / ratio), SINGLE_PHOTO.minHeight, SINGLE_PHOTO.maxHeight);
+    btn.style.width = boxWidth + 'px';
+    // A narrow reply column shrinks the width; the ratio keeps the height in step instead of cropping.
+    btn.style.aspectRatio = `${boxWidth} / ${boxHeight}`;
+  }
+
+  function markPhotoFailed(btn) {
+    btn.disabled = true;
+    btn.classList.add('failed');
+    btn.style.width = btn.style.aspectRatio = '';
+    btn.replaceChildren(createEl('span', 'c-img-fail', '图片加载失败'));
+  }
+
+  function buildMedia(item) {
+    const count = item.images.length;
+    const single = count === 1;
+    const media = createEl('div', single ? 'c-media one' : `c-media grid ${count === 2 || count === 4 ? 'two' : 'three'}`);
+    item.images.forEach((image, index) => {
+      const btn = createEl('button', 'c-img-btn');
+      btn.type = 'button';
+      btn.dataset.cmd = 'reader-photo';
+      btn.dataset.id = item.id;
+      btn.dataset.index = String(index);
+      btn.setAttribute('aria-label', single ? '查看大图' : `查看大图 ${index + 1} / ${count}`);
+      media.appendChild(btn);
+      if (failedImages.has(image.url)) { markPhotoFailed(btn); return; }
+      const sizeKnown = image.width > 0 && image.height > 0;
+      if (single) sizeSinglePhoto(btn, image.width, image.height);
+      const img = new Image();
+      img.alt = image.alt;
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      if (loadedImages.has(image.url)) btn.classList.add('loaded');
+      img.addEventListener('load', () => {
+        loadedImages.add(image.url);
+        if (single && !sizeKnown) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
+        btn.classList.add('loaded');
+      });
+      img.addEventListener('error', () => { failedImages.add(image.url); markPhotoFailed(btn); });
+      img.src = image.url;
+      btn.appendChild(img);
+    });
+    return media;
+  }
+
+  const HEART_PATH ='M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   function icon(paths) {
     const svg = document.createElementNS(SVG_NS, 'svg');
@@ -1890,7 +2142,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       likes.setAttribute('aria-label', `${item.likes} 赞`);
       head.appendChild(likes);
     }
-    main.append(head, buildBody(item));
+    main.appendChild(head);
+    if (item.segments.length) main.appendChild(buildBody(item));
+    if (item.images.length) main.appendChild(buildMedia(item));
     if (item.meta) main.appendChild(createEl('div', 'c-meta', item.meta));
     if (!isReply && item.replies.length) {
       const replies = createEl('div', 'c-replies');
@@ -2722,6 +2976,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     'reader-more': () => { haptic('tick'); loadMore(true); },
     'reader-expand': (btn) => expandReplies(btn.dataset.id),
     'reader-legacy': useBigScreenScroll,
+    'reader-photo': openPhoto,
+    'photo-close': () => { if (performance.now() - lightbox.swipedAt > 400) closePhoto(false); },
+    'photo-prev': () => stepPhoto(-1),
+    'photo-next': () => stepPhoto(1),
     mute: toggleMute,
     theme: toggleTheme,
     'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
@@ -2804,7 +3062,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   let pressed = null;
   const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual');
+    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled');
     if (btn) { pressed = btn; btn.classList.add('press'); }
   }, true);
   document.addEventListener('pointerup', release, true);
@@ -2953,6 +3211,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   };
 
   window.__handleNativeBack = () => {
+    if (closePhoto(false)) return true;
     if (openSheetEl()) {
       closeSheets();
       return true;
