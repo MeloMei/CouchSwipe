@@ -197,7 +197,7 @@ struct RemoteActivity {
 final class DouyinController {
     static let douyinBundleID = "com.bytedance.douyin.desktop"
     static let douyinAppPath = "/Applications/抖音.app"
-    static let fallbackAppVersion = "1.2.0"
+    static let fallbackAppVersion = "1.3.0"
 
     static var currentAppVersion: String {
         if let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?

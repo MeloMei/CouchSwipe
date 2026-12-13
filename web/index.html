@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#0F0F12">
+<meta name="theme-color" content="#0F0F11">
 <meta name="color-scheme" content="dark light">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -23,109 +23,131 @@
   })();
 </script>
 <style>
+/* ======================================================================
+   Tokens: zero chroma, two faces. The page and both Android system bars share --cv
+   (MainActivity BG_LIGHT / BG_DARK), so the canvas edge never shows a seam.
+   ====================================================================== */
 :root{
   --sa-t:env(safe-area-inset-top,0px);
   --sa-b:env(safe-area-inset-bottom,0px);
   /* Critically damped: fast, no overshoot, safe to interrupt mid-flight. */
   --ease:cubic-bezier(.22,1,.36,1);
   --font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
-  --round:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"PingFang SC","Roboto",sans-serif;
-  --coral:#FF6E59;
-  --citrus:#FF9A3E;
-  --grad:linear-gradient(120deg,var(--coral),var(--citrus));
-  --heart-a:#FF8A6E;
-  --heart-b:#F2445A;
+  --dock-h:66px;
+  --noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+
+  /* Glass level (15 clear → 95 frosted) is the only input; script writes --glass, every optic below derives from it. */
+  --glass:50;
+  --n:calc((var(--glass) - 15) / 80);
+  --ga:calc(.08 + .84 * var(--n));
+  --gb:calc(3px + 33px * var(--n));
+  --gn:calc(.02 + .09 * var(--n));
 
   color-scheme:light;
-  --bg:#F7F6F3;
-  --pad:#FFFFFF;
-  --raise:#FFFFFF;
-  --chip:#EFEDEA;
-  --chip-2:#E6E3DF;
-  --edge:rgba(60,52,45,.08);
-  --edge-hi:rgba(255,255,255,0);
-  --ink:#1F1D1B;
-  --ink-2:#6B6863;
-  --ink-3:#A19D97;
-  --coral-ink:#E8553F;
-  --coral-soft:rgba(255,110,89,.12);
-  --coral-line:rgba(255,110,89,.38);
-  --ok:#5E9F43;
-  --warn:#B7791F;
-  --warn-soft:rgba(230,160,40,.13);
-  --danger:#E5483D;
-  --scrim:rgba(60,52,45,.22);
-  --shadow:0 10px 30px rgba(60,52,45,.10),0 1px 2px rgba(60,52,45,.06);
-  --pad-shadow:0 1px 2px rgba(60,52,45,.05),0 8px 24px rgba(60,52,45,.05);
-  --rail:rgba(60,52,45,.14);
-  --tick:rgba(60,52,45,.10);
-  --tick-major:rgba(60,52,45,.32);
-  --glow-a:rgba(255,110,89,.20);
-  --glow-b:rgba(255,154,62,.07);
+  --cv:#F2F2F4;
+  --card:#FFFFFF;
+  --card2:#F7F7F9;
+  --fillc:rgb(0 0 0/.05);
+  --fill2:rgb(0 0 0/.1);
+  --ru:rgb(0 0 0/.075);
+  --ink:#111113;
+  --i2:rgb(17 17 19/.7);
+  --mu:rgb(17 17 19/.62);
+  --inv:#FFFFFF;
+  --gt:255 255 255;
+  --rim:255 255 255;
+  --gbr:calc(1.06 - .04 * var(--n));
+  --grim:calc(.95 - .25 * var(--n));
+  --edge:rgb(0 0 0/calc(.05 + var(--n) * .06));
+  --drop:0 12px 30px -12px rgb(20 20 28/.22),0 2px 6px -2px rgb(0 0 0/.08);
+  --kb:#FFFFFF;
+  --kbsh:0 0 0 .5px rgb(0 0 0/.14),0 1px 4px rgb(0 0 0/.18);
+  --shadow:0 14px 36px rgb(20 20 28/.14),0 1px 2px rgb(0 0 0/.06);
+  --scrim:rgb(20 20 24/.22);
+  --sheen:radial-gradient(closest-side,rgb(255 255 255/.95),rgb(255 255 255/.4) 60%,transparent);
+  --grain:.035;
+  --grain-blend:multiply;
+  --dark-only:none;
+  --light-only:block;
+  /* Air depth instead of a flat fill: a lift behind the top, a pool of light under the glass dock for it to bend. */
+  --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.9),transparent 74%),
+    radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.6),transparent 74%),
+    radial-gradient(74% 9% at 50% 90%,rgb(0 0 0/.08),transparent 78%),
+    linear-gradient(180deg,#F2F2F4,#EDEDF0 40%,#E9E9EC 78%,#F2F2F4);
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     color-scheme:dark;
-    --bg:#0F0F12;
-    --pad:#18181C;
-    --raise:#1E1E23;
-    --chip:#232328;
-    --chip-2:#2C2C32;
-    --edge:rgba(255,255,255,.05);
-    --edge-hi:rgba(255,255,255,.08);
-    --ink:#F2F1EE;
-    --ink-2:#A3A19D;
-    --ink-3:#6E6C69;
-    --coral-ink:#FF8A6E;
-    --coral-soft:rgba(255,110,89,.15);
-    --coral-line:rgba(255,110,89,.45);
-    --ok:#9BCB6F;
-    --warn:#F5B544;
-    --warn-soft:rgba(245,181,68,.12);
-    --danger:#F2554A;
-    --scrim:rgba(8,8,10,.55);
-    --shadow:0 14px 36px rgba(5,5,6,.5);
-    --pad-shadow:none;
-    --rail:rgba(255,255,255,.11);
-    --tick:rgba(255,255,255,.07);
-    --tick-major:rgba(255,255,255,.28);
-    --glow-a:rgba(255,120,90,.26);
-    --glow-b:rgba(255,154,62,.09);
+    --cv:#0F0F11;
+    --card:#1B1B1E;
+    --card2:#26262A;
+    --fillc:rgb(255 255 255/.09);
+    --fill2:rgb(255 255 255/.15);
+    --ru:rgb(255 255 255/.08);
+    --ink:#F2F2F4;
+    --i2:rgb(242 242 244/.72);
+    --mu:rgb(242 242 244/.58);
+    --inv:#111113;
+    --gt:52 52 57;
+    --gbr:calc(1.26 - .2 * var(--n));
+    --grim:calc(.55 - .33 * var(--n));
+    --edge:rgb(0 0 0/.55);
+    --drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);
+    --kb:#F5F5F7;
+    --kbsh:0 0 0 .5px rgb(0 0 0/.4),0 1px 4px rgb(0 0 0/.45);
+    --shadow:0 16px 40px rgb(0 0 0/.5);
+    --scrim:rgb(6 6 8/.55);
+    --sheen:radial-gradient(closest-side,rgb(255 255 255/.22),rgb(255 255 255/.06) 60%,transparent);
+    --grain:.05;
+    --grain-blend:overlay;
+    --dark-only:block;
+    --light-only:none;
+    --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.07),transparent 74%),
+      radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.045),transparent 74%),
+      radial-gradient(74% 9% at 50% 90%,rgb(255 255 255/.17),transparent 78%),
+      linear-gradient(180deg,#0F0F11,#141416 40%,#0E0E10 78%,#0F0F11);
   }
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --bg:#0F0F12;
-  --pad:#18181C;
-  --raise:#1E1E23;
-  --chip:#232328;
-  --chip-2:#2C2C32;
-  --edge:rgba(255,255,255,.05);
-  --edge-hi:rgba(255,255,255,.08);
-  --ink:#F2F1EE;
-  --ink-2:#A3A19D;
-  --ink-3:#6E6C69;
-  --coral-ink:#FF8A6E;
-  --coral-soft:rgba(255,110,89,.15);
-  --coral-line:rgba(255,110,89,.45);
-  --ok:#9BCB6F;
-  --warn:#F5B544;
-  --warn-soft:rgba(245,181,68,.12);
-  --danger:#F2554A;
-  --scrim:rgba(8,8,10,.55);
-  --shadow:0 14px 36px rgba(5,5,6,.5);
-  --pad-shadow:none;
-  --rail:rgba(255,255,255,.11);
-  --tick:rgba(255,255,255,.07);
-  --tick-major:rgba(255,255,255,.28);
-  --glow-a:rgba(255,120,90,.26);
-  --glow-b:rgba(255,154,62,.09);
+  --cv:#0F0F11;
+  --card:#1B1B1E;
+  --card2:#26262A;
+  --fillc:rgb(255 255 255/.09);
+  --fill2:rgb(255 255 255/.15);
+  --ru:rgb(255 255 255/.08);
+  --ink:#F2F2F4;
+  --i2:rgb(242 242 244/.72);
+  --mu:rgb(242 242 244/.58);
+  --inv:#111113;
+  --gt:52 52 57;
+  --gbr:calc(1.26 - .2 * var(--n));
+  --grim:calc(.55 - .33 * var(--n));
+  --edge:rgb(0 0 0/.55);
+  --drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);
+  --kb:#F5F5F7;
+  --kbsh:0 0 0 .5px rgb(0 0 0/.4),0 1px 4px rgb(0 0 0/.45);
+  --shadow:0 16px 40px rgb(0 0 0/.5);
+  --scrim:rgb(6 6 8/.55);
+  --sheen:radial-gradient(closest-side,rgb(255 255 255/.22),rgb(255 255 255/.06) 60%,transparent);
+  --grain:.05;
+  --grain-blend:overlay;
+  --dark-only:block;
+  --light-only:none;
+  --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.07),transparent 74%),
+    radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.045),transparent 74%),
+    radial-gradient(74% 9% at 50% 90%,rgb(255 255 255/.17),transparent 78%),
+    linear-gradient(180deg,#0F0F11,#141416 40%,#0E0E10 78%,#0F0F11);
+}
+/* Asked for less transparency: the glass turns nearly solid, whatever the level slider says. */
+@media (prefers-reduced-transparency:reduce){
+  :root{--ga:.94;--gb:18px}
 }
 
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{
-  height:100%;background:var(--bg);color:var(--ink);overflow:hidden;
+  height:100%;background:var(--cv);color:var(--ink);overflow:hidden;
   overscroll-behavior:none;touch-action:none;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
   font:400 14px/1.4 var(--font);
@@ -133,107 +155,138 @@ html,body{
 }
 body{position:fixed;inset:0}
 button{font:inherit;color:inherit;background:none;border:0;outline:0;cursor:pointer}
-svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-svg .solid{fill:currentColor;stroke:none}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none;overflow:visible}
+.dual use{transition:opacity .16s}
+.dual .f{opacity:0}
+.on > .dual .f{opacity:1}
+.on > .dual .o{opacity:0}
+.ic-dark{display:var(--dark-only)}
+.ic-light{display:var(--light-only)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
+/* ======================================================================
+   Liquid glass. Mechanism from bilalgursen/liquid-glass (MIT): the live page behind a control
+   is bent by an feDisplacementMap baked from the reference shader (Chromium / Android WebView,
+   script sets --rf), then frosted; a gradient rim, a top specular line and grain hold the edge.
+   Without --rf (Safari, Reduce Motion) the same rule falls back to plain blur + rim.
+   ====================================================================== */
+.lg{position:relative;isolation:isolate;color:var(--ink);
+  background:rgb(var(--gt)/var(--ga));
+  -webkit-backdrop-filter:blur(var(--gb)) brightness(var(--gbr));
+  backdrop-filter:var(--rf,) blur(var(--gb)) brightness(var(--gbr));
+  box-shadow:0 0 0 .5px var(--edge),var(--drop),
+    inset 0 1px 0 rgb(var(--rim)/calc(var(--grim) * .95)),
+    inset 0 -12px 22px -16px rgb(var(--rim)/calc(.05 + var(--grim) * .2))}
+/* Fresnel rim: brightest at the upper-left specular, dim on the flanks, a faint return light lower right. */
+.lg::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
+  background:linear-gradient(var(--ra,165deg),rgb(var(--rim)/var(--grim)) 0%,rgb(var(--rim)/calc(var(--grim) * .3)) 24%,rgb(var(--rim)/calc(var(--grim) * .06)) 52%,rgb(var(--rim)/calc(var(--grim) * .18)) 78%,rgb(var(--rim)/calc(var(--grim) * .55)) 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+/* Frost grain: grows with the level and breaks up 8-bit banding in the blur. */
+.lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:var(--gn);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
+/* A press slides one soft highlight under the pressed icon; transform and opacity only. */
+.sheen{position:absolute;left:0;top:50%;width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:50%;pointer-events:none;z-index:1;opacity:0;
+  background:var(--sheen);transform:translate3d(var(--sx,0px),0,0) scale(.6);transition:opacity .28s,transform .32s var(--ease)}
+.pressing > .sheen{opacity:1;transform:translate3d(var(--sx,0px),0,0) scale(1);transition:opacity .08s,transform .18s var(--ease)}
+
+/* ── shell ── */
 #app{position:absolute;inset:0;display:flex;flex-direction:column}
+.air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none;transition:transform .5s var(--ease)}
+.grain{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
 
-/* ── status bar ── */
-#bar{flex:none;height:calc(52px + var(--sa-t));padding:var(--sa-t) 8px 0 18px;display:flex;align-items:center;gap:6px}
-.bar-left{flex:1;min-width:0;display:flex;align-items:center;gap:9px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--ink-3);flex:none}
-.dot.ok{background:var(--ok)}
-.dot.off{background:var(--danger)}
-.dot.auth{background:var(--warn)}
-#conn{font-size:14px;font-weight:600;color:var(--ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.icon-btn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--ink-2);flex:none}
-.icon-btn svg{width:20px;height:20px}
+/* ── top capsules ── */
+#top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
+.cap.conn{min-width:0;padding:0 16px 0 15px;gap:9px;font-size:15px;font-weight:500;transition:transform .14s var(--ease)}
+.cap.conn > *{position:relative;z-index:3}
+.cap.conn.press{transform:scale(.96)}
+#conn{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lamp{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ink);box-shadow:0 0 0 3px var(--fillc);transition:background-color .2s,box-shadow .2s,opacity .2s}
+/* Disconnected reads by shape, not colour: a solid dot becomes a hollow ring. */
+.lamp.hollow{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.lamp.wait{opacity:.5}
+.tmr{flex:none;display:flex;align-items:center;gap:5px;margin-left:1px;padding-left:10px;border-left:1px solid var(--ru);color:var(--i2);font-weight:500}
+.tmr svg{font-size:14px}
+.cap.duo{flex:none;padding:0 3px;overflow:hidden}
+.cap.duo button{position:relative;z-index:3;width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px;transition:transform .14s var(--ease)}
+.cap.duo button.press{transform:scale(.9)}
 
-/* Sleep pill: two caps and a bridge, so it widens with transforms only. */
-#sleepPill{position:relative;width:92px;height:34px;flex:none;color:var(--ink-2)}
-#sleepPill .seg{position:absolute;top:0;height:34px;background:var(--chip);transition:transform .24s var(--ease)}
-#sleepPill .cap-r,#sleepPill .cap-l{right:0;width:34px;border-radius:17px}
-#sleepPill .bridge{right:17px;width:58px;transform:scaleX(0);transform-origin:100% 50%}
-#sleepPill.on .cap-l{transform:translate3d(-58px,0,0)}
-#sleepPill.on .bridge{transform:scaleX(1)}
-#sleepPill .moon{position:absolute;right:7px;top:7px;width:20px;height:20px;transition:opacity .15s}
-#sleepPill .moon.lit{color:var(--coral-ink);opacity:0}
-#sleepPill.on .moon.lit{opacity:1}
-#sleepPill.on .moon.idle{opacity:0}
-#sleepTime{position:absolute;left:12px;top:0;line-height:34px;font:600 13.5px/34px var(--round);color:var(--coral-ink);opacity:0;transition:opacity .08s}
-#sleepPill.on #sleepTime{opacity:1;transition:opacity .14s .11s}
+#axBanner{flex:none;position:relative;z-index:3;align-self:center;max-width:calc(100% - 28px);margin-top:10px;padding:9px 14px;border-radius:14px;background:var(--fillc);color:var(--ink);font-size:13px;display:flex;align-items:center;gap:8px}
+#axBanner svg{font-size:16px}
 
-#axBanner{flex:none;margin:0 12px 8px;padding:10px 12px;border-radius:14px;background:var(--warn-soft);color:var(--warn);font-size:13px;display:flex;align-items:center;gap:8px}
-#axBanner svg{width:16px;height:16px}
-
-/* ── touchpad ── */
-#zone{position:relative;flex:1;min-height:0;margin:2px 12px 0;border-radius:28px;overflow:hidden;contain:layout paint;
-  background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow)}
+/* ── touchpad: no card, just air ── */
+#zone{position:relative;z-index:2;flex:1;min-height:0;overflow:hidden;touch-action:none}
 #zone > *{pointer-events:none}
-#zone > button{pointer-events:auto}
+#zone > button,#prompt.on .pt-btn{pointer-events:auto}
 
-/* Swipe glow: one fixed-size layer moved with translate3d; its gradient never changes. */
-#band{position:absolute;left:-10%;right:-10%;top:50%;height:220px;margin-top:-110px;opacity:0;will-change:transform,opacity;
-  background:radial-gradient(50% 50% at 50% 50%,var(--glow-a),var(--glow-b) 55%,transparent 75%)}
-#band.settle{transition:transform .22s var(--ease),opacity .22s var(--ease)}
-#band.fly{transition:transform .24s var(--ease),opacity .24s var(--ease)}
-#bandLabel{position:absolute;left:0;right:11%;top:50%;margin-top:-11px;text-align:center;font-size:13px;font-weight:600;color:var(--coral-ink);letter-spacing:.04em;opacity:0;transition:opacity .12s}
-#bandLabel.on{opacity:1}
+.swp{position:absolute;inset:0}
+/* A gesture's receipt is one large light word in the middle, then the pad falls quiet again. */
+.say{position:absolute;left:0;right:11%;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transition:opacity .22s}
+body.saying .say{opacity:1}
+body.saying .say.armed{opacity:.42}
+body.holding .say,#rail.on ~ .swp .say{opacity:0!important}
+.quiet{position:absolute;left:26px;bottom:18px;display:flex;align-items:baseline;gap:8px;color:var(--mu);transition:opacity .22s}
+.quiet b{font-size:34px;font-weight:300;letter-spacing:-.02em;color:var(--i2);line-height:1}
+.quiet span{font-size:14px}
+body.saying .quiet{opacity:.35}
 
-#anchor{position:absolute;left:44.5%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--ink-3);opacity:.3;animation:breathe 4.2s ease-in-out infinite;transition:opacity .2s}
-@keyframes breathe{0%,100%{opacity:.18}50%{opacity:.5}}
-body.mode-comment #anchor,body.holding #anchor,body.intro #anchor{animation:none;opacity:0}
-
-#intro{position:absolute;left:0;right:11%;top:50%;transform:translate3d(0,-50%,0);display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
+#intro{position:absolute;left:0;right:11%;top:16%;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
 body.intro #intro{opacity:1}
-#intro p{font-size:13.5px;color:var(--ink-2);white-space:nowrap}
+#intro p{font-size:13.5px;color:var(--i2);white-space:nowrap}
 #intro b{font-weight:600;color:var(--ink)}
 
-/* Comment scroll: fine horizontal ruler lines that follow the finger 1:1. */
+/* Hold lens: a glass circle charges under the finger, then reads 2.0×; a tap flashes play / pause in it. */
+.lens{position:absolute;left:44.5%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.95);transition:opacity .18s,transform .22s var(--ease);--ra:150deg}
+.lens > *{grid-area:1/1;position:relative;z-index:3;transition:opacity .15s}
+.lens svg{font-size:42px}
+.lens b{font-size:30px;font-weight:500;letter-spacing:-.02em;opacity:0}
+body.charging .lens{opacity:.55;transform:scale(.97);transition:opacity .3s .05s,transform .3s var(--ease) .05s}
+body.charging .lens svg{opacity:0}
+body.holding .lens,.lens.blip{opacity:1;transform:none}
+body.holding .lens b{opacity:1}
+body.holding .lens svg{opacity:0}
+
+/* Comment scroll fallback: fine ruler lines that follow the finger 1:1. */
 #ticks{position:absolute;left:8%;right:15%;top:-46px;bottom:-46px;opacity:0;transition:opacity .22s var(--ease);will-change:transform;
-  background:repeating-linear-gradient(to bottom,transparent 0 22px,var(--tick) 22px 23px);
+  background:repeating-linear-gradient(to bottom,transparent 0 22px,var(--ru) 22px 23px);
   -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
 body.mode-comment #ticks{opacity:1}
+#modeChip{position:absolute;top:8px;left:44.5%;z-index:3;height:40px;padding:0 16px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
+  opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
+#modeChip > *{position:relative;z-index:3}
+#modeChip svg{font-size:16px}
+body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
 
-#modeChip{position:absolute;top:12px;left:44.5%;z-index:3;height:32px;padding:0 13px;border-radius:16px;display:flex;align-items:center;gap:6px;
-  background:var(--coral-soft);color:var(--coral-ink);font-size:12.5px;font-weight:600;white-space:nowrap;
-  opacity:0;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease)}
-#modeChip svg{width:14px;height:14px}
-#zone > #modeChip{pointer-events:none}
-body.mode-comment #zone > #modeChip{opacity:1;transform:translate3d(-50%,0,0);pointer-events:auto;transition:opacity .16s .1s,transform .22s var(--ease)}
+/* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
+#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 32px),360px);min-height:66px;padding:10px 10px 10px 20px;border-radius:24px;display:flex;align-items:center;gap:12px;
+  opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
+#prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s,transform .24s var(--ease),visibility 0s}
+#prompt > *{position:relative;z-index:3}
+.pt-copy{flex:1;min-width:0}
+#promptTitle{display:block;font-size:15.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#promptSub{display:block;margin-top:2px;font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-btn{flex:none;height:46px;padding:0 18px;border-radius:23px;background:var(--ink);color:var(--inv);font-size:15px;font-weight:600;white-space:nowrap;transition:transform .14s var(--ease),opacity .2s}
+.pt-btn.press{transform:scale(.96)}
+.pt-btn:disabled{opacity:.55;cursor:default}
 
-#notice{position:absolute;top:12px;left:44.5%;z-index:2;max-width:78%;height:32px;padding:0 13px;border-radius:16px;display:flex;align-items:center;gap:6px;
-  background:var(--chip);color:var(--ink-2);font-size:12.5px;font-weight:500;white-space:nowrap;transform:translate3d(-50%,0,0);transition:transform .22s var(--ease)}
-#notice.warn{background:var(--warn-soft);color:var(--warn)}
-#notice.action{background:var(--coral-soft);color:var(--coral-ink);font-weight:600}
-body.mode-comment #notice{transform:translate3d(-50%,42px,0)}
-#zone > #notice:not(.action){pointer-events:none}
-
-#speedTag{position:absolute;top:26%;left:44.5%;z-index:2;height:32px;padding:0 14px;border-radius:16px;display:flex;align-items:center;gap:6px;
-  background:var(--coral-soft);color:var(--coral-ink);font:600 13px/32px var(--round);white-space:nowrap;opacity:0;transform:translate3d(-50%,4px,0);transition:opacity .12s,transform .2s var(--ease)}
-body.holding #speedTag{opacity:1;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease)}
-#edgeGlow{position:absolute;inset:0;border-radius:27px;opacity:0;transition:opacity .22s var(--ease);
-  box-shadow:inset 0 0 0 1.5px var(--coral-line),inset 0 0 42px var(--glow-a)}
-body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s infinite}
-@keyframes edgeBreathe{0%,100%{opacity:1}50%{opacity:.55}}
-
-/* ── volume rail: a hairline at rest, a capsule while dragged ── */
+/* ── volume rail: a hairline at rest, a glass capsule with a floating lens readout while dragged ── */
 #rail{position:absolute;top:0;bottom:0;right:0;width:11%}
-#rail .line{position:absolute;right:6px;top:24%;bottom:24%;width:3px;border-radius:2px;background:var(--rail);overflow:hidden;transition:opacity .15s}
-#rail .line i{position:absolute;inset:0;background:linear-gradient(to top,var(--coral),var(--citrus));opacity:.45;transform-origin:50% 100%;transform:scaleY(0)}
-#rail.muted .line i{opacity:.15}
+#rail .line{position:absolute;right:8px;top:24%;bottom:24%;width:4px;border-radius:2px;background:var(--fill2);overflow:hidden;transition:opacity .15s}
+#rail .line i{position:absolute;inset:0;background:var(--ink);opacity:.8;transform-origin:50% 100%;transform:scaleY(0)}
+#rail.muted .line i{opacity:.25}
 #rail.on .line{opacity:0}
-#rail .cap{position:absolute;right:8px;top:13%;bottom:13%;width:46px;border-radius:23px;background:var(--raise);border:1px solid var(--edge);box-shadow:var(--shadow);
-  opacity:0;transform:scale3d(.25,.94,1);transform-origin:100% 50%;transition:opacity .15s,transform .2s var(--ease)}
-#rail.on .cap{opacity:1;transform:none;transition:opacity .12s,transform .22s var(--ease)}
-#rail .well{position:absolute;inset:5px;border-radius:18px;background:var(--chip);overflow:hidden}
-#rail .fill{position:absolute;inset:0;background:linear-gradient(to top,var(--coral),var(--citrus));transform-origin:50% 100%;transform:scaleY(0)}
+.rail-cap{position:absolute;right:6px;top:13%;bottom:13%;width:48px;border-radius:24px;opacity:0;transform:scale3d(.25,.94,1);transform-origin:100% 50%;transition:opacity .15s,transform .2s var(--ease)}
+#rail.on .rail-cap{opacity:1;transform:none;transition:opacity .12s,transform .22s var(--ease)}
+#rail .well{position:absolute;inset:6px;z-index:3;border-radius:18px;background:var(--fillc);overflow:hidden}
+#rail .fill{position:absolute;inset:0;background:var(--ink);opacity:.9;transform-origin:50% 100%;transform:scaleY(0)}
 #rail.muted .fill{opacity:.3}
 #rail.step .fill{opacity:0}
-#rail.step .well{background:repeating-linear-gradient(to bottom,var(--chip) 0 10px,var(--chip-2) 10px 12px)}
-#rail .num{position:absolute;right:62px;top:13%;min-width:56px;height:36px;margin-top:-18px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;
-  background:var(--raise);border:1px solid var(--edge);box-shadow:var(--shadow);color:var(--ink);font:700 18px/1 var(--round);opacity:0;transition:opacity .12s;will-change:transform}
-#rail.on .num{opacity:1;transition:opacity .14s .08s}
+#rail.step .well{background:repeating-linear-gradient(to bottom,var(--fillc) 0 10px,var(--fill2) 10px 12px)}
+.rail-num{position:absolute;right:66px;top:13%;min-width:62px;height:42px;margin-top:-21px;padding:0 14px;border-radius:21px;display:flex;align-items:center;justify-content:center;
+  font:600 19px/1 var(--font);opacity:0;transition:opacity .12s;will-change:transform;--ra:150deg}
+.rail-num > *{position:relative;z-index:3}
+#rail.on .rail-num{opacity:1;transition:opacity .14s .08s}
 
 /* Rolling digits: each column is a 0–9 strip moved by translate3d. */
 .roll{display:inline-flex;height:1em;line-height:1;overflow:hidden}
@@ -245,196 +298,207 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
 #fx{position:absolute;inset:0}
 .fx{position:absolute;left:0;top:0;will-change:transform,opacity}
-.fx-ring{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:2px solid var(--ink-3);animation:ring .5s var(--ease) forwards}
+.fx-ring{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:1.5px solid var(--mu);animation:ring .5s var(--ease) forwards}
 @keyframes ring{from{transform:scale(.4);opacity:.7}to{transform:scale(1.5);opacity:0}}
-.fx-pop{width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;display:grid;place-items:center;color:var(--ink);background:var(--chip);animation:pop .62s var(--ease) forwards}
-.fx-pop svg{width:28px;height:28px}
-@keyframes pop{0%{transform:scale(.92);opacity:0}28%{transform:scale(1);opacity:1}70%{opacity:1}100%{transform:scale(1);opacity:0}}
-.fx-heart{width:84px;height:84px;margin:-42px 0 0 -42px;animation:heart .9s var(--ease) forwards}
+.fx-heart{width:96px;height:96px;margin:-48px 0 0 -48px;color:var(--ink);filter:drop-shadow(0 6px 20px rgb(0 0 0/.3));animation:heart .9s var(--ease) forwards}
 .fx-heart svg{width:100%;height:100%;display:block}
 @keyframes heart{0%{transform:translate3d(0,10px,0) scale(.62);opacity:0}24%{transform:translate3d(0,0,0) scale(1);opacity:1}55%{opacity:1}100%{transform:translate3d(0,-70px,0) scale(1);opacity:0}}
-.fx-seek{width:96px;margin:-30px 0 0 -48px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--coral-ink);font-size:13px;font-weight:600}
-.fx-seek svg{width:36px;height:36px}
-.fx-seek.back{animation:seekBack .5s var(--ease) forwards}
-.fx-seek.fwd{animation:seekFwd .5s var(--ease) forwards}
-@keyframes seekBack{0%{transform:translate3d(20px,0,0);opacity:0}30%{opacity:1}100%{transform:translate3d(-20px,0,0);opacity:0}}
-@keyframes seekFwd{0%{transform:translate3d(-20px,0,0);opacity:0}30%{opacity:1}100%{transform:translate3d(20px,0,0);opacity:0}}
 
-/* Hold progress ring: two clipped half-arcs rotated in turn (transform only). */
-.hold{width:72px;height:72px;margin:-36px 0 0 -36px;opacity:0;animation:holdIn .1s linear .12s forwards}
-.hold .half{position:absolute;top:0;width:36px;height:72px;overflow:hidden}
-.hold .half.r{left:36px}
-.hold .half.l{left:0}
-.hold .arc{position:absolute;top:0;width:72px;height:72px;border-radius:50%;border:3px solid transparent;transform:rotate(-135deg)}
-.hold .half.r .arc{left:-36px;border-top-color:var(--coral);border-right-color:var(--coral);animation:arcSweep .115s linear .12s forwards}
-.hold .half.l .arc{left:0;border-bottom-color:var(--citrus);border-left-color:var(--citrus);animation:arcSweep .115s linear .235s forwards}
-@keyframes holdIn{to{opacity:1}}
-@keyframes arcSweep{from{transform:rotate(-135deg)}to{transform:rotate(45deg)}}
-.hold.locked{animation:holdOut .22s var(--ease) forwards}
-.hold.locked .arc{animation:none;transform:rotate(45deg)}
-@keyframes holdOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.18)}}
-
-#toast{position:absolute;bottom:14px;left:50%;z-index:4;max-width:88%;padding:9px 16px;border-radius:16px;background:var(--raise);border:1px solid var(--edge);color:var(--ink);font-size:13px;font-weight:500;box-shadow:var(--shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+#toast{position:fixed;left:50%;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px);padding:10px 16px;border-radius:16px;background:var(--card2);color:var(--ink);font-size:13.5px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
   opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0)}
-#toast.warn{color:var(--warn)}
+/* Over the finish-up layer the toast sits in its empty middle, clear of the slide and the quit button. */
+body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
+#toast.warn{font-weight:600}
 
-/* ── dock ── */
-#dock{flex:none;padding:10px 12px calc(12px + var(--sa-b));display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.key{position:relative;height:60px;border-radius:18px;background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow);color:var(--ink);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:11.5px;font-weight:500;overflow:hidden;transition:transform .15s var(--ease)}
-.key::before{content:"";position:absolute;inset:0;background:var(--coral-soft);opacity:0;transition:opacity .18s var(--ease)}
-.key::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:0;transition:opacity .12s}
-.key > *{position:relative}
-.key svg{width:22px;height:22px}
-.key.on{color:var(--coral-ink)}
-.key.on::before{opacity:1}
-.press{transform:scale(.96)}
-.press::after{opacity:.05}
-#updateDot{position:absolute;top:10px;left:calc(50% + 9px);width:6px;height:6px;border-radius:50%;background:var(--coral)}
-#muteBtn .x{display:none}
-#muteBtn.on .x{display:inline}
-#muteBtn.on .wave{display:none}
+/* ── dock: six actions share one glass body ── */
+#dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
+.gb{position:relative;z-index:3;width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px;transition:transform .16s var(--ease)}
+.gb.press{transform:scale(.9)}
+.gb.on{background:var(--fillc)}
+#updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
-/* ── sheets ── */
-.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none;transition:visibility 0s .26s}
+/* ── sheets: every overlay layer shares one open / close pipeline ── */
+.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none;transition:visibility 0s .3s}
 .sheet.open{visibility:visible;pointer-events:auto;transition:visibility 0s}
 .scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;transition:opacity .22s var(--ease)}
 .sheet.open .scrim{opacity:1}
-.panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 14px 12px;border-radius:28px;background:var(--raise);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--shadow);
+/* Reading surfaces are matte cards, never glass. */
+.panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   transform:translate3d(0,110%,0);transition:transform .26s var(--ease)}
 .sheet.open .panel{transform:none}
-.grip{width:36px;height:4px;border-radius:2px;background:var(--chip-2);margin:0 auto 14px}
+.grip{width:36px;height:4px;border-radius:2px;background:var(--fill2);margin:0 auto 14px}
 .head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px 12px}
-.head h3{font-size:16px;font-weight:600;color:var(--ink)}
-.head .sub{font-size:13px;color:var(--ink-2)}
-.head .sub.live{color:var(--coral-ink);font-weight:600}
-.opt{width:100%;height:52px;margin-bottom:8px;border-radius:18px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:9px;position:relative;overflow:hidden;transition:transform .15s var(--ease)}
-.opt svg{width:19px;height:19px}
-.opt.primary{background:var(--grad);color:#FFFFFF;font-weight:600}
-.opt.ghost{background:transparent;border:1px solid var(--edge);color:var(--ink-2)}
-.opt.ghost.confirm{background:var(--danger);border-color:var(--danger);color:#FFFFFF;font-weight:600}
-.switch-row{display:flex;align-items:center;justify-content:space-between;height:50px;padding:0 6px 0 8px;color:var(--ink);font-size:14px}
-.switch{width:48px;height:28px;border-radius:14px;background:var(--chip-2);position:relative;overflow:hidden}
-.switch::before{content:"";position:absolute;inset:0;background:var(--grad);opacity:0;transition:opacity .2s var(--ease)}
-.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;box-shadow:0 1px 3px rgba(40,34,30,.2);transition:transform .22s var(--ease)}
-.switch[aria-checked="true"]::before{opacity:1}
-.switch[aria-checked="true"]::after{transform:translate3d(20px,0,0)}
-.cancel{width:100%;height:46px;color:var(--ink-2);font-size:14px;font-weight:500;letter-spacing:.1em}
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
-.tile{position:relative;height:78px;border-radius:20px;background:var(--chip);color:var(--ink);font-size:12.5px;font-weight:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:transform .15s var(--ease)}
-.tile svg{width:22px;height:22px}
-#moreSheet .panel{max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
-#updateRow,#updateCard{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;font-variant-numeric:tabular-nums}
-#updateRow{padding:5px 2px 5px 8px;border-bottom:1px solid var(--edge)}
-#updateCard{flex-wrap:wrap;padding:12px 12px 12px 16px;margin-bottom:12px;border-radius:22px;background:var(--coral-soft);animation:fadeIn .15s ease}
-#updateCard .update-copy{flex:1 1 146px;min-width:0;overflow-wrap:anywhere}
-#updateTitle{font-weight:600;text-wrap:balance}
-#updateVersion,#updateDetail{display:block;margin-top:3px;font-size:12px;line-height:1.5;color:var(--ink-2);text-wrap:pretty}
-#updateDetail.notes{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.update-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
-.update-btn{min-height:44px;padding:0 8px;font-size:13px;font-weight:600;color:var(--coral-ink);white-space:nowrap;transition:transform .18s var(--ease)}
-.update-btn:focus-visible{outline:2px solid var(--coral-ink);outline-offset:2px}
-#updateCheck:disabled,#updateRelease{color:var(--ink-2)}
-#updateAction{min-width:86px;padding:0 12px;border-radius:12px;background:var(--coral);color:#301813}
-#updateAction:disabled{background:transparent;color:var(--ink)}
+.head h3{font-size:17px;font-weight:600;color:var(--ink)}
+.head .sub{font-size:13px;color:var(--mu)}
+.icon-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--i2);font-size:20px;flex:none}
+.opt{width:100%;height:52px;margin-bottom:8px;border-radius:18px;background:var(--fillc);color:var(--ink);font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:9px;position:relative;overflow:hidden;transition:transform .15s var(--ease)}
+.opt svg{font-size:19px}
+.opt.primary{background:var(--ink);color:var(--inv);font-weight:600}
+.opt.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--ru);color:var(--i2)}
+.opt.press{transform:scale(.97)}
+.cancel{width:100%;height:46px;color:var(--i2);font-size:14px;font-weight:500;letter-spacing:.1em}
 .gestures{list-style:none;margin:0 2px 8px}
-.gestures li{display:flex;align-items:center;justify-content:space-between;height:44px;border-bottom:1px solid var(--edge);font-size:14px}
+.gestures li{display:flex;align-items:center;justify-content:space-between;height:46px;border-bottom:1px solid var(--ru);font-size:15px}
 .gestures li:last-child{border-bottom:0}
 .gestures b{font-weight:500;color:var(--ink)}
-.gestures span{color:var(--ink-2)}
+.gestures span{color:var(--i2)}
 
-/* Sleep dial: a 1–120 minute ruler slid with translate3d under a fixed needle. */
-.dial-read{display:flex;align-items:baseline;justify-content:center;gap:6px;padding:2px 0 10px}
-#dialValue{font:700 44px/1 var(--round);color:var(--ink);letter-spacing:-.01em}
-.dial-read small{font-size:14px;color:var(--ink-2)}
-.dial{position:relative;height:62px;margin:0 -14px 14px;overflow:hidden;touch-action:none;
-  -webkit-mask-image:linear-gradient(90deg,transparent,#fff 18%,#fff 82%,transparent);mask-image:linear-gradient(90deg,transparent,#fff 18%,#fff 82%,transparent)}
-#ruler{position:absolute;left:50%;top:0;height:62px;will-change:transform;
-  background:
-    repeating-linear-gradient(90deg,var(--tick-major) 0 2px,transparent 2px 60px) 0 0/100% 24px no-repeat,
-    repeating-linear-gradient(90deg,var(--ink-3) 0 1px,transparent 1px 12px) 0 0/100% 13px no-repeat;
-  opacity:.9}
-#ruler.glide{transition:transform .26s var(--ease)}
-#ruler span{position:absolute;top:32px;width:40px;margin-left:-19px;text-align:center;font:500 11.5px/1 var(--round);color:var(--ink-3)}
-.needle{position:absolute;left:50%;top:0;width:3px;height:34px;margin-left:-1px;border-radius:2px;background:var(--grad)}
-.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
-.chips.three{grid-template-columns:repeat(3,1fr)}
-.chip{position:relative;height:44px;border-radius:22px;background:var(--chip);color:var(--ink);font:600 15px/1 var(--round);display:flex;align-items:center;justify-content:center;gap:2px;overflow:hidden;transition:transform .15s var(--ease)}
-.chip::before{content:"";position:absolute;inset:0;background:var(--coral-soft);box-shadow:inset 0 0 0 1px var(--coral-line);border-radius:inherit;opacity:0;transition:opacity .18s var(--ease)}
-.chip > *{position:relative}
-.chip small{font:500 11px/1 var(--font);color:var(--ink-2)}
-.chip.on{color:var(--coral-ink)}
-.chip.on::before{opacity:1}
-.chip.on small{color:var(--coral-ink)}
-.chip .mark{position:absolute;top:7px;right:10px;width:5px;height:5px;border-radius:50%;background:var(--grad)}
+/* More: a glass menu drawn out of the More key and folded back into it. */
+#moreSheet .scrim{background:transparent}
+.mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
+  opacity:0;transform:scale(.95);transform-origin:calc(100% - 26px) 100%;transition:opacity .16s,transform .22s var(--ease);--ra:160deg}
+#moreSheet.open .mr{opacity:1;transform:none}
+.mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
+.mr-scroll::-webkit-scrollbar{display:none}
+.mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
+.mi svg{font-size:20px;color:var(--i2)}
+.mi.press{background:var(--fillc)}
+.mr hr{flex:none;border:0;height:1px;background:var(--ru);margin:4px 12px}
+.ga{flex:none;padding:10px 14px 6px}
+.ga-h{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--i2)}
+#glassOut{color:var(--ink);font-weight:500}
+.ga-track{padding:0 13px;margin:0 -1px}
+#updateCard{flex:none;margin:4px 4px 6px;padding:12px 10px 12px 14px;border-radius:20px;background:var(--fillc);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#updateCard .update-copy{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+#updateTitle{font-weight:600;font-size:14.5px;text-wrap:balance}
+#updateDetail{display:block;margin-top:3px;font-size:12px;line-height:1.5;color:var(--i2);text-wrap:pretty}
+#updateDetail.notes{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.update-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.update-btn{min-height:44px;padding:0 8px;font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;transition:transform .15s var(--ease)}
+.update-btn.press{transform:scale(.96)}
+#updateCheck:disabled,#updateRelease{color:var(--i2)}
+#updateAction{min-width:86px;padding:0 14px;border-radius:14px;background:var(--ink);color:var(--inv)}
+#updateAction:disabled{background:transparent;color:var(--ink)}
+#updateRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 6px 0 14px;font-size:14px;color:var(--i2)}
+
+/* Liquid range (RangeSlider): a solid pill at rest, a clear refracting lens while dragged. */
+.rs{position:relative;height:28px;touch-action:none;cursor:pointer;--p:.5}
+.rs .tr{position:absolute;left:0;right:0;top:12px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
+.rs .fl{position:absolute;inset:0;background:var(--ink);transform:scaleX(var(--p));transform-origin:0 50%}
+.rs .dt{position:absolute;top:11px;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--fill2)}
+.rs .nw{position:absolute;inset:0;transform:translate3d(calc(var(--p) * 100%),0,0);pointer-events:none}
+.rs .kb{position:absolute;left:-13px;top:5px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform .22s var(--ease),background-color .22s,box-shadow .22s}
+.rs.drag .kb{transform:scale(1.5,1.35);background:rgb(255 255 255/.1);
+  box-shadow:inset 0 1px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.4),inset 0 0 8px rgb(255 255 255/.45),0 0 0 .5px rgb(0 0 0/.18),0 3px 10px rgb(0 0 0/.22);
+  -webkit-backdrop-filter:blur(.6px) brightness(1.15);backdrop-filter:var(--rf,) blur(.6px) brightness(1.15)}
+/* Snapping onto a named level is a hitstop: one small swell, no positional overshoot. */
+.rs.snap .kb{animation:snap .16s ease-out}
+@keyframes snap{50%{transform:scale(1.62,1.24)}}
+.gpre{position:relative;height:30px}
+.gpre button{position:absolute;top:0;height:30px;padding:0 6px;transform:translateX(-50%);font-size:13px;color:var(--mu);white-space:nowrap;transition:color .15s}
+.gpre button[aria-pressed="true"]{color:var(--ink);font-weight:500}
+
+/* Finish up: the remote slides away under a full-height layer of plain air and glass controls. */
+#nightSheet{background:var(--cv);transform:translate3d(0,-100%,0);transition:transform .3s var(--ease),visibility 0s .3s}
+#nightSheet.open{transform:none;transition:transform .3s var(--ease),visibility 0s}
+#nightSheet .air{top:0;bottom:0}
+.nt-body{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;gap:12px;padding:calc(var(--sa-t) + 10px) 18px calc(var(--sa-b) + 22px)}
+.nt-h{flex:none;height:44px;display:flex;align-items:center;justify-content:space-between}
+.nt-h h3{font-size:20px;font-weight:600;padding-left:4px}
+.nt-x{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px;transition:transform .14s var(--ease)}
+.nt-x > *{position:relative;z-index:3}
+.nt-x.press{transform:scale(.92)}
+.ntm{flex:none;margin-top:18px}
+.ntm-h{display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 4px;font-size:15px;color:var(--i2)}
+#sleepCancel{height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
+#nightSheet.timing #sleepCancel{visibility:visible}
+#nightValue{margin:8px 4px 4px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:1}
+#nightSheet:not(.timing) #nightValue{margin:18px 4px 12px;font-size:34px;color:var(--mu)}
+#nightSub{margin:0 4px 20px;font-size:14px;color:var(--mu)}
+.ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
+.ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--ink);opacity:0;transform:translate3d(calc(var(--ti) * 100%),0,0);transition:transform .26s var(--ease),opacity .15s}
+.ntm-c.lit .ln{opacity:1}
+.ntm-c button{position:relative;z-index:3;display:flex;align-items:baseline;justify-content:center;gap:2px;padding-top:16px;font-size:20px;transition:color .2s}
+.ntm-c button small{font-size:12px;color:var(--i2)}
+.ntm-c button[aria-pressed="true"]{color:var(--inv)}
+.ntm-c button[aria-pressed="true"] small{color:inherit;opacity:.7}
+.rowsw{flex:none;height:60px;padding:0 18px 0 22px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;font-size:16px;text-align:left}
+.rowsw > *{position:relative;z-index:3}
+.switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;transition:background-color .2s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);transition:transform .22s var(--ease),background-color .2s}
+[aria-checked="true"] > .switch{background:var(--ink)}
+[aria-checked="true"] > .switch::after{transform:translate3d(20px,0,0);background:var(--inv)}
+.nt-fill{flex:1}
+.sec{flex:none;height:58px;border-radius:29px;font-size:16px;font-weight:500;transition:transform .14s var(--ease)}
+.sec > *{position:relative;z-index:3}
+.sec.press{transform:scale(.97)}
+/* Slide to confirm (GlassSlideToConfirm): pass 90% or flick past half to run; let go early and it settles back critically damped. */
+.sld{flex:none;position:relative;height:74px;border-radius:37px;touch-action:none;cursor:grab}
+.sld-well{position:absolute;inset:5px;z-index:1;border-radius:32px;overflow:hidden}
+.sld-fill{position:absolute;inset:0;border-radius:32px;background:var(--ink);opacity:.92;transform:translate3d(-100%,0,0)}
+.sld-label{position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding-left:60px;font-size:16.5px;font-weight:500;pointer-events:none}
+.sld-knob{position:absolute;left:5px;top:5px;z-index:4;width:64px;height:64px;border-radius:32px;display:grid;place-items:center;font-size:24px;color:#111113;background:#FFFFFF;box-shadow:0 2px 10px rgb(0 0 0/.25),inset 0 1px 0 #FFFFFF;transition:background-color .2s,box-shadow .2s,color .2s;will-change:transform}
+.sld.drag .sld-knob{background:rgb(255 255 255/.12);color:var(--inv);
+  box-shadow:inset 0 1.5px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.45),inset 0 0 14px rgb(255 255 255/.45),0 4px 14px rgb(0 0 0/.2);
+  -webkit-backdrop-filter:blur(1px) brightness(1.1);backdrop-filter:var(--rf,) blur(1px) brightness(1.1)}
 
 /* ── pairing ── */
-#pair{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;align-items:center;justify-content:center;padding:24px}
+#pair{position:fixed;inset:0;z-index:30;background:var(--cv);display:none;align-items:center;justify-content:center;padding:24px}
 #pair.open{display:flex}
-.pair-card{width:100%;max-width:360px;padding:28px 20px 16px;border-radius:28px;background:var(--pad);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--edge-hi),var(--pad-shadow);text-align:center}
-.pair-card .badge{width:54px;height:54px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--coral-soft);color:var(--coral-ink)}
-.pair-card .badge svg{width:23px;height:23px}
-.pair-card h2{font-size:18px;font-weight:600;color:var(--ink);margin-bottom:8px}
-.pair-card p{font-size:13.5px;color:var(--ink-2);line-height:1.6;margin-bottom:22px}
-#pairInput{width:100%;height:50px;padding:0 16px;border-radius:16px;background:var(--chip);border:1px solid transparent;color:var(--ink);font:inherit;font-size:14px;outline:0;
+.pair-card{width:100%;max-width:360px;padding:28px 20px 16px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);text-align:center}
+.pair-card .badge{width:56px;height:56px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--fillc);color:var(--ink);font-size:24px}
+.pair-card h2{font-size:19px;font-weight:600;color:var(--ink);margin-bottom:8px}
+.pair-card p{font-size:14px;color:var(--i2);line-height:1.6;margin-bottom:22px}
+#pairInput{width:100%;height:50px;padding:0 16px;border-radius:16px;background:var(--fillc);border:1px solid transparent;color:var(--ink);font:inherit;font-size:15px;outline:0;
   -webkit-user-select:text;user-select:text;touch-action:manipulation}
-#pairInput:focus{border-color:var(--coral-line)}
-#pairInput::placeholder{color:var(--ink-3)}
+#pairInput:focus{border-color:var(--ink)}
+#pairInput::placeholder{color:var(--mu)}
 .pair-actions{display:flex;gap:8px;margin-top:10px}
-.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:600;transition:transform .15s var(--ease)}
-.pair-actions .primary{background:var(--grad);color:#FFFFFF}
+.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--fillc);color:var(--ink);font-size:15px;font-weight:600;transition:transform .15s var(--ease)}
+.pair-actions .primary{background:var(--ink);color:var(--inv)}
+.pair-actions button.press{transform:scale(.97)}
 .pair-card .opt{height:50px;border-radius:16px;margin-bottom:10px}
-#pairScanBtn:disabled{opacity:.75;cursor:default}
+#pairScanBtn:disabled{opacity:.7;cursor:default}
 #pairHintWrap{margin:2px 0 10px;display:flex;flex-direction:column;gap:8px}
-.pair-hint{margin:0!important;padding:10px 12px;border-radius:14px;background:var(--warn-soft);color:var(--warn)!important;font-size:12.5px!important;line-height:1.5!important;text-wrap:pretty}
+.pair-hint{margin:0!important;padding:10px 12px;border-radius:14px;background:var(--fillc);color:var(--ink)!important;font-size:13px!important;line-height:1.5!important;font-weight:500;text-wrap:pretty}
 #pairSettingsBtn{margin-bottom:0}
-#pairToggleManual{margin:2px auto 0;height:38px;padding:0 14px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--ink-2);font-size:13px;font-weight:500;transition:transform .15s var(--ease)}
-#pairToggleManual svg{width:14px;height:14px;transition:transform .2s var(--ease)}
+#pairToggleManual{margin:2px auto 0;height:40px;padding:0 14px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--i2);font-size:13.5px;font-weight:500;transition:transform .15s var(--ease)}
+#pairToggleManual svg{font-size:14px;transition:transform .2s var(--ease)}
 #pairToggleManual[aria-expanded="true"] svg{transform:rotate(180deg)}
+#pairToggleManual.press{transform:scale(.97)}
 #pairManualBox{margin-top:12px}
-#openInAppBtn{margin-bottom:8px}
-#pairClose{margin-top:10px;width:100%;height:44px;color:var(--ink-2);font-size:14px;letter-spacing:.1em}
+#pairClose{margin-top:10px;width:100%;height:44px;color:var(--i2);font-size:14px;letter-spacing:.1em}
 
-/* ── comment reader: bedside-size type, the phone reads what the big screen shows ── */
+/* ── comment reader: bedside-size type on a matte card, the phone reads what the big screen shows ── */
 #commentSheet{--fs:19px}
 #commentSheet[data-size="s"]{--fs:16px}
 #commentSheet[data-size="l"]{--fs:22px}
 #commentSheet .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
 .rd-head{flex:none;position:relative;padding:10px 6px 4px 20px}
 .rd-head .grip{margin:0 auto 6px}
-.rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--edge);opacity:0;transition:opacity .18s var(--ease)}
+.rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--ru);opacity:0;transition:opacity .18s var(--ease)}
 #commentSheet.scrolled .rd-head::after{opacity:1}
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
 .rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
-.rd-count{font:600 15px/1 var(--round);color:var(--ink-3)}
-.rd-size{flex:none;display:flex;align-items:center;height:36px;margin-right:4px;border-radius:18px;background:var(--chip)}
-.rd-size button{width:42px;height:36px;display:grid;place-items:center;color:var(--ink);font-family:var(--round);font-weight:600;line-height:1;transition:opacity .15s}
+.rd-count{font-size:15px;font-weight:500;color:var(--mu)}
+.rd-size{flex:none;display:flex;align-items:center;height:38px;margin-right:4px;border-radius:19px;background:var(--fillc)}
+.rd-size button{width:42px;height:38px;display:grid;place-items:center;color:var(--ink);font-weight:600;line-height:1;transition:opacity .15s}
 .rd-size button:first-child{font-size:13px;padding-top:2px}
 .rd-size button:last-child{font-size:19px}
 .rd-size button:disabled{opacity:.3;cursor:default}
-.rd-size i{width:1px;height:16px;background:var(--chip-2)}
+.rd-size i{width:1px;height:16px;background:var(--fill2)}
 #cmtRefresh.busy svg{animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 #cmtScroll{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
 
-.cmt{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.cmt{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 .cmt:last-child{border-bottom:0}
 .cmt.enter{animation:rowIn .26s var(--ease) both}
 @keyframes rowIn{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
-.av{position:relative;flex:none;width:calc(var(--fs)*2);height:calc(var(--fs)*2);border-radius:50%;overflow:hidden;background:var(--chip-2);color:var(--ink-2);
+.av{position:relative;flex:none;width:calc(var(--fs)*2);height:calc(var(--fs)*2);border-radius:50%;overflow:hidden;background:var(--fill2);color:var(--i2);
   display:grid;place-items:center;font:600 calc(var(--fs)*.82)/1 var(--font)}
 .av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
 .av.loaded img{opacity:1}
 .c-main{flex:1;min-width:0}
 .c-head{display:flex;align-items:center;gap:6px;min-height:calc(var(--fs)*1.3)}
-.c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--ink-2)}
-.c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--chip);color:var(--ink-2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
-.c-tag.author{background:var(--coral-soft);color:var(--coral-ink)}
+.c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--i2)}
+.c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--fillc);color:var(--i2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
+.c-tag.author{background:var(--ink);color:var(--inv)}
 /* Interaction marks (作者赞过, 作者回复过…) describe what happened to the comment, not who wrote it, so they whisper beside the time. */
-.c-tag.status{height:auto;padding:.22em .6em;background:var(--chip);color:var(--ink-3);font-size:inherit;font-weight:500}
-.c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font:500 calc(var(--fs)*.72)/1 var(--round);color:var(--ink-3)}
+.c-tag.status{height:auto;padding:.22em .6em;background:var(--fillc);color:var(--mu);font-size:inherit;font-weight:500}
+.c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font-size:calc(var(--fs)*.72);font-weight:500;line-height:1;color:var(--mu)}
 .c-likes svg{width:1.15em;height:1.15em}
 .c-body{margin-top:5px;font-size:var(--fs);line-height:1.58;color:var(--ink);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-wrap}
 .c-body img{display:inline-block;width:1.3em;height:1.3em;margin:0 .04em;vertical-align:-.3em;object-fit:contain}
@@ -444,61 +508,63 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .c-media.grid{display:grid;gap:8px}
 .c-media.two{grid-template-columns:repeat(2,1fr);max-width:min(248px,100%)}
 .c-media.three{grid-template-columns:repeat(3,1fr);max-width:min(312px,100%)}
-.c-img-btn{position:relative;display:block;padding:0;border-radius:12px;overflow:hidden;background:var(--chip);transition:transform .15s var(--ease)}
+.c-img-btn{position:relative;display:block;padding:0;border-radius:12px;overflow:hidden;background:var(--fillc);transition:transform .15s var(--ease)}
 .c-img-btn::before,.c-img-btn::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none}
-.c-img-btn::before{box-shadow:inset 0 0 0 1px var(--edge)}
+.c-img-btn::before{box-shadow:inset 0 0 0 1px var(--ru)}
 .c-img-btn::after{background:var(--ink);opacity:0;transition:opacity .12s}
+.c-img-btn.press{transform:scale(.97)}
+.c-img-btn.press::after{opacity:.06}
 .c-img-btn img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
 .c-img-btn.loaded img{opacity:1}
 .c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:112px;min-height:64px}
 .c-media.grid .c-img-btn{aspect-ratio:1;border-radius:10px}
 .c-img-btn.failed{display:grid;place-items:center;cursor:default}
 .c-media.one .c-img-btn.failed{display:inline-grid;min-width:0;min-height:0;height:40px;padding:0 14px}
-.c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--ink-3);text-align:center}
-.c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--ink-3)}
-.c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--chip-2)}
+.c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--mu);text-align:center}
+.c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--mu)}
+.c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--ru)}
 .c-replies.enter{animation:fadeIn .24s var(--ease) both}
 .c-replies .cmt{gap:10px;padding:4px 0 14px;border:0}
 .c-replies .cmt:last-child{padding-bottom:4px}
 .c-replies .av{width:calc(var(--fs)*1.5);height:calc(var(--fs)*1.5);font-size:calc(var(--fs)*.64)}
 .c-replies .c-body{font-size:calc(var(--fs)*.95)}
-.pill{position:relative;margin-top:12px;height:max(40px,calc(var(--fs)*2));padding:0 16px 0 14px;border-radius:99px;background:var(--chip);color:var(--ink);
+.pill{position:relative;margin-top:12px;height:max(40px,calc(var(--fs)*2));padding:0 16px 0 14px;border-radius:99px;background:var(--fillc);color:var(--ink);
   display:inline-flex;align-items:center;gap:6px;font-size:max(13px,calc(var(--fs)*.74));font-weight:600;transition:transform .15s var(--ease)}
 .pill svg{width:1.1em;height:1.1em}
-.pill[aria-busy="true"]{color:var(--ink-2)}
+.pill[aria-busy="true"]{color:var(--i2)}
+.pill.press{transform:scale(.97)}
 .spin{width:1em;height:1em;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
 
 .rd-foot{display:flex;justify-content:center;padding:14px 0 6px}
-.rd-more{height:44px;padding:0 20px;border-radius:22px;background:var(--chip);color:var(--ink-2);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;transition:transform .15s var(--ease)}
-.rd-more.end{background:transparent;color:var(--ink-3);font-weight:500}
+.rd-more{height:44px;padding:0 20px;border-radius:22px;background:var(--fillc);color:var(--i2);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;transition:transform .15s var(--ease)}
+.rd-more.end{background:transparent;color:var(--mu);font-weight:500}
+.rd-more.press{transform:scale(.97)}
 
 .rd-skeleton{animation:pulse 1.4s ease-in-out infinite}
-.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--edge)}
+.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 .sk:last-child{border-bottom:0}
-.sk .av{background:var(--chip)}
+.sk .av{background:var(--fillc)}
 .sk-lines{flex:1;display:flex;flex-direction:column;gap:11px;padding-top:4px}
-.sk-lines i{display:block;height:calc(var(--fs)*.78);border-radius:7px;background:var(--chip)}
+.sk-lines i{display:block;height:calc(var(--fs)*.78);border-radius:7px;background:var(--fillc)}
 .sk-lines i:first-child{width:34%;height:calc(var(--fs)*.62)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
 
 .rd-state{display:flex;flex-direction:column;align-items:center;text-align:center;padding:56px 8px 24px}
-.rd-state .badge{width:54px;height:54px;margin-bottom:18px;border-radius:50%;display:grid;place-items:center;background:var(--chip);color:var(--ink-2)}
-.rd-state .badge svg{width:24px;height:24px}
+.rd-state .badge{width:56px;height:56px;margin-bottom:18px;border-radius:50%;display:grid;place-items:center;background:var(--fillc);color:var(--i2);font-size:24px}
 .rd-state h4{font-size:18px;font-weight:600;color:var(--ink);margin-bottom:8px}
-.rd-state p{max-width:300px;font-size:15px;line-height:1.6;color:var(--ink-2);margin-bottom:26px;text-wrap:pretty}
+.rd-state p{max-width:300px;font-size:15px;line-height:1.6;color:var(--i2);margin-bottom:26px;text-wrap:pretty}
 .rd-state .opt{max-width:300px}
 .rd-in{animation:fadeIn .2s var(--ease) .04s both}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 
-#cmtNote{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--chip);color:var(--ink);font-size:14px;font-weight:500;
-  box-shadow:var(--shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
+#cmtNote{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:14px;font-weight:500;
+  box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
 #cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* ── photo viewer: always dark so the picture carries the light, whatever the theme ──
    Script sizes the picture to fill the stage (capped at 3× its pixels); max-* only guards the frame before that runs. */
 #photoLightbox{
-  --lb-bg:rgba(12,12,14,.97);--lb-ink:#F2F1EE;--lb-ink-2:rgba(242,241,238,.68);--lb-chip:rgba(255,255,255,.12);
+  --lb-bg:rgba(12,12,14,.97);--lb-ink:#F2F2F4;--lb-ink-2:rgba(242,242,244,.68);--lb-chip:rgba(255,255,255,.12);
   --sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
   position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;opacity:0;color:var(--lb-ink);
   transition:opacity .2s var(--ease),visibility 0s .2s}
@@ -515,200 +581,169 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
 .lb-fail{font-size:15px;color:var(--lb-ink-2)}
-.lb-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--lb-chip);color:var(--lb-ink);transition:transform .15s var(--ease),opacity .15s}
-.lb-btn svg{width:20px;height:20px}
+.lb-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--lb-chip);color:var(--lb-ink);font-size:20px;transition:transform .15s var(--ease),opacity .15s}
 .lb-btn:disabled{opacity:.3;cursor:default}
 .lb-btn.press{transform:scale(.94)}
 .lb-close{position:absolute;top:calc(var(--sa-t) + 14px);right:calc(var(--sa-r) + 14px)}
 .lb-nav{position:absolute;left:0;right:0;bottom:calc(var(--sa-b) + 18px);display:flex;align-items:center;justify-content:center;gap:22px}
-.lb-count{min-width:52px;text-align:center;font:600 15px/1 var(--round);color:var(--lb-ink-2);letter-spacing:.04em}
+.lb-count{min-width:52px;text-align:center;font-size:15px;font-weight:600;line-height:1;color:var(--lb-ink-2);letter-spacing:.04em}
 
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  #band,#ruler.glide,.panel,#toast,#modeChip,#notice,#speedTag,#rail .cap,#sleepPill .seg,.key,.chip,.opt,.tile,.switch::after,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote,.c-img-btn,.lb-btn,.lb-stage img{transition-property:opacity!important}
-  #cmtNote{transform:translate3d(-50%,0,0)}
-  .lb-stage img{transform:none!important}
+  .air,.panel,.mr,#nightSheet,#toast,#modeChip,#prompt,.lens,.rail-cap,.gb,.cap button,.cap.conn,.pt-btn,.opt,.sec,.nt-x,.switch::after,.ntm-c .ln,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote,.c-img-btn,.lb-btn,.lb-stage img,.sheen,.rs .kb{transition-property:opacity,visibility,background-color,color!important}
+  #toast,#cmtNote{transform:translate3d(-50%,0,0)!important}
+  #modeChip{transform:translate3d(-50%,0,0)!important}
+  #prompt{transform:translate3d(-50%,-50%,0)!important}
+  .lens,.rail-cap,.lb-stage img,.press,.sheen,.rs.drag .kb{transform:none!important}
   .cmt.enter,.c-replies.enter,.rd-in{animation:fadeIn .15s ease both!important}
-  .rd-skeleton,#cmtRefresh.busy svg,.spin{animation:none!important}
-  .panel{transform:none!important;opacity:0}
-  .sheet.open .panel{opacity:1}
-  .press{transform:none}
-  #anchor,body.holding #edgeGlow{animation:none!important}
-  .fx-ring,.fx-pop,.fx-heart,.fx-seek.back,.fx-seek.fwd{animation:fade .6s ease forwards!important}
-  .hold{display:none}
+  .rd-skeleton,#cmtRefresh.busy svg,.spin,.rs.snap .kb{animation:none!important}
+  .panel,.mr{transform:none!important;opacity:0}
+  .sheet.open .panel,#moreSheet.open .mr{opacity:1}
+  #nightSheet{transform:none!important;opacity:0;transition:opacity .15s,visibility 0s .15s!important}
+  #nightSheet.open{opacity:1;transition:opacity .15s!important}
+  .fx-ring,.fx-heart{animation:fade .6s ease forwards!important}
   @keyframes fade{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs id="rfDefs"></defs>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.6s-7.1-4.3-7.1-9.4A3.9 3.9 0 0 1 8.8 6.3c1.3 0 2.5.6 3.2 1.7.7-1.1 1.9-1.7 3.2-1.7a3.9 3.9 0 0 1 3.9 3.9c0 5.1-7.1 9.4-7.1 9.4z"/></symbol>
+  <symbol id="i-heart-f" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 19.6s-7.1-4.3-7.1-9.4A3.9 3.9 0 0 1 8.8 6.3c1.3 0 2.5.6 3.2 1.7.7-1.1 1.9-1.7 3.2-1.7a3.9 3.9 0 0 1 3.9 3.9c0 5.1-7.1 9.4-7.1 9.4z"/></symbol>
+  <symbol id="i-cmt" viewBox="0 0 24 24"><path d="M4.6 11.6c0-3.8 3.3-6.4 7.4-6.4s7.4 2.6 7.4 6.4-3.3 6.4-7.4 6.4c-.9 0-1.8-.1-2.6-.4l-3.7 1.3.9-3.1c-1.3-1.1-2-2.5-2-4.2z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4.6l2.3 4.6 5.1.8-3.7 3.6.9 5.1L12 16.3l-4.6 2.4.9-5.1-3.7-3.6 5.1-.8z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4.8 9.6h3l4.2-3.6v12l-4.2-3.6h-3z"/><path d="M15.4 9.2a4 4 0 0 1 0 5.6M17.9 6.8a7.4 7.4 0 0 1 0 10.4"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4.8 9.6h3l4.2-3.6v12l-4.2-3.6h-3z" fill="currentColor"/><path d="M15.6 9.6l4.8 4.8M20.4 9.6l-4.8 4.8"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4.8 9.2V4.8h4.4M14.8 4.8h4.4v4.4M19.2 14.8v4.4h-4.4M9.2 19.2H4.8v-4.4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4.2v7"/><path d="M7.4 7.4a6.8 6.8 0 1 0 9.2 0"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19 14.6A7.4 7.4 0 0 1 9.4 5a7.4 7.4 0 1 0 9.6 9.6z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3.6v1.6M12 18.8v1.6M3.6 12h1.6M18.8 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M6.1 17.9l1.1-1.1M16.8 7.2l1.1-1.1"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-playpause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.8 6.2v11.6l8-5.8z"/><path d="M15.4 6.6v10.8M19.6 6.6v10.8" stroke-width="2.2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17h.01"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M4.5 19.5l15-15"/></symbol>
+  <symbol id="i-web" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 10V8.5h1.5M14.5 8.5H16V10M16 14v1.5h-1.5M9.5 15.5H8V14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2-2.4 3.6"/><path d="M12 17.2h.01"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></symbol>
+  <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></symbol>
+</svg>
+
 <div id="app">
-  <header id="bar">
-    <div class="bar-left"><i id="dot" class="dot"></i><span id="conn">连接中</span></div>
-    <button id="sleepPill" data-cmd="sleep-sheet" aria-label="睡前休眠">
-      <i class="seg bridge"></i><i class="seg cap-l"></i><i class="seg cap-r"></i>
-      <span id="sleepTime"></span>
-      <svg class="i moon idle" viewBox="0 0 24 24"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
-      <svg class="i moon lit" viewBox="0 0 24 24"><path class="solid" d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"/></svg>
+  <i class="air" id="air"></i><i class="grain"></i>
+  <header id="top">
+    <button id="connCap" class="cap conn lg" data-rf="cap" data-cmd="conn">
+      <i id="lamp" class="lamp hollow wait"></i><span id="conn">连接中</span>
+      <span id="capTimer" class="tmr" hidden><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg><span id="sleepTime"></span></span>
     </button>
-    <button class="icon-btn" data-cmd="power-sheet" aria-label="收工关屏" aria-controls="powerSheet">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 5.5a8 8 0 1 0 10 0"/></svg>
-    </button>
-    <button class="icon-btn" data-cmd="theme" aria-label="切换深浅色">
-      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path class="solid" d="M12 4a8 8 0 0 1 0 16z"/></svg>
-    </button>
-    <button class="icon-btn" data-cmd="help-sheet" aria-label="手势帮助">
-      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2-2.4 3.6"/><path d="M12 17.2h.01"/></svg>
-    </button>
+    <div class="cap duo lg" data-rf="cap" role="group" aria-label="外观与收工">
+      <i class="sheen"></i>
+      <button data-cmd="theme" aria-label="切换深浅色">
+        <svg class="i ic-dark" aria-hidden="true"><use href="#i-sun"/></svg><svg class="i ic-light" aria-hidden="true"><use href="#i-moon"/></svg>
+      </button>
+      <button data-cmd="night-sheet" aria-label="收工与定时息屏" aria-controls="nightSheet"><svg class="i" aria-hidden="true"><use href="#i-power"/></svg></button>
+    </div>
   </header>
 
-  <div id="axBanner" hidden>
-    <svg class="i" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17h.01"/></svg>
-    <span>请在 Mac「躺刷」窗口中授权辅助功能</span>
-  </div>
+  <p id="axBanner" hidden><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>请在 Mac「躺刷」窗口中授权辅助功能</span></p>
 
   <main id="zone" aria-label="触控板">
     <div id="ticks"></div>
-    <div id="band"></div>
-    <div id="bandLabel"></div>
-    <div id="edgeGlow"></div>
-    <div id="anchor"></div>
+    <div id="rail" aria-hidden="true">
+      <div class="line"><i></i></div>
+      <div class="rail-cap lg" data-rf="rail"><div class="well"><div class="fill"></div></div></div>
+      <div class="rail-num lg" data-rf="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
+    </div>
+    <div class="swp" id="swp">
+      <div class="say" id="say" aria-live="polite"></div>
+      <div class="quiet"><b id="tonight">0</b><span>条 · 今晚</span></div>
+    </div>
     <div id="intro" aria-hidden="true">
       <p><b>上滑</b> 下一条 · <b>下滑</b> 上一条</p>
       <p><b>轻点</b> 暂停 · <b>双击</b> 点赞 · <b>长按</b> 2× 倍速</p>
       <p><b>右侧边缘</b> 上下拖 · 音量</p>
     </div>
-    <button id="modeChip" data-cmd="comment" aria-label="退出评论滚屏">
-      <svg class="i" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>评论滚屏 · 点击返回
+    <div class="lens lg" id="lens" data-rf="lens" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-playpause"/></svg><b>2.0×</b></div>
+    <button id="modeChip" class="lg" data-rf="cap" data-cmd="comment" aria-label="退出评论滚屏">
+      <svg class="i" aria-hidden="true"><use href="#i-updown"/></svg><span>评论滚屏 · 点击返回</span>
     </button>
-    <button id="notice" hidden></button>
-    <div id="speedTag">2.0× 倍速中</div>
-    <div id="rail" aria-hidden="true">
-      <div class="line"><i></i></div>
-      <div class="cap"><div class="well"><div class="fill"></div></div></div>
-      <div class="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
+    <div id="prompt" class="lg" data-rf="prompt" role="status" aria-hidden="true">
+      <span class="pt-copy"><span id="promptTitle"></span><span id="promptSub"></span></span>
+      <button id="promptBtn" class="pt-btn"></button>
     </div>
     <div id="fx"></div>
-    <div id="toast" role="status" aria-live="polite"></div>
   </main>
 
-  <nav id="dock">
-    <button class="key" data-cmd="like">
-      <svg class="i" viewBox="0 0 24 24"><path d="M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z"/></svg>
-      <span>点赞</span>
-    </button>
-    <button class="key" id="cmtBtn" data-cmd="comment">
-      <svg class="i" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M8 10h8M8 13h5"/></svg>
-      <span>评论</span>
-    </button>
-    <button class="key" data-act="favorite" data-label="已收藏">
-      <svg class="i" viewBox="0 0 24 24"><path d="m12 4.5 2.3 4.7 5.2.8-3.8 3.6.9 5.1L12 16.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/></svg>
-      <span>收藏</span>
-    </button>
-    <button class="key" id="muteBtn" data-cmd="mute">
-      <svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/><path class="x" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
-      <span id="muteLbl">静音</span>
-    </button>
-    <button class="key" id="moreBtn" data-cmd="more-sheet">
-      <i id="updateDot" hidden aria-hidden="true"></i>
-      <svg class="i" viewBox="0 0 24 24"><circle class="solid" cx="6" cy="12" r="1.4"/><circle class="solid" cx="12" cy="12" r="1.4"/><circle class="solid" cx="18" cy="12" r="1.4"/></svg>
-      <span>更多</span>
+  <nav id="dock" class="lg" data-rf="dock" aria-label="快捷操作">
+    <i class="sheen"></i>
+    <button class="gb" data-cmd="like" aria-label="点赞"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></button>
+    <button class="gb" id="cmtBtn" data-cmd="comment" aria-label="评论"><svg class="i" aria-hidden="true"><use href="#i-cmt"/></svg></button>
+    <button class="gb" data-act="favorite" data-label="已收藏" aria-label="收藏"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg></button>
+    <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-vol"/><use class="f" href="#i-mute"/></svg></button>
+    <button class="gb" data-act="fullscreen" data-label="全屏" aria-label="全屏"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
+    <button class="gb" id="moreBtn" data-cmd="more-sheet" aria-label="更多" aria-controls="moreSheet">
+      <svg class="i" aria-hidden="true"><use href="#i-more"/></svg><i id="updateDot" hidden aria-hidden="true"></i>
     </button>
   </nav>
 </div>
 
-<section id="sleepSheet" class="sheet" aria-hidden="true">
-  <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
-    <div class="grip"></div>
-    <div class="head"><h3>睡前休眠</h3><span id="sleepSub" class="sub"></span></div>
-    <div class="dial-read"><span id="dialValue">30</span><small>分钟</small></div>
-    <div class="dial" id="dial" aria-label="拨动选择分钟">
-      <div id="ruler"></div>
-      <div class="needle"></div>
-    </div>
-    <div class="chips" id="chips">
-      <button class="chip" data-cmd="sleep-chip" data-min="15">15<small>分</small></button>
-      <button class="chip" data-cmd="sleep-chip" data-min="30">30<small>分</small></button>
-      <button class="chip" data-cmd="sleep-chip" data-min="60">60<small>分</small></button>
-      <button class="chip" id="customChip" data-cmd="sleep-chip" data-min="0" hidden><span id="customMin"></span><small>分</small><i class="mark"></i></button>
-    </div>
-    <button id="sleepMainBtn" class="opt primary" data-cmd="sleep-main"></button>
-    <div class="switch-row">
-      <span>息屏时退出抖音</span>
-      <button id="quitSwitch" class="switch" role="switch" aria-checked="true" data-cmd="toggle-quit" aria-label="息屏时退出抖音"></button>
-    </div>
-    <button id="sleepNowBtn" class="opt ghost" data-cmd="sleep-now">
-      <svg class="i" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span id="sleepNowLbl">立即停播并锁屏关屏</span>
-    </button>
-  </div>
-</section>
+<div id="toast" role="status" aria-live="polite"></div>
 
-<section id="powerSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="powerTitle">
+<section id="moreSheet" class="sheet" aria-hidden="true" aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
-    <div class="grip"></div>
-    <div class="head"><h3 id="powerTitle">收工</h3><span class="sub">关闭大屏 · 保持 Mac 后台运行</span></div>
-    <button class="opt primary" data-cmd="power-lock">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>退出抖音并锁屏关屏
-    </button>
-    <button class="opt ghost" data-cmd="quit-douyin">仅退出抖音</button>
-    <button class="cancel" data-cmd="close">取消</button>
-  </div>
-</section>
-
-<section id="moreSheet" class="sheet" aria-hidden="true">
-  <div class="scrim" data-cmd="close"></div>
-  <div class="panel scroll-y">
-    <div class="grip"></div>
-    <div id="updateCard" hidden>
-      <div class="update-copy" role="status">
-        <strong id="updateTitle"></strong>
-        <span id="updateDetail" hidden></span>
+  <div class="mr lg" data-rf="menu">
+    <div class="mr-scroll scroll-y">
+      <div id="updateCard" hidden>
+        <div class="update-copy" role="status">
+          <strong id="updateTitle"></strong>
+          <span id="updateDetail" hidden></span>
+        </div>
+        <div class="update-actions">
+          <button class="update-btn" id="updateRelease" data-cmd="update-release" hidden>发布页</button>
+          <button class="update-btn" id="updateAction" data-cmd="update-install"></button>
+        </div>
       </div>
-      <div class="update-actions">
-        <button class="update-btn" id="updateRelease" data-cmd="update-release" hidden>发布页</button>
-        <button class="update-btn" id="updateAction" data-cmd="update-install"></button>
+      <button class="mi" data-act="clear_screen" data-label="已清屏"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg>清屏</button>
+      <button class="mi" data-act="web_fullscreen" data-label="网页全屏"><svg class="i" aria-hidden="true"><use href="#i-web"/></svg>网页全屏</button>
+      <button class="mi" data-cmd="reconnect"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>刷新连接</button>
+      <button class="mi" data-cmd="pair"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>重新配对</button>
+      <button class="mi" data-cmd="help-sheet"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>手势说明</button>
+      <hr>
+      <div class="ga">
+        <div class="ga-h"><span id="glassLabel">玻璃透明度</span><output id="glassOut" for="glassRange"></output></div>
+        <div class="ga-track">
+          <div class="rs" id="glassRange" role="slider" tabindex="0" aria-labelledby="glassLabel" aria-valuemin="15" aria-valuemax="95">
+            <div class="tr"><div class="fl"></div></div>
+            <div class="nw"><i class="kb" id="glassKnob" data-rf="knob"></i></div>
+          </div>
+          <div class="gpre" id="glassPresets"></div>
+        </div>
+      </div>
+      <hr id="moreTailRule" hidden>
+      <button id="openInAppBtn" class="mi" data-cmd="open-in-app" hidden><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>在「躺刷」App 中打开</button>
+      <div id="updateRow" hidden>
+        <span>版本 <span id="updateVersion" role="status"></span></span>
+        <button class="update-btn" id="updateCheck" data-cmd="update-check">检查更新</button>
       </div>
     </div>
-    <div class="tiles">
-      <button class="tile" id="launchTile" data-cmd="launch">
-        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path id="launchIcon" d="M7 4.5v15l12-7.5z"/></svg>
-        <span id="launchLabel">一键开刷</span>
-      </button>
-      <button class="tile" data-act="clear_screen" data-label="已清屏">
-        <svg class="i" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M4.5 19.5l15-15"/></svg>清屏
-      </button>
-      <button class="tile" data-act="fullscreen" data-label="全屏">
-        <svg class="i" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>全屏
-      </button>
-      <button class="tile" data-act="web_fullscreen" data-label="网页全屏">
-        <svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 10V8.5h1.5M14.5 8.5H16V10M16 14v1.5h-1.5M9.5 15.5H8V14"/></svg>网页全屏
-      </button>
-      <button class="tile" data-cmd="pair">
-        <svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>重新配对
-      </button>
-      <button class="tile" data-cmd="reconnect">
-        <svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>刷新连接
-      </button>
-    </div>
-    <button id="openInAppBtn" class="opt" data-cmd="open-in-app" hidden>
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></svg>
-      <span>在「躺刷」App 中打开</span>
-    </button>
-    <div id="updateRow" hidden>
-      <div>应用更新<span id="updateVersion" role="status"></span></div>
-      <button class="update-btn" id="updateCheck" data-cmd="update-check">检查更新</button>
-    </div>
-    <button class="cancel" data-cmd="close">取消</button>
   </div>
 </section>
 
-<section id="helpSheet" class="sheet" aria-hidden="true">
+<section id="helpSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
     <div class="grip"></div>
-    <div class="head"><h3>手势</h3><span class="sub">在触控板上操作</span></div>
+    <div class="head"><h3 id="helpTitle">手势</h3><span class="sub">在触控板上操作</span></div>
     <ul class="gestures">
       <li><b>上滑</b><span>下一条</span></li>
       <li><b>下滑</b><span>上一条</span></li>
@@ -723,6 +758,33 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   </div>
 </section>
 
+<section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
+  <i class="air"></i><i class="grain"></i>
+  <div class="nt-body">
+    <div class="nt-h"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-rf="circle" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="ntm">
+      <div class="ntm-h"><span>定时息屏</span><button id="sleepCancel" data-cmd="sleep-cancel">取消</button></div>
+      <div id="nightValue" role="timer" aria-live="off"></div>
+      <div id="nightSub"></div>
+      <div class="ntm-c lg" id="timerChips" data-rf="chips" role="group" aria-label="定时时长">
+        <i class="ln"></i>
+        <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
+        <button data-cmd="sleep-chip" data-min="30" aria-pressed="false">30<small>分</small></button>
+        <button data-cmd="sleep-chip" data-min="45" aria-pressed="false">45<small>分</small></button>
+        <button data-cmd="sleep-chip" data-min="60" aria-pressed="false">60<small>分</small></button>
+      </div>
+    </div>
+    <button id="quitSwitch" class="rowsw lg" data-rf="row" role="switch" aria-checked="true" data-cmd="toggle-quit"><span>息屏时退出抖音</span><i class="switch"></i></button>
+    <div class="nt-fill"></div>
+    <div id="slide" class="sld lg" data-rf="row" role="slider" aria-label="滑动确认：退出抖音并关屏" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+      <div class="sld-well"><i class="sld-fill" id="slideFill"></i></div>
+      <span class="sld-label" id="slideLabel">滑动 · 退出抖音并关屏</span>
+      <i class="sld-knob" id="slideKnob" data-rf="knob"><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></i>
+    </div>
+    <button class="sec lg" data-rf="row" data-cmd="quit-douyin"><span>仅退出抖音</span></button>
+  </div>
+</section>
+
 <section id="commentSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
@@ -733,12 +795,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         <div class="rd-size" role="group" aria-label="评论字号">
           <button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><i aria-hidden="true"></i><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
         </div>
-        <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>
-        </button>
-        <button class="icon-btn" data-cmd="close" aria-label="关闭评论">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-        </button>
+        <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-cmd="close" aria-label="关闭评论"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
     </header>
     <div id="cmtScroll" class="scroll-y">
@@ -749,7 +807,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
         <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:64%"></i></div></div>
       </div>
       <div id="cmtState" class="rd-state" hidden>
-        <div class="badge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></svg></div>
+        <div class="badge"><svg class="i" aria-hidden="true"><use href="#i-chat-warn"/></svg></div>
         <h4 id="cmtStateTitle"></h4>
         <p id="cmtStateText"></p>
         <button class="opt primary" data-cmd="reader-retry">重试</button>
@@ -770,39 +828,31 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     <i class="spin lb-spin" aria-hidden="true"></i>
     <p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
   </div>
-  <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片">
-    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-  </button>
+  <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
   <div id="lbNav" class="lb-nav" hidden>
-    <button id="lbPrev" class="lb-btn" type="button" data-cmd="photo-prev" aria-label="上一张">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>
-    </button>
+    <button id="lbPrev" class="lb-btn" type="button" data-cmd="photo-prev" aria-label="上一张"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
     <span id="lbCount" class="lb-count" aria-live="polite"></span>
-    <button id="lbNext" class="lb-btn" type="button" data-cmd="photo-next" aria-label="下一张">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>
-    </button>
+    <button id="lbNext" class="lb-btn" type="button" data-cmd="photo-next" aria-label="下一张"><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></button>
   </div>
 </section>
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
   <div class="pair-card">
     <div class="badge">
-      <svg id="pairBadgeLink" class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
-      <svg id="pairBadgeQr" class="i" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></svg>
+      <svg id="pairBadgeLink" class="i" aria-hidden="true"><use href="#i-link"/></svg>
+      <svg id="pairBadgeQr" class="i" aria-hidden="true" hidden><use href="#i-qr"/></svg>
     </div>
     <h2 id="pairTitle">尚未配对</h2>
     <p id="pairText">在 Mac「躺刷」窗口点右上角「配对」扫码</p>
     <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></svg>
-      <span id="pairScanLbl">扫码配对</span>
+      <svg class="i" aria-hidden="true"><use href="#i-scan"/></svg><span id="pairScanLbl">扫码配对</span>
     </button>
     <div id="pairHintWrap" hidden>
       <p id="pairHint" class="pair-hint" role="alert"></p>
       <button id="pairSettingsBtn" class="opt ghost" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
     </div>
     <button id="pairToggleManual" data-cmd="pair-toggle-manual" aria-expanded="false" aria-controls="pairManualBox" hidden>
-      <span>手动粘贴配对链接</span>
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      <span>手动粘贴配对链接</span><svg class="i" aria-hidden="true"><use href="#i-down"/></svg>
     </button>
     <div id="pairManualBox">
       <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
@@ -823,9 +873,12 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   const PREFS_KEY = 'douyin_remote_prefs';
   const THEME_KEY = 'couchswipe_theme';
   const INTRO_KEY = 'couchswipe_intro_seen';
+  const GLASS_KEY = 'couchswipe_glass';
+  const TONIGHT_KEY = 'couchswipe_tonight';
   const OFFLINE_MESSAGE = '正在寻找你的 Mac（请确认 Mac 已打开「躺刷」）';
 
   const HOLD_MS = 350;
+  const CHARGE_MS = 120;
   const DOUBLE_TAP_MS = 210;
   const DOUBLE_TAP_RADIUS = 64;
   const TAP_SLOP = 10;
@@ -849,41 +902,35 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   const POWER_TIMEOUT_MS = 35000;
   const FAILURE_TOAST_GAP_MS = 2500;
   const INTRO_MS = 2500;
+  const SAY_MS = 1100;
   const RAIL_COLLAPSE_MS = 500;
-  const DIAL_MIN = 1;
-  const DIAL_MAX = 120;
-  const DIAL_PX = 12;                // px per minute; 5-minute majors every 60px
-  const PRESET_MINUTES = [15, 30, 60];
+  const SLEEP_PRESETS = [15, 30, 45, 60];
+  // A night runs until 5 a.m., so a session that crosses midnight still counts as one evening.
+  const NIGHT_ROLLOVER_HOURS = 5;
   // Fallback patterns when the native bridge has no tuned haptics.
   const HAPTIC_FALLBACK = { tick: 6, detent: 4, confirm: 14, heart: [10, 50, 14], hold: 22, warn: [24, 60, 24], heavy: [30, 50, 30] };
-
-  const ICON = {
-    heart: '<svg viewBox="0 0 48 48"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF8A6E"/><stop offset="1" stop-color="#F2445A"/></linearGradient></defs>'
-      + '<path fill="url(#hg)" d="M24 41s-15-9.2-15-20.2A8.6 8.6 0 0 1 24 15a8.6 8.6 0 0 1 15 5.8C39 31.8 24 41 24 41z"/>'
-      + '<path fill="#FFFFFF" opacity=".55" d="M15.6 19.4a4.6 4.6 0 0 1 5.6-2.9c.8.3.6 1.4-.2 1.5a3.4 3.4 0 0 0-3.6 2.4c-.3.8-1.5.7-1.8-.1z"/></svg>',
-    playPause: '<svg class="i" viewBox="0 0 24 24"><path class="solid" d="M4.5 6.5v11l7.5-5.5z"/><path d="M15.5 7v10M19.5 7v10"/></svg>',
-    back: '<svg class="i" viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/></svg>',
-    fwd: '<svg class="i" viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5"/></svg>',
-  };
+  const EASE = 'cubic-bezier(.22,1,.36,1)';
+  const EASE_OUT_FAST = 'cubic-bezier(.4,0,1,1)';
 
   const $ = (id) => document.getElementById(id);
   const els = {
-    zone: $('zone'), fx: $('fx'), toast: $('toast'), band: $('band'), bandLabel: $('bandLabel'), ticks: $('ticks'),
-    notice: $('notice'), rail: $('rail'), railLevel: document.querySelector('#rail .line i'), railFill: document.querySelector('#rail .fill'),
-    railWell: document.querySelector('#rail .well'), railNum: document.querySelector('#rail .num'), railRoll: $('railRoll'), railStep: $('railStep'),
-    dot: $('dot'), conn: $('conn'), sleepPill: $('sleepPill'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
-    cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'), muteLbl: $('muteLbl'),
-    launchTile: $('launchTile'), launchIcon: $('launchIcon'), launchLabel: $('launchLabel'),
-    sleepSheet: $('sleepSheet'), powerSheet: $('powerSheet'), moreSheet: $('moreSheet'), helpSheet: $('helpSheet'),
+    app: $('app'), air: $('air'), zone: $('zone'), fx: $('fx'), toast: $('toast'), swp: $('swp'), say: $('say'), tonight: $('tonight'),
+    ticks: $('ticks'), lens: $('lens'), prompt: $('prompt'), promptTitle: $('promptTitle'), promptSub: $('promptSub'), promptBtn: $('promptBtn'),
+    rail: $('rail'), railLevel: document.querySelector('#rail .line i'), railFill: document.querySelector('#rail .fill'),
+    railWell: document.querySelector('#rail .well'), railCap: document.querySelector('.rail-cap'), railNum: document.querySelector('.rail-num'),
+    railRoll: $('railRoll'), railStep: $('railStep'),
+    connCap: $('connCap'), lamp: $('lamp'), conn: $('conn'), capTimer: $('capTimer'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
+    cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'),
+    moreSheet: $('moreSheet'), helpSheet: $('helpSheet'), nightSheet: $('nightSheet'),
+    glassRange: $('glassRange'), glassKnob: $('glassKnob'), glassOut: $('glassOut'), glassPresets: $('glassPresets'), moreTailRule: $('moreTailRule'),
+    nightValue: $('nightValue'), nightSub: $('nightSub'), timerChips: $('timerChips'), quitSwitch: $('quitSwitch'),
+    slide: $('slide'), slideFill: $('slideFill'), slideLabel: $('slideLabel'), slideKnob: $('slideKnob'),
     commentSheet: $('commentSheet'), cmtCount: $('cmtCount'), cmtSmaller: $('cmtSmaller'), cmtLarger: $('cmtLarger'), cmtRefresh: $('cmtRefresh'),
     cmtScroll: $('cmtScroll'), cmtSkeleton: $('cmtSkeleton'), cmtState: $('cmtState'), cmtStateTitle: $('cmtStateTitle'), cmtStateText: $('cmtStateText'),
     cmtLegacy: $('cmtLegacy'), cmtFeed: $('cmtFeed'), cmtFoot: $('cmtFoot'), cmtMore: $('cmtMore'), cmtNote: $('cmtNote'), cmtLive: $('cmtLive'),
     photoLightbox: $('photoLightbox'), lbStage: $('lbStage'), lbImg: $('lbImg'), lbFail: $('lbFail'), lbClose: $('lbClose'),
     lbNav: $('lbNav'), lbPrev: $('lbPrev'), lbNext: $('lbNext'), lbCount: $('lbCount'),
-    sleepSub: $('sleepSub'), dial: $('dial'), ruler: $('ruler'), dialValue: $('dialValue'), chips: $('chips'),
-    customChip: $('customChip'), customMin: $('customMin'), sleepMainBtn: $('sleepMainBtn'),
-    sleepNowBtn: $('sleepNowBtn'), sleepNowLbl: $('sleepNowLbl'), quitSwitch: $('quitSwitch'),
-    openInAppBtn: $('openInAppBtn'),
+    openInAppBtn: $('openInAppBtn'), rfDefs: $('rfDefs'),
     pair: $('pair'), pairBadgeLink: $('pairBadgeLink'), pairBadgeQr: $('pairBadgeQr'),
     pairTitle: $('pairTitle'), pairText: $('pairText'), pairScanBtn: $('pairScanBtn'), pairScanLbl: $('pairScanLbl'),
     pairHintWrap: $('pairHintWrap'), pairHint: $('pairHint'), pairSettingsBtn: $('pairSettingsBtn'),
@@ -955,13 +1002,15 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   /* ── theme ── */
 
+  // Must stay equal to the page canvas --cv and to MainActivity BG_DARK / BG_LIGHT.
+  const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' };
   const systemDark = matchMedia('(prefers-color-scheme: dark)');
   const explicitTheme = () => document.documentElement.getAttribute('data-theme');
   const effectiveDark = () => (explicitTheme() ? explicitTheme() === 'dark' : systemDark.matches);
 
   function syncTheme() {
     const dark = effectiveDark();
-    els.themeColor.setAttribute('content', dark ? '#0F0F12' : '#F7F6F3');
+    els.themeColor.setAttribute('content', dark ? CANVAS.dark : CANVAS.light);
     callBridge('setSystemBarStyle', dark);
     callBridge('setThemePreference', explicitTheme() || 'system');
   }
@@ -981,6 +1030,178 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     syncTheme();
   }
   systemDark.addEventListener('change', syncTheme);
+
+  /* ── liquid glass ── */
+
+  // Edge refraction ported from bilalgursen/liquid-glass (MIT) refractionMap.ts: offsets follow the
+  // reference shader, -dir · strength · ratio⁸, baked into an feDisplacementMap image so backdrop-filter
+  // bends the live page behind each control. Strength is a share of a 390-unit basis (one phone width).
+  const RF_BASIS = 390;
+  const RF_STRENGTH = { dock: 0.045, cap: 0.04, circle: 0.05, lens: 0.07, rail: 0.035, num: 0.05, prompt: 0.035, menu: 0.028, chips: 0.035, row: 0.032, knob: 0.06 };
+  const RF_OK = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#rf) blur(1px)');
+  const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const sdBox = (px, py, bx, by) => {
+    const dx = Math.abs(px) - bx, dy = Math.abs(py) - by;
+    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+  };
+
+  function createRefractionMap(width, height, radius, strength) {
+    const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const hx = width / 2, hy = height / 2, minHalf = Math.min(hx, hy), r = Math.min(radius, minHalf);
+    const offsets = new Float32Array(w * h * 2);
+    let max = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const px = x + 0.5 - hx, py = y + 0.5 - hy;
+        const d = sdBox(px, py, hx - r, hy - r) - r;
+        const ratio = clamp(1 - Math.abs(d) / minHalf, 0, 1);
+        const len = Math.max(Math.hypot(px, py), 0.0001);
+        const k = strength * Math.pow(ratio, 8) * smoothstep(1.5, -0.5, d);
+        const ox = (-px / len) * k * RF_BASIS, oy = (-py / len) * k * RF_BASIS;
+        offsets[(y * w + x) * 2] = ox;
+        offsets[(y * w + x) * 2 + 1] = oy;
+        max = Math.max(max, Math.abs(ox), Math.abs(oy));
+      }
+    }
+    const scale = Math.max(max * 2, 1);
+    const image = ctx.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      image.data[i * 4] = Math.round((offsets[i * 2] / scale + 0.5) * 255);
+      image.data[i * 4 + 1] = Math.round((offsets[i * 2 + 1] / scale + 0.5) * 255);
+      image.data[i * 4 + 2] = 128;
+      image.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return { href: canvas.toDataURL(), scale };
+  }
+
+  const rfFilters = new Map();
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function refract(el) {
+    if (!RF_OK || reduceMotion.matches) { el.style.removeProperty('--rf'); return; }
+    const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
+    if (!w || !h) return;
+    const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    const strength = RF_STRENGTH[el.dataset.rf] || RF_STRENGTH.cap;
+    const key = `${w}x${h}r${radius}s${strength}`;
+    let id = rfFilters.get(key);
+    if (!id) {
+      const map = createRefractionMap(w, h, radius, strength);
+      if (!map) return;
+      id = 'rf' + rfFilters.size;
+      const filter = document.createElementNS(SVG_NS, 'filter');
+      const attrs = { id, x: 0, y: 0, width: w, height: h, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' };
+      for (const [k, v] of Object.entries(attrs)) filter.setAttribute(k, v);
+      const image = document.createElementNS(SVG_NS, 'feImage');
+      for (const [k, v] of Object.entries({ href: map.href, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'map' })) image.setAttribute(k, v);
+      const displace = document.createElementNS(SVG_NS, 'feDisplacementMap');
+      for (const [k, v] of Object.entries({ in: 'SourceGraphic', in2: 'map', scale: map.scale, xChannelSelector: 'R', yChannelSelector: 'G' })) displace.setAttribute(k, v);
+      filter.append(image, displace);
+      els.rfDefs.appendChild(filter);
+      rfFilters.set(key, id);
+    }
+    el.style.setProperty('--rf', `url(#${id})`);
+  }
+  // One observer covers first layout, size changes (a timer joining the capsule) and elements leaving display:none.
+  const rfObserver = new ResizeObserver((entries) => entries.forEach((entry) => refract(entry.target)));
+  const refractAll = () => document.querySelectorAll('[data-rf]').forEach(refract);
+  reduceMotion.addEventListener('change', refractAll);
+
+  // Glass level 15–95: three named stops with a ±2% magnet, persisted per device. CSS derives every optic from --glass.
+  const GLASS = { min: 15, max: 95, fallback: 50, magnet: 2, presets: [['清透', 25], ['标准', 50], ['磨砂', 80]] };
+  const glassName = (g) => (g < 38 ? '清透' : g < 66 ? '标准' : '磨砂');
+  const glassFraction = (g) => (g - GLASS.min) / (GLASS.max - GLASS.min);
+  let glassLevel = (() => {
+    const saved = Number(storage.get(GLASS_KEY));
+    return Number.isInteger(saved) && saved >= GLASS.min && saved <= GLASS.max ? saved : GLASS.fallback;
+  })();
+
+  function buildGlassControl() {
+    const track = els.glassRange;
+    const frag = document.createDocumentFragment();
+    for (const [name, value] of GLASS.presets) {
+      const left = (glassFraction(value) * 100).toFixed(2) + '%';
+      const detent = document.createElement('i');
+      detent.className = 'dt';
+      detent.style.left = left;
+      track.insertBefore(detent, track.querySelector('.nw'));
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.cmd = 'glass-preset';
+      button.dataset.v = String(value);
+      button.style.left = left;
+      button.textContent = name;
+      frag.appendChild(button);
+    }
+    els.glassPresets.appendChild(frag);
+  }
+
+  function renderGlass() {
+    document.documentElement.style.setProperty('--glass', String(glassLevel));
+    const text = `${glassName(glassLevel)} ${glassLevel}%`;
+    els.glassOut.textContent = text;
+    els.glassRange.style.setProperty('--p', glassFraction(glassLevel).toFixed(4));
+    els.glassRange.setAttribute('aria-valuenow', String(glassLevel));
+    els.glassRange.setAttribute('aria-valuetext', text);
+    els.glassPresets.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === glassLevel)));
+  }
+
+  // The only way the level changes: clamps, applies the magnet, stores and renders.
+  function setGlass(value, { magnet = true } = {}) {
+    let level = clamp(Math.round(value), GLASS.min, GLASS.max);
+    const stop = magnet ? GLASS.presets.find(([, p]) => Math.abs(p - level) <= GLASS.magnet) : null;
+    if (stop) level = stop[1];
+    if (level === glassLevel) return;
+    glassLevel = level;
+    storage.set(GLASS_KEY, String(level));
+    renderGlass();
+    if (stop || GLASS.presets.some(([, p]) => p === level)) {
+      haptic('detent');
+      if (!reduceMotion.matches) {
+        els.glassRange.classList.remove('snap');
+        void els.glassRange.offsetWidth;
+        els.glassRange.classList.add('snap');
+      }
+    }
+  }
+
+  els.glassRange.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return;
+    const track = els.glassRange;
+    try { track.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    track.classList.add('drag');
+    const follow = (ev) => {
+      const r = track.getBoundingClientRect();
+      setGlass(GLASS.min + clamp((ev.clientX - r.left) / r.width, 0, 1) * (GLASS.max - GLASS.min));
+    };
+    const end = () => {
+      track.classList.remove('drag');
+      track.removeEventListener('pointermove', follow);
+      track.removeEventListener('pointerup', end);
+      track.removeEventListener('pointercancel', end);
+    };
+    follow(e);
+    track.addEventListener('pointermove', follow);
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+  });
+  els.glassRange.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    setGlass(glassLevel + step, { magnet: false });
+  });
+
+  // Hitstop: the moment something lands, the control gives one tiny squeeze.
+  function hitstop(el) {
+    if (reduceMotion.matches) return;
+    el.animate([{ transform: 'scale(1)' }, { transform: 'scale(.985)' }, { transform: 'scale(1)' }], { duration: 150, easing: 'ease-out' });
+  }
 
   /* ── network ── */
 
@@ -1217,41 +1438,59 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     if (!s || !(s.sleepTimerRemainingSec > 0)) return 0;
     return Math.max(0, Math.round(s.sleepTimerRemainingSec - (Date.now() - state.statusAt) / 1000));
   }
-  const customSleepMinutes = () => {
-    const value = state.status && state.status.customSleepMinutes;
-    return Number.isInteger(value) && value > 0 ? value : null;
-  };
   const activeSleepMinutes = () => {
     const total = state.status && state.status.sleepTimerTotalSec;
     return sleepRemaining() && total > 0 && total % 60 === 0 ? total / 60 : null;
   };
 
+  // What the centre of the pad offers when the big screen is not ready to be swiped.
+  const PROMPTS = {
+    off: { title: '正在寻找你的 Mac', sub: '请确认 Mac 已打开「躺刷」', action: '刷新', cmd: 'reconnect' },
+    opening: { title: '正在打开抖音', sub: '进入推荐流后即可盲操', action: '开刷中…', cmd: '' },
+    idle: { title: '抖音未运行', sub: '一键打开并进入推荐流', action: '一键开刷', cmd: 'launch' },
+    discover: { title: '抖音在精选页', sub: '切到推荐流再刷', action: '切到推荐', cmd: 'launch' },
+    other: { title: '抖音不在推荐流', sub: '切回推荐流再刷', action: '切回推荐', cmd: 'launch' },
+    background: { title: '抖音不在前台', sub: '切回大屏继续刷', action: '切回大屏', cmd: 'launch' },
+  };
+
+  function promptKind(s, online) {
+    if (state.link === 'off') return 'off';
+    if (!online) return '';
+    if (state.watching || s.douyinOpening === true) return 'opening';
+    if (s.douyinRunning === false) return 'idle';
+    if (s.douyinFeedState === 'discover') return 'discover';
+    if (s.douyinFeedState === 'other') return 'other';
+    if (s.douyinFrontmost === false) return 'background';
+    return '';
+  }
+
+  function renderPrompt(kind) {
+    const copy = PROMPTS[kind];
+    const shown = Boolean(copy);
+    if (shown) {
+      els.promptTitle.textContent = copy.title;
+      els.promptSub.textContent = copy.sub;
+      els.promptBtn.textContent = copy.action;
+      els.promptBtn.dataset.cmd = copy.cmd;
+      els.promptBtn.disabled = !copy.cmd;
+    }
+    if (els.prompt.classList.contains('on') === shown) return;
+    els.prompt.classList.toggle('on', shown);
+    els.prompt.setAttribute('aria-hidden', String(!shown));
+  }
+
   function renderStatus() {
     const s = state.status || {};
     const online = state.link === 'ok';
     const isNative = Boolean(nativeBridge());
-    els.dot.className = 'dot' + (state.link === 'connecting' ? '' : ' ' + state.link);
+    els.lamp.className = 'lamp' + (online ? '' : state.link === 'connecting' ? ' hollow wait' : ' hollow');
     els.conn.textContent = online ? (s.host || 'Mac') : state.link === 'auth' ? '未配对' : state.link === 'off' ? (isNative ? '正在寻找 Mac' : '未连接') : '连接中';
+    els.connCap.setAttribute('aria-label', online ? `已连接 ${s.host || 'Mac'} · 打开收工与定时息屏` : state.link === 'auth' ? '未配对 · 点按配对' : '未连接 · 点按刷新连接');
     els.axBanner.hidden = !(online && s.accessibility === false);
     els.muteBtn.classList.toggle('on', state.muted);
-    els.muteLbl.textContent = state.muted ? '已静音' : '静音';
-
-    const opening = state.watching || s.douyinOpening === true;
-    let notice = '', tone = '';
-    if (state.link === 'off') { notice = OFFLINE_MESSAGE; tone = 'warn'; }
-    else if (online && opening) { notice = '正在打开并进入推荐流…'; }
-    else if (online && s.douyinRunning === false) { notice = '抖音未运行 · 点此一键开刷'; tone = 'action'; }
-    else if (online && s.douyinFeedState === 'discover') { notice = '抖音在精选页 · 点此切到推荐'; tone = 'action'; }
-    else if (online && s.douyinFeedState === 'other') { notice = '抖音不在推荐流 · 点此切回推荐'; tone = 'action'; }
-    else if (online && s.douyinFrontmost === false) { notice = '抖音不在前台 · 点此切回大屏'; tone = 'action'; }
-    els.notice.textContent = notice;
-    els.notice.className = tone;
-    els.notice.hidden = !notice;
-    els.notice.disabled = tone !== 'action';
-    els.notice.dataset.cmd = tone === 'action' ? 'launch' : '';
-    els.launchTile.disabled = opening;
-    els.launchLabel.textContent = opening ? '开刷中…' : s.douyinRunning ? '切回推荐' : '一键开刷';
-    els.launchIcon.setAttribute('d', s.douyinRunning ? 'M9 5l-5 5 5 5M5 10h9a5 5 0 0 1 0 10' : 'M7 4.5v15l12-7.5z');
+    els.muteBtn.setAttribute('aria-pressed', String(state.muted));
+    els.muteBtn.setAttribute('aria-label', state.muted ? '已静音，点按取消' : '静音');
+    renderPrompt(promptKind(s, online));
     if (!gesture.volume) renderRailIdle();
     renderSleep();
     syncOpenInAppEntry();
@@ -1259,10 +1498,52 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
 
   function renderSleep() {
     const remaining = sleepRemaining();
-    els.sleepPill.classList.toggle('on', Boolean(remaining));
-    els.sleepPill.setAttribute('aria-label', remaining ? `睡前休眠 · 剩余 ${formatDuration(remaining)}` : '睡前休眠');
+    els.capTimer.hidden = !remaining;
     if (remaining) els.sleepTime.textContent = formatDuration(remaining);
-    if (els.sleepSheet.classList.contains('open')) renderSleepSheet();
+    if (els.nightSheet.classList.contains('open')) renderNight();
+  }
+
+  /* ── tonight counter: every swipe sent today, kept on this phone ── */
+
+  const nightKey = () => {
+    const d = new Date(Date.now() - NIGHT_ROLLOVER_HOURS * 3600000);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  };
+  const tonight = (() => {
+    try {
+      const saved = JSON.parse(storage.get(TONIGHT_KEY) || 'null');
+      if (saved && saved.night === nightKey() && Number.isInteger(saved.count) && saved.count >= 0) return saved;
+    } catch { /* fall through to a fresh night */ }
+    return { night: nightKey(), count: 0 };
+  })();
+
+  function rollTonight() {
+    if (tonight.night === nightKey()) return false;
+    tonight.night = nightKey();
+    tonight.count = 0;
+    return true;
+  }
+
+  function bumpTonight(delta) {
+    rollTonight();
+    tonight.count = Math.max(0, tonight.count + delta);
+    storage.set(TONIGHT_KEY, JSON.stringify(tonight));
+    swapText(els.tonight, String(tonight.count));
+  }
+
+  // Anti-ghosting: the old digits leave in 80ms before the new ones enter; rapid changes keep only the latest.
+  function swapText(el, value) {
+    if ((el._next ?? el.textContent) === value) return;
+    el._next = value;
+    if (!el.textContent || reduceMotion.matches) { el.textContent = value; el._next = undefined; return; }
+    el.getAnimations().forEach((a) => a.cancel());
+    const out = el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: 80, easing: EASE_OUT_FAST, fill: 'forwards' });
+    out.onfinish = () => {
+      el.textContent = el._next;
+      el._next = undefined;
+      out.cancel();
+      el.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: 170, easing: EASE });
+    };
   }
 
   /* ── feedback ── */
@@ -1274,6 +1555,26 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.toast.classList.add('on');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => els.toast.classList.remove('on'), 1700);
+  }
+
+  let sayTimer = 0;
+  function say(text) {
+    clearTimeout(sayTimer);
+    els.say.textContent = text;
+    els.say.classList.remove('armed');
+    document.body.classList.add('saying');
+    sayTimer = setTimeout(quietSay, SAY_MS);
+  }
+  // A swipe past its threshold previews where it will land before the finger lifts.
+  function previewSay(text) {
+    clearTimeout(sayTimer);
+    els.say.textContent = text;
+    els.say.classList.add('armed');
+    document.body.classList.add('saying');
+  }
+  function quietSay() {
+    clearTimeout(sayTimer);
+    document.body.classList.remove('saying');
   }
 
   // `finalAnimation` names the exit animation for effects that run more than one animation on themselves.
@@ -1289,6 +1590,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     els.fx.appendChild(el);
     return el;
   }
+  const HEART_FX = '<svg class="i" aria-hidden="true"><use href="#i-heart-f"/></svg>';
 
   const zoneSize = () => ({ w: els.zone.clientWidth, h: els.zone.clientHeight });
   const padCenterX = () => els.zone.clientWidth * EDGE_RATIO / 2;
@@ -1300,6 +1602,13 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     introTimer = setTimeout(() => document.body.classList.remove('intro'), INTRO_MS);
   }
   const hideIntro = () => { clearTimeout(introTimer); document.body.classList.remove('intro'); };
+
+  let lensTimer = 0;
+  function flashLens() {
+    els.lens.classList.add('blip');
+    clearTimeout(lensTimer);
+    lensTimer = setTimeout(() => els.lens.classList.remove('blip'), 560);
+  }
 
   /* ── rolling digits ── */
 
@@ -1339,24 +1648,28 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return { x: clientX - r.left, y: clientY - r.top };
   };
 
-  function doNext() { haptic('confirm'); forgetComments(); act('next'); }
-  function doPrev() { haptic('confirm'); forgetComments(); act('prev'); }
+  // The count follows what the Mac accepted: a swipe that fails to send is taken back off tonight's total.
+  function countSwipe(request) {
+    bumpTonight(1);
+    request.then((data) => { if (data === null) bumpTonight(-1); });
+  }
+  function doNext() { haptic('confirm'); forgetComments(); countSwipe(act('next')); }
+  function doPrev() { haptic('confirm'); forgetComments(); countSwipe(act('prev')); }
   function doPlayPause(point) {
     haptic('tick');
-    const { h } = zoneSize();
     spawnFx('fx-ring', point.x, point.y);
-    spawnFx('fx-pop', padCenterX(), h * 0.44, ICON.playPause);
+    flashLens();
     act('play_pause');
   }
   function doLike(point) {
     haptic('heart');
-    spawnFx('fx-heart', point.x, point.y, ICON.heart);
+    spawnFx('fx-heart', point.x, point.y, HEART_FX);
+    say('已赞');
     act('like');
   }
   function doSeek(forward) {
     haptic('confirm');
-    const { h } = zoneSize();
-    spawnFx('fx-seek ' + (forward ? 'fwd' : 'back'), padCenterX() + (forward ? 64 : -64), h * 0.44, (forward ? ICON.fwd : ICON.back) + `<span>${forward ? '快进' : '快退'}</span>`);
+    say(forward ? '快进' : '快退');
     act(forward ? 'seek_forward' : 'seek_backward');
   }
 
@@ -1390,66 +1703,75 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     doLike({ x: padCenterX(), y: h * 0.5 });
   }
 
-  /* ── swipe glow band ── */
+  /* ── swipe follow: the receipt layer rides the finger on a damped rubber band, the air behind follows at 30% ── */
 
-  let bandArmed = 0;          // -1 up (next), 1 down (prev), 0 idle
-  let bandResetTimer = 0;
-  const bandOffset = (dy) => {
-    // Rubber-band tension: follows 1:1 at first, then resists toward the pad edge.
-    const limit = els.zone.clientHeight * 0.42;
-    const sign = dy < 0 ? -1 : 1;
-    return sign * limit * (1 - 1 / (Math.abs(dy) * 0.9 / limit + 1));
-  };
+  let swipeArmed = 0;          // -1 up (next), 1 down (prev), 0 idle
+  let swipeFlight = null;
+  const swipeOffset = (dy) => Math.sign(dy) * 92 * (1 - Math.exp(-Math.abs(dy) / 210));
 
-  function placeBand(offset, opacity, transitionClass) {
-    els.band.classList.remove('settle', 'fly');
-    if (transitionClass) { void els.band.offsetWidth; els.band.classList.add(transitionClass); }
-    els.band.style.transform = reduceMotion.matches ? 'none' : `translate3d(0,${offset}px,0)`;
-    els.band.style.opacity = String(opacity);
-  }
-
-  function resetBand() {
-    clearTimeout(bandResetTimer);
-    bandArmed = 0;
-    els.bandLabel.classList.remove('on');
-    placeBand(0, 0, null);
-  }
-
-  function dragBand(dy) {
-    clearTimeout(bandResetTimer);
-    const progress = Math.min(1, Math.abs(dy) / SWIPE_V_PX);
-    placeBand(bandOffset(dy), 0.25 + progress * 0.75, null);
+  function followSwipe(dy) {
+    if (!reduceMotion.matches) {
+      const y = swipeOffset(dy);
+      els.swp.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+      els.swp.style.opacity = (1 - Math.min(Math.abs(y) / 170, 0.5)).toFixed(3);
+      els.air.style.transition = 'none';
+      els.air.style.transform = `translate3d(0,${(y * 0.3).toFixed(1)}px,0)`;
+    }
     const armed = Math.abs(dy) >= SWIPE_V_PX ? (dy < 0 ? -1 : 1) : 0;
-    if (armed !== bandArmed) {
-      if (armed) {
-        haptic('detent');
-        els.bandLabel.textContent = armed < 0 ? '下一条' : '上一条';
-      }
-      els.bandLabel.classList.toggle('on', Boolean(armed));
-      bandArmed = armed;
+    if (armed === swipeArmed) return;
+    swipeArmed = armed;
+    if (armed) { haptic('detent'); previewSay(armed < 0 ? '下一条' : '上一条'); } else quietSay();
+  }
+
+  // Hands the inline drag position back to the stylesheet and reports where the layer was.
+  function releaseSwipe() {
+    const from = { transform: els.swp.style.transform || 'none', opacity: els.swp.style.opacity || '1' };
+    els.swp.style.transform = '';
+    els.swp.style.opacity = '';
+    els.air.style.transition = '';
+    els.air.style.transform = '';
+    swipeArmed = 0;
+    return from;
+  }
+
+  function settleSwipe() {
+    quietSay();
+    const from = releaseSwipe();
+    if (!reduceMotion.matches && from.transform !== 'none') {
+      els.swp.animate([from, { transform: 'none', opacity: 1 }], { duration: 220, easing: EASE });
     }
   }
 
-  function flyBand(direction) {
-    els.bandLabel.classList.remove('on');
-    bandArmed = 0;
-    const travel = els.zone.clientHeight * 0.62;
-    placeBand(direction < 0 ? -travel : travel, 0, 'fly');
-    bandResetTimer = setTimeout(resetBand, 260);
+  // Old content leaves first (110ms), the receipt and the new content enter after (240ms); never cross-faded.
+  function flySwipe(direction, label) {
+    const from = releaseSwipe();
+    landSwipeFlight();
+    if (reduceMotion.matches) { say(label); return; }
+    const out = els.swp.animate([from, { transform: `translate3d(0,${direction * 56}px,0)`, opacity: 0 }], { duration: 110, easing: EASE_OUT_FAST, fill: 'forwards' });
+    const flight = { out, label };
+    swipeFlight = flight;
+    out.onfinish = () => {
+      if (swipeFlight !== flight) return;
+      swipeFlight = null;
+      out.cancel();
+      say(label);
+      els.swp.animate([{ transform: `translate3d(0,${-direction * 40}px,0)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: EASE });
+    };
   }
 
-  function settleBand() {
-    els.bandLabel.classList.remove('on');
-    bandArmed = 0;
-    placeBand(0, 0, 'settle');
-    bandResetTimer = setTimeout(resetBand, 240);
+  // A new touch never waits on the previous flight: it lands instantly and the finger takes over.
+  function landSwipeFlight() {
+    const flight = swipeFlight;
+    swipeFlight = null;
+    els.swp.getAnimations().forEach((a) => a.cancel());
+    if (flight) say(flight.label);
   }
 
   /* ── gesture engine ── */
 
   const gesture = {
     id: null, x0: 0, y0: 0, t0: 0, x: 0, y: 0,
-    axis: null, edge: false, holding: false, holdTimer: 0, holdRing: null,
+    axis: null, edge: false, holding: false, holdTimer: 0, chargeTimer: 0,
     volume: null, scrolling: false, swiping: false, lastY: 0, samples: [],
   };
   let tapTimer = 0, secondTap = false, lastTap = { x: 0, y: 0 };
@@ -1501,22 +1823,19 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     momentumRaf = requestAnimationFrame(step);
   }
 
-  function spawnHoldRing(point) {
-    dropHoldRing();
-    if (reduceMotion.matches) return;
-    gesture.holdRing = spawnFx('hold', point.x, point.y, '<div class="half r"><div class="arc"></div></div><div class="half l"><div class="arc"></div></div>', 'holdOut');
-  }
-  function dropHoldRing() {
-    if (gesture.holdRing) gesture.holdRing.remove();
-    gesture.holdRing = null;
+  function dropCharge() {
+    clearTimeout(gesture.chargeTimer);
+    gesture.chargeTimer = 0;
+    document.body.classList.remove('charging');
   }
 
   function beginHold() {
     if (gesture.id === null || gesture.axis) return;
     gesture.holding = true;
     secondTap = false;
-    gesture.holdRing?.classList.add('locked');
+    dropCharge();
     hideIntro();
+    quietSay();
     haptic('hold');
     document.body.classList.add('holding');
     act('speed_down');
@@ -1525,6 +1844,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     gesture.holding = false;
     document.body.classList.remove('holding');
     haptic('tick');
+    say('1.0×');
     act('speed_up');
   }
 
@@ -1546,6 +1866,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       wellH: 0,
     };
     hdmiNoticeShown = false;
+    quietSay();
+    els.lens.classList.remove('blip');
     els.rail.classList.add('on');
     els.rail.classList.toggle('step', gesture.volume.stepped);
     gesture.volume.wellH = els.railWell.clientHeight;
@@ -1604,7 +1926,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const f = level / 100;
     els.railFill.style.transform = `scaleY(${f})`;
     setRoll(els.railRoll, level, instant);
-    els.railNum.style.transform = `translate3d(0,${5 + (1 - f) * wellHeight}px,0)`;
+    els.railNum.style.transform = `translate3d(0,${6 + (1 - f) * wellHeight}px,0)`;
   }
 
   // At rest the hairline mirrors the Mac volume so the edge reads correctly before it is touched.
@@ -1637,7 +1959,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.target.closest('button')) return;
     stopMomentum();
-    resetBand();
+    landSwipeFlight();
     gesture.id = e.pointerId;
     try { els.zone.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     const p = zonePoint(e.clientX, e.clientY);
@@ -1656,7 +1978,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     } else {
       secondTap = false;
     }
-    if (!gesture.edge) spawnHoldRing(p);
+    if (!gesture.edge) gesture.chargeTimer = setTimeout(() => { if (gesture.id !== null && !gesture.axis) document.body.classList.add('charging'); }, CHARGE_MS);
     gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
   }
 
@@ -1671,7 +1993,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
       if (Math.hypot(dx, dy) < TAP_SLOP) return;
       clearTimeout(gesture.holdTimer);
-      dropHoldRing();
+      dropCharge();
       hideIntro();
       gesture.axis = Math.abs(dy) >= Math.abs(dx) ? 'v' : 'h';
       if (gesture.axis === 'v' && gesture.edge) beginVolume();
@@ -1687,19 +2009,19 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       moveTicks(fingerDy);
       return;
     }
-    if (gesture.swiping) dragBand(gesture.y - gesture.y0);
+    if (gesture.swiping) followSwipe(gesture.y - gesture.y0);
   }
 
   function onPointerEnd(e, cancelled) {
     if (e.pointerId !== gesture.id) return;
     clearTimeout(gesture.holdTimer);
-    dropHoldRing();
+    dropCharge();
     pushSample(gesture.x, gesture.y, e.timeStamp);
     gesture.id = null;
     if (gesture.holding) { endHold(); return; }
     if (gesture.volume) { endVolume(); return; }
     if (gesture.scrolling) { endScroll(cancelled); return; }
-    if (cancelled) { if (gesture.swiping) settleBand(); return; }
+    if (cancelled) { if (gesture.swiping) settleSwipe(); return; }
 
     const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
     if (gesture.axis) {
@@ -1707,10 +2029,10 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
       if (gesture.swiping) {
         const commit = Math.abs(dy) >= SWIPE_V_PX || (Math.abs(dy) >= FLICK_MIN_PX && Math.abs(vy) >= FLICK_SPEED);
         if (commit) {
-          flyBand(dy < 0 ? -1 : 1);
+          flySwipe(dy < 0 ? -1 : 1, dy < 0 ? '下一条' : '上一条');
           if (dy < 0) doNext(); else doPrev();
         } else {
-          settleBand();
+          settleSwipe();
         }
       } else if (gesture.axis === 'h' && (Math.abs(dx) >= SWIPE_H_PX || (Math.abs(dx) >= FLICK_MIN_PX && Math.abs(vx) >= FLICK_SPEED))) {
         doSeek(dx > 0);
@@ -1733,11 +2055,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function abortGesture() {
     if (gesture.id === null) return;
     clearTimeout(gesture.holdTimer);
-    dropHoldRing();
+    dropCharge();
     gesture.id = null;
     if (gesture.holding) endHold();
     if (gesture.volume) endVolume();
-    if (gesture.swiping) settleBand();
+    if (gesture.swiping) settleSwipe();
     gesture.scrolling = false;
     gesture.swiping = false;
   }
@@ -1763,8 +2085,6 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const readerWasOpen = els.commentSheet.classList.contains('open');
     hidePhoto();
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
-    resetSleepNowConfirm();
-    endDialDrag(true);
     if (readerWasOpen) onReaderHidden();
   }
   // In a browser tab the sheet and the photo viewer each own one history entry.
@@ -2142,8 +2462,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return media;
   }
 
-  const HEART_PATH ='M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
-  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const HEART_PATH = 'M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z';
   function icon(paths) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'i');
@@ -2490,138 +2809,25 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     }, { root: els.cmtScroll, rootMargin: '0px 0px 520px 0px' }).observe(els.cmtFoot);
   }
 
-  /* ── sleep dial ── */
+  /* ── finish up: sleep timer, quit switch, slide to confirm ── */
 
-  const dial = { value: 30, shown: 30, touched: false, pointer: null, startX: 0, startValue: 30, samples: [] };
-
-  function buildRuler() {
-    const span = (DIAL_MAX - DIAL_MIN) * DIAL_PX;
-    els.ruler.style.width = span + 2 + 'px';
-    // Majors land on multiples of 5 minutes; the ruler starts at 1, so shift the pattern by 4 minutes.
-    const majorShift = (5 - DIAL_MIN % 5) % 5 * DIAL_PX;
-    els.ruler.style.backgroundPosition = `${majorShift}px 0, 0 0`;
-    const frag = document.createDocumentFragment();
-    for (let m = 10; m <= DIAL_MAX; m += 10) {
-      const label = document.createElement('span');
-      label.textContent = String(m);
-      label.style.left = (m - DIAL_MIN) * DIAL_PX + 'px';
-      frag.appendChild(label);
-    }
-    els.ruler.appendChild(frag);
-  }
-
-  function placeRuler(value, glide) {
-    els.ruler.classList.toggle('glide', Boolean(glide));
-    els.ruler.style.transform = `translate3d(${-(value - DIAL_MIN) * DIAL_PX}px,0,0)`;
-  }
-
-  function setDialValue(minutes, { glide = false, touched = true } = {}) {
-    dial.value = clamp(Math.round(minutes), DIAL_MIN, DIAL_MAX);
-    dial.shown = dial.value;
-    if (touched) dial.touched = true;
-    placeRuler(dial.value, glide);
-    renderSleepSheet();
-  }
-
-  function onDialDown(e) {
-    if (dial.pointer !== null || !e.isPrimary) return;
-    dial.pointer = e.pointerId;
-    try { els.dial.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-    // Catch a gliding ruler where it is right now, so grabbing it mid-flight never jumps.
-    let current = dial.shown;
-    try { current = DIAL_MIN - new DOMMatrixReadOnly(getComputedStyle(els.ruler).transform).m41 / DIAL_PX; } catch { /* keep the target */ }
-    dial.shown = current;
-    dial.startX = e.clientX;
-    dial.startValue = current;
-    dial.samples = [{ x: e.clientX, t: e.timeStamp }];
-    placeRuler(current, false);
-  }
-
-  function onDialMove(e) {
-    if (e.pointerId !== dial.pointer) return;
-    dial.samples.push({ x: e.clientX, t: e.timeStamp });
-    if (dial.samples.length > 8) dial.samples.shift();
-    let raw = dial.startValue - (e.clientX - dial.startX) / DIAL_PX;
-    // Soft resistance past either end of the ruler.
-    if (raw < DIAL_MIN) raw = DIAL_MIN - (DIAL_MIN - raw) * 0.3;
-    else if (raw > DIAL_MAX) raw = DIAL_MAX + (raw - DIAL_MAX) * 0.3;
-    placeRuler(raw, false);
-    const whole = clamp(Math.round(raw), DIAL_MIN, DIAL_MAX);
-    dial.shown = raw;
-    if (whole !== dial.value) {
-      haptic(whole % 5 === 0 ? 'detent' : 'tick');
-      dial.value = whole;
-      dial.touched = true;
-      renderSleepSheet();
-    }
-  }
-
-  function endDialDrag(e, cancelled) {
-    if (e.pointerId !== dial.pointer) return;
-    dial.pointer = null;
-    let target = dial.value;
-    const recent = dial.samples.filter(({ t }) => e.timeStamp - t <= 90);
-    dial.samples = [];
-    if (!cancelled && recent.length > 1) {
-      const first = recent[0], last = recent[recent.length - 1];
-      const previous = recent[recent.length - 2];
-      const elapsed = e.timeStamp - first.t;
-      const speed = elapsed > 0 ? (last.x - first.x) / elapsed : 0;
-      if (last.x !== previous.x && Math.abs(speed) >= 0.08) {
-        target = Math.round(dial.shown - speed * 140 / DIAL_PX);
-      }
-    }
-    const before = dial.value;
-    setDialValue(target, { glide: true, touched: dial.touched || target !== before });
-    if (dial.value !== before) haptic('detent');
-  }
-
-  els.dial.addEventListener('pointerdown', onDialDown);
-  els.dial.addEventListener('pointermove', onDialMove);
-  els.dial.addEventListener('pointerup', (e) => endDialDrag(e, false));
-  els.dial.addEventListener('pointercancel', (e) => endDialDrag(e, true));
-  els.dial.addEventListener('lostpointercapture', (e) => endDialDrag(e, true));
-
-  function renderSleepSheet() {
+  function renderNight() {
     const remaining = sleepRemaining();
-    const custom = customSleepMinutes();
     const active = activeSleepMinutes();
-    els.dialValue.textContent = String(dial.value);
-    els.sleepSub.classList.toggle('live', Boolean(remaining));
-    els.sleepSub.textContent = remaining && !dial.touched
-      ? `已定时 · 预计 ${clockAfter(remaining / 60)} 关屏`
-      : `预计 ${clockAfter(dial.value)} 关屏`;
-    const showCustom = custom !== null && !PRESET_MINUTES.includes(custom);
-    els.customChip.hidden = !showCustom;
-    els.chips.classList.toggle('three', !showCustom);
-    if (showCustom) {
-      els.customChip.dataset.min = String(custom);
-      els.customMin.textContent = String(custom);
-    }
-    els.chips.querySelectorAll('.chip').forEach((chip) => {
-      chip.classList.toggle('on', active !== null && Number(chip.dataset.min) === active);
-    });
-    els.sleepMainBtn.textContent = remaining && !dial.touched ? '取消定时' : `开始定时 · ${dial.value} 分`;
+    const index = SLEEP_PRESETS.indexOf(active);
+    els.nightSheet.classList.toggle('timing', Boolean(remaining));
+    els.nightValue.textContent = remaining ? formatDuration(remaining) : '未开启';
+    els.nightSub.textContent = remaining ? `预计 ${clockAfter(remaining / 60)} 关屏` : '选个时长，到点停播并关屏';
+    els.timerChips.classList.toggle('lit', index >= 0);
+    if (index >= 0) els.timerChips.style.setProperty('--ti', String(index));
+    els.timerChips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
   }
 
-  function openSleepSheet() {
-    const remaining = sleepRemaining();
-    const total = state.status && state.status.sleepTimerTotalSec;
-    const initial = remaining && total > 0 ? Math.round(total / 60) : (customSleepMinutes() || 30);
-    dial.touched = false;
-    setDialValue(initial, { touched: false });
+  function openNight() {
+    resetSlide();
     renderQuitSwitch();
-    openSheet(els.sleepSheet);
-  }
-
-  /* ── sleep commands ── */
-
-  let sleepNowTimer = 0;
-  function resetSleepNowConfirm() {
-    clearTimeout(sleepNowTimer);
-    sleepNowTimer = 0;
-    els.sleepNowBtn.classList.remove('confirm');
-    els.sleepNowLbl.textContent = '立即停播并锁屏关屏';
+    renderNight();
+    openSheet(els.nightSheet);
   }
 
   function setLocalSleep(seconds) {
@@ -2635,9 +2841,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function startSleep(minutes) {
     const value = clamp(Math.round(minutes), 1, 180);
     setLocalSleep(value * 60);
-    if (!PRESET_MINUTES.includes(value) && state.status) state.status.customSleepMinutes = value;
     haptic('confirm');
-    closeSheets();
     toast(`${value} 分钟后停播${prefs.quitDouyin ? '并退出抖音' : ''}`);
     sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin });
   }
@@ -2645,26 +2849,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function sleepCancel() {
     setLocalSleep(0);
     haptic('tick');
-    closeSheets();
     toast('已关闭休眠定时');
     sleepCommand({ mode: 'cancel' });
-  }
-
-  function sleepMain() {
-    if (sleepRemaining() && !dial.touched) sleepCancel();
-    else startSleep(dial.value);
-  }
-
-  // Two taps guard the irreversible "stop and blank the screen" against a stray thumb.
-  function sleepNow() {
-    if (!sleepNowTimer) {
-      els.sleepNowBtn.classList.add('confirm');
-      els.sleepNowLbl.textContent = '再点一次 · 立即锁屏关屏';
-      haptic('warn');
-      sleepNowTimer = setTimeout(resetSleepNowConfirm, 3000);
-      return;
-    }
-    lockAndSleepDisplay(prefs.quitDouyin);
   }
 
   function lockAndSleepDisplay(quitDouyin) {
@@ -2684,6 +2870,96 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   function renderQuitSwitch() {
     els.quitSwitch.setAttribute('aria-checked', String(prefs.quitDouyin));
   }
+
+  // Slide-to-confirm thresholds from GlassSlideToConfirm: 90% of the track, or a forward flick
+  // of ≥0.6 px/ms over the last 80ms once past half; reaching the end confirms without letting go.
+  const SLIDE = { threshold: 0.9, flickFrom: 0.5, flickSpeed: 0.6, flickWindow: 80, omega: 17, holdMs: 140 };
+  const slide = { pointer: null, x: 0, max: 0, half: 0, grab: 0, trail: [], raf: 0, confirming: false };
+
+  function placeSlide(x) {
+    slide.x = x;
+    const fraction = slide.max ? x / slide.max : 0;
+    els.slideKnob.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+    // The fill stops at the knob's centre, so the clear lens always shows the fill edge bending inside it.
+    els.slideFill.style.transform = `translate3d(${(x - slide.max - slide.half).toFixed(1)}px,0,0)`;
+    els.slideLabel.style.opacity = String(Math.max(0, 1 - fraction * 1.7).toFixed(3));
+    els.slide.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+  }
+
+  function measureSlide() {
+    slide.max = Math.max(0, els.slide.clientWidth - els.slideKnob.offsetWidth - 10);
+    slide.half = els.slideKnob.offsetWidth / 2;
+  }
+
+  // Let go early and the knob returns on a critically damped spring: quick, never past the start.
+  function springSlideHome() {
+    cancelAnimationFrame(slide.raf);
+    const from = slide.x;
+    if (reduceMotion.matches || from < 0.5) { placeSlide(0); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = (now - t0) / 1000;
+      const x = from * (1 + SLIDE.omega * t) * Math.exp(-SLIDE.omega * t);
+      if (x < 0.5) { placeSlide(0); return; }
+      placeSlide(x);
+      slide.raf = requestAnimationFrame(step);
+    };
+    slide.raf = requestAnimationFrame(step);
+  }
+
+  function confirmSlide() {
+    if (slide.confirming) return;
+    slide.confirming = true;
+    slide.pointer = null;
+    placeSlide(slide.max);
+    hitstop(els.slideKnob);
+    setTimeout(() => lockAndSleepDisplay(true), SLIDE.holdMs);
+  }
+
+  function resetSlide() {
+    cancelAnimationFrame(slide.raf);
+    slide.pointer = null;
+    slide.confirming = false;
+    els.slide.classList.remove('drag');
+    measureSlide();
+    placeSlide(0);
+  }
+
+  els.slide.addEventListener('pointerdown', (e) => {
+    if (slide.pointer !== null || slide.confirming || !e.isPrimary) return;
+    cancelAnimationFrame(slide.raf);
+    measureSlide();
+    slide.pointer = e.pointerId;
+    slide.grab = e.clientX - slide.x;
+    slide.trail = [{ x: slide.x, t: e.timeStamp }];
+    try { els.slide.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    els.slide.classList.add('drag');
+    haptic('tick');
+  });
+  els.slide.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== slide.pointer) return;
+    const x = clamp(e.clientX - slide.grab, 0, slide.max);
+    placeSlide(x);
+    slide.trail.push({ x, t: e.timeStamp });
+    while (slide.trail.length > 2 && e.timeStamp - slide.trail[0].t > SLIDE.flickWindow) slide.trail.shift();
+    if (slide.max && x >= slide.max) confirmSlide();
+  });
+  const releaseSlide = (e) => {
+    if (e.pointerId !== slide.pointer) return;
+    slide.pointer = null;
+    const way = slide.max ? slide.x / slide.max : 0;
+    const first = slide.trail[0];
+    const elapsed = first ? e.timeStamp - first.t : 0;
+    const speed = elapsed > 0 && elapsed <= SLIDE.flickWindow * 2 ? (slide.x - first.x) / elapsed : 0;
+    if (e.type === 'pointerup' && (way >= SLIDE.threshold || (way >= SLIDE.flickFrom && speed >= SLIDE.flickSpeed))) { confirmSlide(); return; }
+    els.slide.classList.remove('drag');
+    springSlideHome();
+  };
+  els.slide.addEventListener('pointerup', releaseSlide);
+  els.slide.addEventListener('pointercancel', releaseSlide);
+  els.slide.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); measureSlide(); confirmSlide(); }
+  });
 
   /* ── pairing ── */
 
@@ -2724,8 +3000,9 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const [title, text] = copyMap[reason] || copyMap.missing;
     els.pairTitle.textContent = title;
     els.pairText.textContent = text;
-    els.pairBadgeQr.hidden = !scanMode;
-    els.pairBadgeLink.hidden = scanMode;
+    // SVG elements have no `hidden` property, so the attribute is set directly.
+    els.pairBadgeQr.toggleAttribute('hidden', !scanMode);
+    els.pairBadgeLink.toggleAttribute('hidden', scanMode);
     els.pairScanBtn.hidden = !scanMode;
     els.pairToggleManual.hidden = !scanMode;
     els.pairHintWrap.hidden = true;
@@ -3011,6 +3288,19 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     }
   }
 
+  function reconnect() {
+    haptic('tick');
+    closeSheets();
+    triggerNativeRediscover();
+    if (state.token) {
+      setLink('connecting');
+      toast('正在刷新连接…');
+      startPolling({ force: true });
+    } else {
+      showPair('missing');
+    }
+  }
+
   const COMMANDS = {
     like: () => likeFromDock(),
     comment: commentEntry,
@@ -3027,33 +3317,26 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     'photo-next': () => stepPhoto(1),
     mute: toggleMute,
     theme: toggleTheme,
-    'sleep-sheet': () => { haptic('tick'); openSleepSheet(); },
-    'power-sheet': () => { haptic('tick'); openSheet(els.powerSheet); },
-    'power-lock': () => lockAndSleepDisplay(true),
+    // The connection capsule leads to whatever the link needs next: the evening's controls, pairing, or a fresh search.
+    conn: () => {
+      if (state.link === 'ok') { haptic('tick'); openNight(); }
+      else if (state.link === 'auth') showPair(state.token ? 'expired' : 'missing');
+      else reconnect();
+    },
+    'night-sheet': () => { haptic('tick'); openNight(); },
+    'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
+    'sleep-cancel': sleepCancel,
+    'toggle-quit': () => { prefs.quitDouyin = !prefs.quitDouyin; savePrefs(); renderQuitSwitch(); haptic('tick'); },
     'quit-douyin': quitDouyin,
     'more-sheet': () => { haptic('tick'); syncOpenInAppEntry(); openSheet(els.moreSheet); },
+    'glass-preset': (btn) => setGlass(Number(btn.dataset.v), { magnet: false }),
     'update-check': () => { haptic('tick'); callBridge('checkAppUpdate', true); },
     'update-install': () => { haptic('tick'); callBridge('downloadAndInstallUpdate'); },
     'update-release': () => { haptic('tick'); callBridge('openReleasePage', updateReleaseUrl); },
     'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
     launch: startWatching,
-    'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
-    'sleep-main': sleepMain,
-    'sleep-now': sleepNow,
-    'toggle-quit': () => { prefs.quitDouyin = !prefs.quitDouyin; savePrefs(); renderQuitSwitch(); haptic('tick'); },
     close: closeSheets,
-    reconnect: () => {
-      haptic('tick');
-      closeSheets();
-      triggerNativeRediscover();
-      if (state.token) {
-        setLink('connecting');
-        toast('正在刷新连接…');
-        startPolling({ force: true });
-      } else {
-        showPair('missing');
-      }
-    },
+    reconnect,
     pair: () => showPair('manual'),
     'pair-scan': () => {
       cancelPairAttempt();
@@ -3087,14 +3370,15 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     'pair-close': dismissPair,
   };
 
+  // Plain remote actions: the receipt only appears once the Mac answers ok, so a live room's failed fullscreen says why instead.
   document.addEventListener('click', (e) => {
     const target = e.target.closest('[data-cmd],[data-act]');
-    if (!target) return;
+    if (!target || target.disabled) return;
     if (target.dataset.act) {
       const label = target.dataset.label;
       haptic('tick');
       if (label) closeSheets();
-      act(target.dataset.act).then((data) => { if (data && label) toast(label); });
+      act(target.dataset.act).then((data) => { if (data && label) say(label); });
       return;
     }
     const command = COMMANDS[target.dataset.cmd];
@@ -3104,11 +3388,25 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   els.pairInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPair(); });
 
   // Explicit pressed state: :active is unreliable on Android when touch-action is none.
-  let pressed = null;
-  const release = () => { if (pressed) pressed.classList.remove('press'); pressed = null; };
+  // Inside a shared glass body the press also slides the highlight under the pressed icon.
+  const PRESSABLE = '.gb,.cap.duo button,.cap.conn,.pt-btn,.mi,.opt,.sec,.nt-x,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled';
+  let pressed = null, pressedGlass = null;
+  const release = () => {
+    if (pressed) pressed.classList.remove('press');
+    if (pressedGlass) pressedGlass.classList.remove('pressing');
+    pressed = pressedGlass = null;
+  };
   document.addEventListener('pointerdown', (e) => {
-    const btn = e.target.closest('.key,.chip,.opt,.tile,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled');
-    if (btn) { pressed = btn; btn.classList.add('press'); }
+    const btn = e.target.closest(PRESSABLE);
+    if (!btn) return;
+    pressed = btn;
+    btn.classList.add('press');
+    const glass = btn.parentElement;
+    const sheen = glass && glass.querySelector(':scope > .sheen');
+    if (!sheen) return;
+    sheen.style.setProperty('--sx', (btn.offsetLeft + btn.offsetWidth / 2) + 'px');
+    glass.classList.add('pressing');
+    pressedGlass = glass;
   }, true);
   document.addEventListener('pointerup', release, true);
   document.addEventListener('pointercancel', release, true);
@@ -3145,6 +3443,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     if (document.visibilityState === 'visible') {
       fullscreenTried = false;
       requestWakeLock();
+      if (rollTonight()) bumpTonight(0);
       if (state.token && state.link !== 'auth') startPolling();
     } else {
       abortGesture();
@@ -3154,7 +3453,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   });
   window.addEventListener('pagehide', abortGesture);
 
-  setInterval(() => { if (document.visibilityState === 'visible') renderSleep(); }, 1000);
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    renderSleep();
+    if (rollTonight()) bumpTonight(0);
+  }, 1000);
 
   /* ── native bridge ── */
 
@@ -3172,9 +3475,14 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     return `intent://pair?${params.toString()}#Intent;scheme=couchswipe;package=com.melomei.couchswipe;S.browser_fallback_url=${fallback};end`;
   }
 
+  // The tail of the More menu (open in app, version) only exists in an Android browser or in the app itself.
+  function syncMoreTail() {
+    els.moreTailRule.hidden = els.openInAppBtn.hidden && $('updateRow').hidden;
+  }
+
   function syncOpenInAppEntry() {
-    if (!els.openInAppBtn) return;
     els.openInAppBtn.hidden = !buildAndroidAppIntentUrl();
+    syncMoreTail();
   }
   window.__onNativeUpdateState = (update) => {
     const bridge = nativeBridge();
@@ -3190,7 +3498,8 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
     const percent = clamp(Math.round(Number(progress)) || 0, 0, 100);
 
     $('updateRow').hidden = false;
-    $('updateVersion').textContent = `当前版本 v${currentVersion}` + (phase === 'upToDate' ? ' · 已是最新版' : '');
+    syncMoreTail();
+    $('updateVersion').textContent = `v${currentVersion}` + (phase === 'upToDate' ? ' · 已是最新版' : '');
     $('updateCheck').textContent = checking ? '正在检查…' : '检查更新';
     $('updateCheck').disabled = checking || downloading;
     $('updateDot').hidden = !available;
@@ -3271,8 +3580,11 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   /* ── boot ── */
 
   buildRoll(els.railRoll);
-  buildRuler();
+  buildGlassControl();
+  renderGlass();
+  els.tonight.textContent = String(tonight.count);
   syncTheme();
+  document.querySelectorAll('[data-rf]').forEach((el) => rfObserver.observe(el));
   const bridge = nativeBridge();
   const initialPair = bridge ? undefined : capturePairFromUrl();
   const storedToken = storage.get(TOKEN_KEY);
@@ -3288,6 +3600,7 @@ body.holding #edgeGlow{opacity:1;animation:edgeBreathe 1.8s ease-in-out .25s inf
   applyReaderSize(READER_SIZES.includes(storage.get(READER_SIZE_KEY)) ? storage.get(READER_SIZE_KEY) : 'm', false);
   setMode('video');
   renderStatus();
+  resetSlide();
   if (initialPair !== undefined) connectCandidate(initialPair);
   else if (state.token) { startPolling(); maybeShowIntro(); }
   else onUnauthorized();

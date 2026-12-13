@@ -7,10 +7,30 @@ struct AppConfig: Codable, Equatable {
     var quitDouyinOnSleep: Bool
     /// Last non-preset sleep duration someone started, offered as the fourth preset on both clients.
     var customSleepMinutes: Int?
+    /// How opaque the Mac window's glass base is, in percent.
+    var glassOpacity: Int
 
     static let defaultPort = 17890
     static let sleepMinutesRange = 1...180
     static let presetSleepMinutes = [15, 30, 60]
+    static let glassOpacityRange = 15...95
+    static let defaultGlassOpacity = 50
+
+    static func clampGlassOpacity(_ value: Int) -> Int {
+        min(max(value, glassOpacityRange.lowerBound), glassOpacityRange.upperBound)
+    }
+}
+
+extension AppConfig {
+    /// Fields added after 1.0 decode as optional, so an older config.json keeps its pairing token instead of failing to decode.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        port = try container.decode(Int.self, forKey: .port)
+        token = try container.decode(String.self, forKey: .token)
+        quitDouyinOnSleep = try container.decode(Bool.self, forKey: .quitDouyinOnSleep)
+        customSleepMinutes = try container.decodeIfPresent(Int.self, forKey: .customSleepMinutes)
+        glassOpacity = try container.decodeIfPresent(Int.self, forKey: .glassOpacity) ?? AppConfig.defaultGlassOpacity
+    }
 }
 
 final class ConfigStore: ObservableObject {
@@ -18,21 +38,29 @@ final class ConfigStore: ObservableObject {
 
     private var backingConfig: AppConfig
     private let queue = DispatchQueue(label: "com.melomei.couchswipe.config")
+    /// `nil` keeps the store in memory only, for the smoke test and offscreen previews.
     private let configURL: URL?
-    private let ephemeral: Bool
 
-    init(ephemeralForSmokeTest: Bool = false) {
-        self.ephemeral = ephemeralForSmokeTest
+    private init(configURL: URL?, initial: AppConfig) {
+        self.configURL = configURL
+        self.backingConfig = initial
+        self.config = initial
+    }
+
+    /// Reads and writes one specific config file, without migrating the legacy location.
+    convenience init(configURL: URL) {
+        self.init(configURL: configURL, initial: ConfigStore.loadOrCreateConfig(at: configURL, readingFrom: configURL))
+    }
+
+    convenience init(ephemeralForSmokeTest: Bool = false) {
         if ephemeralForSmokeTest {
-            self.configURL = nil
-            let initial = AppConfig(
+            self.init(configURL: nil, initial: AppConfig(
                 port: 0,
                 token: ConfigStore.generateHexToken(),
                 quitDouyinOnSleep: true,
-                customSleepMinutes: nil
-            )
-            self.backingConfig = initial
-            self.config = initial
+                customSleepMinutes: nil,
+                glassOpacity: AppConfig.defaultGlassOpacity
+            ))
             return
         }
 
@@ -44,11 +72,8 @@ final class ConfigStore: ObservableObject {
         let legacyURL = appSupport.appendingPathComponent("DouyinRemote", isDirectory: true)
             .appendingPathComponent("config.json", isDirectory: false)
 
-        self.configURL = cfgURL
         let sourceURL = ConfigStore.migrateLegacyConfig(from: legacyURL, to: cfgURL)
-        let loaded = ConfigStore.loadOrCreateConfig(at: cfgURL, readingFrom: sourceURL)
-        self.backingConfig = loaded
-        self.config = loaded
+        self.init(configURL: cfgURL, initial: ConfigStore.loadOrCreateConfig(at: cfgURL, readingFrom: sourceURL))
     }
 
     var port: Int {
@@ -65,6 +90,10 @@ final class ConfigStore: ObservableObject {
 
     var customSleepMinutes: Int? {
         queue.sync { backingConfig.customSleepMinutes }
+    }
+
+    var glassOpacity: Int {
+        queue.sync { backingConfig.glassOpacity }
     }
 
     func verifyToken(_ candidate: String?) -> Bool {
@@ -87,6 +116,11 @@ final class ConfigStore: ObservableObject {
     func setCustomSleepMinutes(_ minutes: Int?) {
         let normalized = minutes.flatMap { AppConfig.sleepMinutesRange.contains($0) ? $0 : nil }
         update { $0.customSleepMinutes = normalized }
+    }
+
+    func setGlassOpacity(_ percent: Int) {
+        let clamped = AppConfig.clampGlassOpacity(percent)
+        update { $0.glassOpacity = clamped }
     }
 
     private func update(_ mutate: (inout AppConfig) -> Void) {
@@ -116,7 +150,7 @@ final class ConfigStore: ObservableObject {
     }
 
     private func persistIfNeeded(_ value: AppConfig) {
-        guard !ephemeral, let cfgURL = configURL else { return }
+        guard let cfgURL = configURL else { return }
         ConfigStore.writeConfig(value, to: cfgURL, directory: cfgURL.deletingLastPathComponent())
     }
 
@@ -160,6 +194,11 @@ final class ConfigStore: ObservableObject {
                 normalized.customSleepMinutes = nil
                 dirty = true
             }
+            let clampedGlass = AppConfig.clampGlassOpacity(normalized.glassOpacity)
+            if clampedGlass != normalized.glassOpacity {
+                normalized.glassOpacity = clampedGlass
+                dirty = true
+            }
             if sourceURL == cfgURL {
                 if dirty {
                     writeConfig(normalized, to: cfgURL, directory: dirURL)
@@ -174,7 +213,8 @@ final class ConfigStore: ObservableObject {
             port: AppConfig.defaultPort,
             token: generateHexToken(),
             quitDouyinOnSleep: true,
-            customSleepMinutes: nil
+            customSleepMinutes: nil,
+            glassOpacity: AppConfig.defaultGlassOpacity
         )
         if sourceURL == cfgURL {
             writeConfig(created, to: cfgURL, directory: dirURL)
