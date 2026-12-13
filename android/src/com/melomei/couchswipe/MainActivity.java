@@ -66,8 +66,8 @@ public final class MainActivity extends Activity {
     private static final long REDISCOVER_MIN_GAP_MS = 1200L;
 
     private static final String SERVICE_TYPE = "_http._tcp.";
-    private static final int BG_LIGHT = 0xFFF7F6F3;
-    private static final int BG_DARK = 0xFF0F0F12;
+    private static final int BG_LIGHT = 0xFFF2F2F4;
+    private static final int BG_DARK = 0xFF0F0F11;
     private static final String LOCAL_ASSET_URL = "file:///android_asset/web/index.html";
 
     private SharedPreferences prefs;

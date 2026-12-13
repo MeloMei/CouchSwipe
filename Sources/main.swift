@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Foundation
 import SwiftUI
 
@@ -538,6 +539,49 @@ private func checkOTAUpdateEngine() throws {
     }
 }
 
+private func checkGlassOpacityConfig() throws {
+    try assertCondition(AppConfig.defaultGlassOpacity == 50 && AppConfig.glassOpacityRange == 15...95, "玻璃透明度默认值或范围错误")
+    let memory = ConfigStore(ephemeralForSmokeTest: true)
+    try assertCondition(memory.glassOpacity == 50, "新配置的玻璃透明度应默认为 50")
+    memory.setGlassOpacity(200)
+    try assertCondition(memory.glassOpacity == 95, "玻璃透明度超上限应夹到 95")
+    memory.setGlassOpacity(-5)
+    try assertCondition(memory.glassOpacity == 15, "玻璃透明度低于下限应夹到 15")
+    memory.setGlassOpacity(80)
+    try assertCondition(memory.glassOpacity == 80, "合法玻璃透明度应原样保存")
+
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("couchswipe-smoke-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("config.json", isDirectory: false)
+    let legacyToken = "0123456789abcdef0123456789abcdef"
+
+    // A config.json written by 1.2.0 has no glassOpacity; it must keep its token and fall back to 50.
+    try JSONSerialization.data(withJSONObject: ["port": 17890, "token": legacyToken, "quitDouyinOnSleep": false]).write(to: url)
+    let legacy = ConfigStore(configURL: url)
+    try assertCondition(legacy.glassOpacity == 50, "旧配置缺少 glassOpacity 应回退为 50")
+    try assertCondition(legacy.token == legacyToken && !legacy.quitDouyinOnSleep, "旧配置的配对码与开关不能被重置")
+    legacy.setGlassOpacity(25)
+    let reloaded = ConfigStore(configURL: url)
+    try assertCondition(reloaded.glassOpacity == 25 && reloaded.token == legacyToken, "玻璃透明度应持久化到 config.json 且不影响配对码")
+
+    try JSONSerialization.data(withJSONObject: [
+        "port": 17890, "token": legacyToken, "quitDouyinOnSleep": true, "glassOpacity": 400
+    ]).write(to: url)
+    try assertCondition(ConfigStore(configURL: url).glassOpacity == 95, "磁盘上越界的玻璃透明度应夹到 95")
+    let rewritten = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+    try assertCondition((rewritten?["glassOpacity"] as? Int) == 95, "夹取后的玻璃透明度应写回 config.json")
+
+    try assertCondition(GlassLevel.snapped(48.6) == 50 && GlassLevel.snapped(27) == 25 && GlassLevel.snapped(40) == 40,
+                        "玻璃滑块应只在三档 ±2% 内吸附")
+    let clear = GlassLevel(percent: 15), standard = GlassLevel(percent: 50), frosted = GlassLevel(percent: 95)
+    try assertCondition(abs(clear.tintOpacity - 0.08) < 0.001 && abs(frosted.tintOpacity - 0.92) < 0.001,
+                        "玻璃底色不透明度应映射到 8%–92%")
+    try assertCondition(clear.isClear && clear.name == "清透" && !standard.isClear && standard.name == "标准" && frosted.name == "磨砂",
+                        "玻璃档名或材质切换阈值错误")
+}
+
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
@@ -550,6 +594,7 @@ private func runSmokeTestMode() -> Never {
         try checkDouyinCommentsParsing()
         try checkRecommendMediaCardDetection()
         try checkOTAUpdateEngine()
+        try checkGlassOpacityConfig()
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -845,6 +890,7 @@ private func runSmokeTestMode() -> Never {
                 "sleepNowPreservesSleepAction": true,
                 "canResolveLockScreenSymbol": DouyinController.canResolveLockScreenSymbol(),
                 "otaUpdateUnitTests": true,
+                "glassOpacityConfigUnitTests": true,
                 "statusReportsAppVersion": true
             ]
         ])
@@ -874,11 +920,26 @@ private func runRenderPreviewMode(outputPath: String) -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
     let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
     var written: [String: Any] = [:]
+    guard let wallpaper = PreviewWallpaper.image(blurSigma: 0),
+          let clearBackdrop = PreviewWallpaper.image(blurSigma: 3),
+          let frostedBackdrop = PreviewWallpaper.image(blurSigma: 20) else {
+        fputs("无法渲染预览壁纸\n", stderr)
+        exit(1)
+    }
 
     for scene in MainWindowPreviewScene.allCases {
         let viewModel = MainWindowViewModel(configStore: configStore, controller: controller, loadsLiveState: false)
         scene.configure(viewModel)
+        let level = GlassLevel(percent: viewModel.glassOpacity)
+        // Offscreen renders cannot sample a backdrop, so the wallpaper blurred like the chosen glass stands in for the desktop.
         let content = MainWindowView(viewModel: viewModel)
+            .background(alignment: .topLeading) {
+                (level.isClear ? clearBackdrop : frostedBackdrop)
+                    .offset(x: -PreviewWallpaper.margin, y: -PreviewWallpaper.margin)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(PreviewWallpaper.margin)
+            .background(alignment: .topLeading) { wallpaper }
             .environment(\.colorScheme, scene.colorScheme)
             .environment(\.displayScale, 2)
             .environment(\.isSnapshot, true)
@@ -904,9 +965,44 @@ private func runRenderPreviewMode(outputPath: String) -> Never {
     exit(0)
 }
 
+/// A deliberately busy desktop, bright highlights next to deep shadows, so text on the glass is tested against both.
+private struct PreviewWallpaper: View {
+    static let margin: CGFloat = 28
+    static let canvas = CGSize(width: MainWindowLayout.width + margin * 2, height: 860)
+
+    /// Core Image does the blur; SwiftUI's blur tiles badly inside `ImageRenderer` at this size.
+    @MainActor
+    static func image(blurSigma: Double) -> Image? {
+        let renderer = ImageRenderer(content: PreviewWallpaper().frame(width: canvas.width, height: canvas.height))
+        renderer.scale = 2
+        guard let sharp = renderer.cgImage else { return nil }
+        let source = CIImage(cgImage: sharp)
+        let output = blurSigma > 0
+            ? source.clampedToExtent().applyingGaussianBlur(sigma: blurSigma * 2).cropped(to: source.extent)
+            : source
+        guard let cgImage = CIContext().createCGImage(output, from: source.extent) else { return nil }
+        return Image(decorative: cgImage, scale: 2)
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.98, green: 0.84, blue: 0.62), Color(red: 0.86, green: 0.36, blue: 0.42), Color(red: 0.16, green: 0.18, blue: 0.36)],
+                startPoint: .topTrailing,
+                endPoint: .bottomLeading
+            )
+            Circle().fill(Color.white.opacity(0.85)).frame(width: 260).offset(x: -150, y: -260).blur(radius: 40)
+            Circle().fill(Color(red: 0.07, green: 0.08, blue: 0.12)).frame(width: 300).offset(x: 170, y: 120).blur(radius: 50)
+            Circle().fill(Color(red: 0.55, green: 0.85, blue: 0.95).opacity(0.8)).frame(width: 220).offset(x: 120, y: 380).blur(radius: 40)
+        }
+    }
+}
+
 // MARK: - Dock Application Delegate
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate {
+    private static let pairingItemID = NSToolbarItem.Identifier("com.melomei.couchswipe.pairing")
+
     private let configStore = ConfigStore()
     private lazy var controller = DouyinController(configStore: configStore)
     private lazy var server = HttpServer(configStore: configStore, controller: controller, enableBonjour: true)
@@ -983,11 +1079,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func buildMainWindow() -> NSWindow {
-        let hostingView = NSHostingView(rootView: MainWindowView(viewModel: viewModel))
-        // The root view fixes its width and hugs its height, so the window follows the content without animating.
-        hostingView.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: hostingView.fittingSize),
+            contentRect: NSRect(x: 0, y: 0, width: MainWindowLayout.width, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -995,50 +1088,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "躺刷"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        // Only the title strip drags the window, so the volume slider never moves it.
+        // A compact toolbar gives the title strip room for the glass pairing button and centres the traffic lights in it.
+        let toolbar = NSToolbar(identifier: "com.melomei.couchswipe.main")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unifiedCompact
+        // SwiftUI draws the glass base; a see-through window lets that glass sample the desktop behind it.
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        // Only the title strip drags the window, so the sliders never move it.
         window.isMovableByWindowBackground = false
-        window.backgroundColor = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x0F / 255, green: 0x0F / 255, blue: 0x12 / 255, alpha: 1)
-                : NSColor(srgbRed: 0xF7 / 255, green: 0xF6 / 255, blue: 0xF3 / 255, alpha: 1)
-        }
         window.tabbingMode = .disallowed
         // The Window menu has its own ⌘0 item that also works while the window is closed.
         window.isExcludedFromWindowsMenu = true
         // Closing only hides the window; the remote server keeps serving the phone until ⌘Q.
         window.isReleasedWhenClosed = false
+
+        let titlebarHeight = window.frame.height - window.contentLayoutRect.height
+        let hostingView = NSHostingView(rootView: MainWindowView(viewModel: viewModel, titlebarHeight: titlebarHeight))
+        // The root view fixes its width and hugs its height, so the window follows the content without animating.
+        hostingView.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         window.contentView = hostingView
         window.setContentSize(hostingView.fittingSize)
-        window.addTitlebarAccessoryViewController(buildPairingAccessory())
         window.delegate = self
         window.center()
         return window
     }
 
-    private func buildPairingAccessory() -> NSTitlebarAccessoryViewController {
-        let artwork = NSHostingView(rootView: PairingTitlebarButton(viewModel: viewModel))
-        artwork.frame.size = artwork.fittingSize
-        artwork.autoresizingMask = [.width, .height]
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, Self.pairingItemID]
+    }
 
-        let container = NSView(frame: artwork.frame)
-        container.addSubview(artwork)
-        let button = PairingTitlebarHitTarget(frame: NSRect(
-            x: 0, y: 0,
-            width: artwork.frame.width - MainWindowLayout.pairingButtonTrailingInset,
-            height: MainWindowLayout.pairingButtonHeight
-        ))
-        button.autoresizingMask = [.minYMargin]
-        button.isTransparent = true
-        button.toolTip = "手机扫码配对"
-        button.setAccessibilityLabel("配对")
-        button.target = self
-        button.action = #selector(togglePairing)
-        container.addSubview(button)
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
 
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.view = container
-        accessory.layoutAttribute = .right
-        return accessory
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard itemIdentifier == Self.pairingItemID else { return nil }
+        // A plain bordered toolbar item becomes a native Liquid Glass button on macOS 26+.
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: "手机扫码配对")
+        item.label = "配对"
+        item.toolTip = "手机扫码配对"
+        item.isBordered = true
+        item.target = self
+        item.action = #selector(togglePairing)
+        return item
     }
 
     @objc private func togglePairing() {

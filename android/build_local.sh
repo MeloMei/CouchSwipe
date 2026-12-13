@@ -64,7 +64,7 @@ elif [[ $# != 0 ]]; then
   fail '用法：bash android/build_local.sh [--unsigned]'
 fi
 
-APP_VERSION=1.2.0
+APP_VERSION=1.3.0
 if [[ -f "$PROJECT_DIR/VERSION" ]]; then
   APP_VERSION="$(<"$PROJECT_DIR/VERSION")"
   APP_VERSION="${APP_VERSION%$'\r'}"
