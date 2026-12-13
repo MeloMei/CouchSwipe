@@ -14,6 +14,39 @@ struct AudioState {
     var audioDevice: String
     var audioDeviceID: AudioDeviceID
     var updatedAt: Date
+
+    enum VolumeChange {
+        case set(Int), step(Int)
+
+        func target(from current: Int) -> Int {
+            let level: Int
+            switch self {
+            case .set(let value): level = value
+            case .step(let delta): level = current + min(100, max(-100, delta))
+            }
+            return min(100, max(0, level))
+        }
+
+        var fallbackDelta: Int {
+            switch self {
+            case .set: return target(from: 50) - 50
+            case .step(let delta): return delta
+            }
+        }
+    }
+
+    func applying(_ change: VolumeChange) -> (script: String, state: AudioState) {
+        let target = change.target(from: volume ?? 50)
+        var next = self
+        next.volume = target
+        var script = "set volume output volume \(target)"
+        // At the ceiling, setting the same level alone can leave macOS muted.
+        if target > 0 {
+            script += " without output muted"
+            next.muted = false
+        }
+        return (script, next)
+    }
 }
 
 struct DisplaySummary {
@@ -68,6 +101,7 @@ struct DouyinFeedSnapshot {
     var state: DouyinFeedState = .unknown
     var opening = false
     var error: String?
+    var seriesTitle: String?
 
     var fields: [String: Any] {
         ["douyinFeedState": state.rawValue, "douyinOpening": opening, "douyinFeedError": error as Any? ?? NSNull()]
@@ -80,6 +114,7 @@ struct ActionOutcome {
     // The receipt describes the instant the request was accepted, even if the worker has since finished.
     var pendingFeed: DouyinFeedSnapshot? = nil
     var commentsSnapshot: DouyinCommentsSnapshot? = nil
+    var seriesSnapshot: DouyinSeriesSnapshot? = nil
     var pending: Bool { pendingFeed != nil }
 }
 
@@ -180,6 +215,58 @@ enum CommentAction: String {
     case open = "comments_open", close = "comments_close", more = "comments_more", expand = "comments_expand"
 }
 
+private func stableID(prefix: String, parts: [String]) -> String {
+    let key = parts.joined(separator: "\u{1f}")
+    let hash = key.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+    return prefix + String(format: "_%016llx", hash)
+}
+
+enum SeriesAction: String {
+    case open = "series_open", close = "series_close", next = "series_next", select = "series_select", more = "series_more"
+}
+
+struct DouyinSeriesEpisode {
+    let index: Int
+    let title: String
+    let duration: String
+    let coverUrl: String?
+    let playing: Bool
+    var id: String { stableID(prefix: "s", parts: [title, String(index)]) }
+
+    func toDictionary() -> [String: Any] {
+        ["id": id, "index": index, "title": title, "duration": duration,
+         "coverUrl": coverUrl as Any? ?? NSNull(), "playing": playing]
+    }
+}
+
+struct DouyinSeriesSnapshot {
+    var open = false
+    var title: String?
+    var totalText: String?
+    var episodes: [DouyinSeriesEpisode] = []
+    var error: String?
+
+    var currentIndex: Int? {
+        let marked = episodes.filter(\.playing)
+        return marked.count == 1 ? marked[0].index : nil
+    }
+
+    var totalCount: Int? {
+        totalText?.firstMatch(of: #/\d+/#).flatMap { Int($0.output) }
+    }
+
+    var hasNext: Bool {
+        guard let currentIndex else { return false }
+        return currentIndex < max(episodes.count, totalCount ?? 0)
+    }
+
+    func toDictionary() -> [String: Any] {
+        ["open": open, "title": title as Any? ?? NSNull(), "totalText": totalText as Any? ?? NSNull(),
+         "currentIndex": currentIndex as Any? ?? NSNull(), "hasNext": hasNext,
+         "episodes": episodes.map { $0.toDictionary() }, "error": error as Any? ?? NSNull()]
+    }
+}
+
 /// What the phone last did, read by the Mac window for its connection light and action receipt.
 struct RemoteActivity {
     let clientSeenAt: Date?
@@ -197,7 +284,7 @@ struct RemoteActivity {
 final class DouyinController {
     static let douyinBundleID = "com.bytedance.douyin.desktop"
     static let douyinAppPath = "/Applications/抖音.app"
-    static let fallbackAppVersion = "1.3.0"
+    static let fallbackAppVersion = "1.4.0"
 
     static var currentAppVersion: String {
         if let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
@@ -212,6 +299,7 @@ final class DouyinController {
 
     private let configStore: ConfigStore
     let isDryRunSmokeTest: Bool
+    private let dryRunSeries: SeriesControls?
 
     // Serial queue for input synthesis, focus orchestration, and watchdog timing.
     private let actionQueue = DispatchQueue(label: "com.melomei.couchswipe.action")
@@ -250,9 +338,10 @@ final class DouyinController {
 
     var onStateDidChange: (() -> Void)?
 
-    init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false) {
+    init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil) {
         self.configStore = configStore
         self.isDryRunSmokeTest = isDryRunSmokeTest
+        self.dryRunSeries = dryRunSeries
     }
 
     // MARK: - Permissions & Host Info
@@ -521,6 +610,8 @@ final class DouyinController {
             "accessibility": trusted,
             "douyinRunning": app != nil,
             "douyinFrontmost": app?.isActive ?? false,
+            "hasSeries": snapshot.seriesTitle != nil,
+            "seriesTitle": snapshot.seriesTitle as Any? ?? NSNull(),
             "muted": audio.muted,
             "volumeAdjustable": audio.volumeAdjustable,
             "audioDevice": audio.audioDevice,
@@ -584,14 +675,37 @@ final class DouyinController {
             let snapshot = commentsSnapshot(command, payload: payload)
             return ActionOutcome(ok: snapshot.error == nil, error: snapshot.error, commentsSnapshot: snapshot)
         }
+        if let command = SeriesAction(rawValue: action) {
+            let snapshot = seriesSnapshot(command, payload: payload)
+            return ActionOutcome(ok: snapshot.error == nil, error: snapshot.error, seriesSnapshot: snapshot)
+        }
         // Cancel pending automatic input as soon as the request arrives, even if actionQueue is busy.
         if action == "next" || action == "prev" {
-            stateLock.withLock { manualNavigationGeneration &+= 1 }
+            stateLock.withLock {
+                manualNavigationGeneration &+= 1
+                feed.seriesTitle = nil
+                feedUpdatedAt = .distantPast
+            }
         }
         return actionQueue.sync {
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
-            if action != "speed_down" && action != "speed_up" {
+            switch action {
+            case "speed_down":
+                return handleSpeedDownLocked()
+            case "speed_up":
+                return handleSpeedUpLocked()
+            case "volume_set":
+                return handleVolumeSetLocked(payload: payload)
+            case "volume_step":
+                return handleVolumeStepLocked(payload: payload)
+            case "volume_up":
+                return handleVolumeStepLocked(payload: ["delta": 6])
+            case "volume_down":
+                return handleVolumeStepLocked(payload: ["delta": -6])
+            case "mute_toggle":
+                return handleMuteToggleLocked()
+            default:
                 releaseSpeedHoldIfNeededLocked()
             }
 
@@ -618,22 +732,8 @@ final class DouyinController {
                 return sendDouyinKeystrokeLocked(124)
             case "seek_backward":
                 return sendDouyinKeystrokeLocked(123)
-            case "speed_down":
-                return handleSpeedDownLocked()
-            case "speed_up":
-                return handleSpeedUpLocked()
             case "scroll":
                 return handleScrollLocked(payload: payload)
-            case "volume_set":
-                return handleVolumeSetLocked(payload: payload)
-            case "volume_step":
-                return handleVolumeStepLocked(payload: payload)
-            case "volume_up":
-                return handleVolumeStepLocked(payload: ["delta": 6])
-            case "volume_down":
-                return handleVolumeStepLocked(payload: ["delta": -6])
-            case "mute_toggle":
-                return handleMuteToggleLocked()
             default:
                 return ActionOutcome(ok: false, error: "不支持的操作: \(action)")
             }
@@ -961,6 +1061,7 @@ final class DouyinController {
         stateLock.withLock {
             var snapshot = feed
             if pid != feedPID { snapshot.error = nil }
+            if pid == nil || pid != feedPID || !trusted { snapshot.seriesTitle = nil }
             if pid == nil { snapshot.state = .notRunning }
             else if pid != feedPID || !trusted { snapshot.state = .unknown }
             return snapshot
@@ -969,22 +1070,24 @@ final class DouyinController {
 
     func refreshFeedStateAsync(for pid: pid_t?, trusted: Bool) {
         guard !isDryRunSmokeTest else { return }
-        let generation: UInt64? = stateLock.withLock {
+        let generation: WatchGeneration? = stateLock.withLock {
             guard !feed.opening, !feedRefreshPending,
                   feedPID != pid || Date().timeIntervalSince(feedUpdatedAt) >= 2 else { return nil }
             feedRefreshPending = true
-            return launchGeneration
+            return (launchGeneration, manualNavigationGeneration)
         }
         guard let generation else { return }
         feedQueue.async {
             defer { self.stateLock.withLock { self.feedRefreshPending = false } }
-            guard self.stateLock.withLock({ self.launchGeneration == generation }) else { return }
+            guard self.stateLock.withLock({ self.launchGeneration == generation.launch }) else { return }
             let state = self.probeFeedState(pid: pid, trusted: trusted)
+            let title = trusted ? pid.flatMap { self.probeSeriesTitle(pid: $0) } : nil
             let changed = self.stateLock.withLock {
-                guard self.launchGeneration == generation else { return false }
+                guard self.launchGeneration == generation.launch, self.manualNavigationGeneration == generation.manual else { return false }
                 let changed = self.feed.state != state || self.feedPID != pid
                 if self.feedPID != pid || (state == .recommend && self.feed.state != .recommend) { self.feed.error = nil }
                 self.feed.state = state
+                self.feed.seriesTitle = title
                 self.feedPID = pid
                 self.feedUpdatedAt = Date()
                 return changed
@@ -1010,6 +1113,7 @@ final class DouyinController {
                 feedPID = pid
                 feed.opening = true
                 feed.error = nil
+                feed.seriesTitle = nil
                 return (feed, (launchGeneration, manual))
             }
             let pending = ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
@@ -1764,7 +1868,7 @@ final class DouyinController {
             self.pendingUIVolume = nil
             self.stateLock.unlock()
             guard let level, !self.isDryRunSmokeTest else { return }
-            _ = self.setSystemVolume(level, using: self.readAudioState())
+            _ = self.setSystemVolume(.set(level), using: self.readAudioState())
         }
     }
 
@@ -1779,27 +1883,29 @@ final class DouyinController {
         guard let rawLevel = parseNumericInt(payload["level"]) ?? parseNumericInt(payload["volume"]) else {
             return ActionOutcome(ok: false, error: "缺少音量 level 参数")
         }
-        let target = max(0, min(100, rawLevel))
-        let result: ActionOutcome? = audioQueue.sync {
-            let audio = readAudioState()
-            return audio.volumeAdjustable ? setSystemVolume(target, using: audio) : nil
-        }
-        if let result { return result }
-        let diff = target - 50
-        return diff == 0 ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: diff)
+        return handleVolumeChangeLocked(.set(rawLevel))
     }
 
-    private func setSystemVolume(_ target: Int, using audio: AudioState) -> ActionOutcome {
+    private func handleVolumeChangeLocked(_ change: AudioState.VolumeChange) -> ActionOutcome {
+        let result: ActionOutcome? = audioQueue.sync {
+            let audio = readAudioState()
+            return audio.volumeAdjustable ? setSystemVolume(change, using: audio) : nil
+        }
+        if let result { return result }
+        let delta = change.fallbackDelta
+        return delta == 0 ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: delta)
+    }
+
+    private func setSystemVolume(_ change: AudioState.VolumeChange, using audio: AudioState) -> ActionOutcome {
         guard audio.volumeAdjustable else {
             return ActionOutcome(ok: false, error: "当前输出不支持系统音量")
         }
-        let res = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output volume \(target)"], timeoutSec: 2.0)
+        let update = audio.applying(change)
+        let res = runProcess("/usr/bin/osascript", arguments: ["-e", update.script], timeoutSec: 2.0)
         if res.exitCode != 0 {
             return ActionOutcome(ok: false, error: "调节系统音量失败")
         }
-        var updated = audio
-        updated.volume = target
-        if target > 0 { updated.muted = false }
+        var updated = update.state
         updated.updatedAt = Date()
         cacheAudio(updated)
         notifyStateChanged()
@@ -1815,22 +1921,17 @@ final class DouyinController {
             return ActionOutcome(ok: true, error: nil)
         }
 
-        let changed = audioQueue.sync {
-            let audio = readAudioState()
-            let current = audio.volume ?? 50
-            let target = max(0, min(100, current + delta))
-            return setSystemVolume(target, using: audio).ok
-        }
-        return changed ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: delta)
+        return handleVolumeChangeLocked(.step(delta))
     }
 
     private func sendDouyinVolumeHotkeysLocked(delta: Int) -> ActionOutcome {
         if let err = ensureDouyinFocusedLocked() {
             return ActionOutcome(ok: false, error: err)
         }
+        releaseSpeedHoldIfNeededLocked()
         // Keycode 24 is '=' (Shift+= raises volume); 27 is '-' (Shift+- lowers volume).
         let keyCode: CGKeyCode = delta >= 0 ? 24 : 27
-        let steps = max(1, min(5, Int(round(Double(abs(delta)) / 6.0))))
+        let steps = max(1, min(5, Int(round(Double(delta.magnitude) / 6.0))))
         for idx in 0..<steps {
             guard postShiftModifiedKey(keyCode: keyCode) else {
                 return ActionOutcome(ok: false, error: "发送抖音音量快捷键失败")
@@ -2028,6 +2129,8 @@ struct CommentNode {
     var frame: CGRect?
     var children: [CommentNode] = []
     var element: AXUIElement?
+    var selected: Bool?
+    var pressable = false
 
     func matches(_ name: String) -> Bool {
         domID == name || classes.contains { $0.contains(name) }
@@ -2208,14 +2311,23 @@ final class CommentReader {
         let children = (v[5] as? [AXUIElement] ?? []).map { CommentNode(element: $0) }
         let labels: [Any]
         switch role {
-        case "AXButton": labels = [v[8], v[7], v[6]]
+        case "AXButton", "AXRadioButton": labels = [v[8], v[7], v[6]]
         case "AXLink", "AXImage": labels = [v[7], v[8], v[6]]
         default: labels = [v[6], v[7], v[8]]
         }
         let text = labels.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+        let selected = role == "AXRadioButton" ? (v[6] as? NSNumber)?.intValue == 1 || v[6] as? String == "1" : nil
         return CommentNode(role: role, domID: v[1] as? String ?? "", classes: v[2] as? [String] ?? [],
                            text: text, url: (v[9] as? URL)?.absoluteString ?? v[9] as? String,
-                           frame: frame, children: children, element: element)
+                           frame: frame, children: children, element: element, selected: selected)
+    }
+
+    func supportsPress(_ node: CommentNode) throws -> Bool {
+        guard let element = node.element else { return node.pressable }
+        try prepare(element)
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return false }
+        return (names as? [String])?.contains(kAXPressAction) == true
     }
 
     func locate(in loadWindow: @autoclosure () throws -> CommentNode) rethrows -> CommentPanel {
@@ -2446,9 +2558,7 @@ final class CommentReader {
         guard !text.isEmpty || !images.isEmpty else { return nil }
         var keyParts = [parentID, author, text].compactMap { $0 }
         if text.isEmpty { keyParts.append(contentsOf: images.map(\.url)) }
-        let key = keyParts.joined(separator: "\u{1f}")
-        let hash = key.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
-        let id = String(format: "c_%016llx", hash)
+        let id = stableID(prefix: "c", parts: keyParts)
         if let requested = selector?.id, requested != id { return nil }
 
         let meta = staticText(try section(content[content.count - 2]))
@@ -2483,6 +2593,12 @@ final class CommentReader {
     }
 }
 
+protocol SeriesControls {
+    func window() throws -> CommentNode
+    func press(_ node: CommentNode) throws
+    func scroll(_ node: CommentNode, in viewport: CGRect, delta: Int32) throws
+}
+
 extension DouyinController {
     func commentsSnapshot(_ action: CommentAction? = nil, payload: [String: Any] = [:]) -> DouyinCommentsSnapshot {
         let selector = action == .expand ? CommentSelector(payload) : nil
@@ -2507,28 +2623,44 @@ extension DouyinController {
         return result
     }
 
-    private func performCommentAction(_ action: CommentAction?, app: NSRunningApplication, reader: CommentReader,
-                                      selector: CommentSelector?, result: inout DouyinCommentsSnapshot) throws {
-        let pid = app.processIdentifier
-        let axApp = AXUIElementCreateApplication(pid)
-        try feedQueue.sync {
-            try reader.prepare(axApp)
-            configureElectron(axApp, pid: pid)
+    // Both drawers belong to the same main window. Never send input after a focus or window change.
+    private final class PanelSession: SeriesControls {
+        let controller: DouyinController
+        let reader: CommentReader
+        let app: NSRunningApplication
+        let axApp: AXUIElement
+        let requiresFocus: Bool
+        private var originalWindow: AXUIElement?
+
+        init(_ controller: DouyinController, app: NSRunningApplication, reader: CommentReader, requiresFocus: Bool) throws {
+            self.controller = controller
+            self.reader = reader
+            self.app = app
+            self.requiresFocus = requiresFocus
+            let pid = app.processIdentifier
+            let axApp = AXUIElementCreateApplication(pid)
+            self.axApp = axApp
+            try controller.feedQueue.sync {
+                try reader.prepare(axApp)
+                controller.configureElectron(axApp, pid: pid)
+            }
         }
-        var originalWindow: AXUIElement?
-        func window(hit: (CGPoint, AXUIElement)? = nil) throws -> CommentNode {
+
+        func window() throws -> CommentNode { try window(hit: nil) }
+
+        private func window(hit: (CGPoint, AXUIElement)?) throws -> CommentNode {
             let refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute], of: axApp)
             guard !app.isHidden, !app.isTerminated, CFGetTypeID(refs[0] as CFTypeRef) == AXUIElementGetTypeID() else {
                 throw CommentFailure.unknown
             }
             let main = refs[0] as! AXUIElement
             if let originalWindow, !CFEqual(main, originalWindow) { throw CommentFailure.changed }
-            if action != nil && (!app.isActive || !CFEqual(main, refs[1] as CFTypeRef)) {
+            if requiresFocus && (!app.isActive || !CFEqual(main, refs[1] as CFTypeRef)) {
                 throw CommentFailure.inactive
             }
             originalWindow = main
             var node = try reader.read(CommentNode(element: main))
-            guard let frame = node.frame, let screenWindow = DouyinWindow.onScreen(pid: pid, mainFrame: frame) else {
+            guard let frame = node.frame, let screenWindow = DouyinWindow.onScreen(pid: app.processIdentifier, mainFrame: frame) else {
                 throw CommentFailure.unknown
             }
             if let (point, target) = hit {
@@ -2538,23 +2670,44 @@ extension DouyinController {
             return node
         }
 
-        typealias Panel = (node: CommentNode, viewport: CGRect)
-        func locate() throws -> Panel? {
-            switch try reader.locate(in: window()) {
-            case .open(let node, let rect): return (node, rect)
-            case .closed: return nil
-            case .indeterminate: throw CommentFailure.unknown
-            }
-        }
-
         func send<T>(hit: (CGPoint, AXUIElement)? = nil, _ post: () throws -> T) throws -> T {
             _ = try window(hit: hit)
             // A busy queue must never turn a verified position into a delayed click.
             let freshUntil = min(reader.deadline, .now() + .milliseconds(60))
-            return try actionQueue.sync {
+            return try controller.actionQueue.sync {
                 guard DispatchTime.now() < freshUntil, app.isActive else { throw CommentFailure.changed }
-                releaseSpeedHoldIfNeededLocked()
+                controller.releaseSpeedHoldIfNeededLocked()
                 return try post()
+            }
+        }
+
+        func press(_ node: CommentNode) throws {
+            guard let element = node.element else { throw CommentFailure.changed }
+            try send {
+                try reader.prepare(element)
+                guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { throw CommentFailure.input }
+            }
+        }
+
+        func scroll(_ node: CommentNode, in viewport: CGRect, delta: Int32) throws {
+            let point = CGPoint(x: viewport.midX, y: viewport.midY)
+            guard let element = node.element, viewport.width >= 12, viewport.height >= 12 else { throw CommentFailure.changed }
+            try send(hit: (point, element)) {
+                guard let source = CGEventSource(stateID: .hidSystemState),
+                      controller.postPixelScroll(deltaY: delta, at: point, source: source) else { throw CommentFailure.input }
+            }
+        }
+    }
+
+    private func performCommentAction(_ action: CommentAction?, app: NSRunningApplication, reader: CommentReader,
+                                      selector: CommentSelector?, result: inout DouyinCommentsSnapshot) throws {
+        let session = try PanelSession(self, app: app, reader: reader, requiresFocus: action != nil)
+        typealias Panel = (node: CommentNode, viewport: CGRect)
+        func locate() throws -> Panel? {
+            switch try reader.locate(in: session.window()) {
+            case .open(let node, let rect): return (node, rect)
+            case .closed: return nil
+            case .indeterminate: throw CommentFailure.unknown
             }
         }
 
@@ -2563,7 +2716,7 @@ extension DouyinController {
             let wantOpen = action == .open
             let toggle = (panel != nil) != wantOpen
             if toggle {
-                try send {
+                try session.send {
                     let down = postKeyboardEvent(keyCode: 7, keyDown: true, flags: [])
                     guard postKeyboardEvent(keyCode: 7, keyDown: false, flags: []) && down else { throw CommentFailure.input }
                 }
@@ -2594,12 +2747,7 @@ extension DouyinController {
         }
 
         func scroll(_ delta: Int32) throws {
-            let point = CGPoint(x: current.viewport.midX, y: current.viewport.midY)
-            guard let element = current.node.element else { throw CommentFailure.unknown }
-            try send(hit: (point, element)) {
-                guard let source = CGEventSource(stateID: .hidSystemState),
-                      postPixelScroll(deltaY: delta, at: point, source: source) else { throw CommentFailure.input }
-            }
+            try session.scroll(current.node, in: current.viewport, delta: delta)
         }
         if action == .more {
             try scroll(600)
@@ -2631,7 +2779,7 @@ extension DouyinController {
         }
         func perform(_ action: String, on element: AXUIElement) throws -> AXError {
             try reader.prepare(element)
-            return try send { AXUIElementPerformAction(element, action as CFString) }
+            return try session.send { AXUIElementPerformAction(element, action as CFString) }
         }
 
         var live = try liveButton()
@@ -2659,7 +2807,7 @@ extension DouyinController {
             return result.expanded(target)
         }
         if let point = live.point {
-            try send(hit: (point, live.element)) {
+            try session.send(hit: (point, live.element)) {
                 guard reader.secondsLeft > 0.045, postMouseClick(at: point, app: app) else { throw CommentFailure.input }
             }
             do {
@@ -2682,5 +2830,369 @@ extension DouyinController {
             throw CommentFailure.input
         }
         try reader.confirm(after: 0.20, until: expanded)
+    }
+}
+
+// MARK: - Douyin 8.8.1 series drawer
+
+private func seriesName(_ text: String) -> String? {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let prefix = ["合集：", "合集:", "合集·"].first(where: value.hasPrefix) else { return nil }
+    let name = value.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? nil : name
+}
+
+private struct SeriesView {
+    var sideWidth: CGFloat = 0
+    var entry: CommentNode?
+    var tab: CommentNode?
+    var closeButtons: [CommentNode] = []
+    var list: CommentNode?
+    var viewport = CGRect.null
+    var rowGroups: [[CommentNode]] = []
+    var snapshot = DouyinSeriesSnapshot()
+
+    var sideOpen: Bool { sideWidth >= 120 }
+    var collapsed: Bool { sideWidth <= 10 }
+    var loaded: Bool { snapshot.open && !snapshot.episodes.isEmpty }
+}
+
+extension CommentReader {
+    // Several preloaded players can share a frame. Only the active one's entry text survives clipping.
+    private func seriesRoots(in window: CommentNode, entryOnly: Bool) throws -> (players: [CommentNode], side: CommentNode?) {
+        guard let bounds = window.frame, bounds.width >= 120, bounds.height >= 120 else { throw CommentFailure.unknown }
+        var queue = window.children.map { ($0, false) }
+        var index = 0, pageReady = false
+        var players = [CommentNode]()
+        var side: CommentNode?
+        var largest: CGFloat = 0
+        while index < queue.count {
+            guard index < 600 else { throw CommentFailure.timeout }
+            let (reference, inPage) = queue[index]
+            index += 1
+            var node = try read(reference)
+            if node.matches("douyin-navigation") || node.matches("videoSideBar") || node.matches("video-info-wrap") { continue }
+            let visible = node.frame?.intersection(bounds) ?? .null
+            if node.role == "AXWebArea" {
+                guard DouyinController.classifyFeedState(urlString: node.url) != .unknown,
+                      visible.width >= 120, visible.height >= 120, !node.children.isEmpty else { continue }
+                pageReady = true
+            }
+            if inPage && (node.matches("videoSideCard") || node.matches("relatedVideoCard")) {
+                guard !entryOnly else { continue }
+                guard let rect = node.frame else { throw CommentFailure.unknown }
+                if visible.width >= 120 && visible.height >= 120 {
+                    node.frame = visible
+                    return ([], node)
+                }
+                // Keep intermediate widths distinct from the 1pt remnant after the closing animation.
+                if rect.width > 10 && rect.width < 120 && visible.height >= 120 { side = node }
+                continue
+            }
+            if let rect = node.frame, !rect.isEmpty, visible.isEmpty { continue }
+            if inPage && (node.domID == "sliderVideo" || node.classes.contains("sliderVideo")) {
+                guard visible.width >= 120, visible.height >= 120 else { continue }
+                let area = visible.width * visible.height
+                if area >= largest {
+                    if area > largest { players.removeAll() }
+                    largest = area
+                    node.frame = visible
+                    players.append(node)
+                }
+                if entryOnly { continue }
+            }
+            if node.isLeaf || ["AXButton", "AXLink", "AXSlider", "AXTextField", "AXTextArea", "AXRadioButton",
+                               "AXScrollBar", "AXToolbar", "AXMenu", "AXMenuItem"].contains(node.role) { continue }
+            queue.append(contentsOf: node.children.map { ($0, inPage || node.role == "AXWebArea") })
+        }
+        guard pageReady else { throw CommentFailure.unknown }
+        return (players, side)
+    }
+
+    private func seriesEntry(in players: [CommentNode]) throws -> (name: String, button: CommentNode)? {
+        var queue = players.map { (node: $0, viewport: $0.frame ?? .null, inInfo: false) }
+        var index = 0
+        while index < queue.count {
+            let (parent, viewport, inInfo) = queue[index]
+            index += 1
+            for reference in parent.children {
+                let node = try read(reference)
+                if inInfo && node.role == "AXStaticText", let name = seriesName(node.text),
+                   let visible = node.frame?.intersection(viewport), visible.height >= 10, visible.width >= 10,
+                   parent.role == "AXGroup", try supportsPress(parent) {
+                    return (name, parent)
+                }
+                guard node.role == "AXGroup", !node.matches("videoSideCard"), !node.matches("videoSideBar"),
+                      !node.matches("sliderVideo") else { continue }
+                queue.append((node, viewport, inInfo || node.matches("video-info-wrap")))
+            }
+        }
+        return nil
+    }
+
+    func visibleSeriesTitle(in window: CommentNode) throws -> String? {
+        try seriesEntry(in: seriesRoots(in: window, entryOnly: true).players)?.name
+    }
+
+    fileprivate func seriesView(in loadWindow: @autoclosure () throws -> CommentNode, includeRows: Bool = true) throws -> SeriesView {
+        resetPassBudget()
+        let roots = try seriesRoots(in: loadWindow(), entryOnly: false)
+        var view = SeriesView()
+        guard let card = roots.side, let bounds = card.frame else {
+            if includeRows, let entry = try seriesEntry(in: roots.players) {
+                view.snapshot.title = entry.name
+                view.entry = entry.button
+            }
+            return view
+        }
+        view.sideWidth = bounds.width
+        guard view.sideOpen else { return view }
+        let header = try section(card) { $0.role == "AXList" || $0.matches("merge-all-comment-container") }
+        view.tab = header.first { $0.role == "AXRadioButton" && $0.text == "合集" }
+        view.snapshot.title = header.lazy.filter { $0.role == "AXLink" || $0.role == "AXStaticText" }
+            .compactMap { seriesName($0.text) }.first
+        guard !header.contains(where: { $0.matches("merge-all-comment-container") }),
+              view.tab?.selected ?? (view.snapshot.title != nil) else { return view }
+
+        view.snapshot.open = true
+        let corner = CGPoint(x: bounds.maxX, y: bounds.minY)
+        view.closeButtons = header.compactMap { node -> (CommentNode, CGFloat)? in
+            guard node.role == "AXImage" || node.role == "AXButton", let rect = node.frame,
+                  (18...50).contains(rect.width), (18...50).contains(rect.height),
+                  (0...56).contains(corner.x - rect.midX), (0...56).contains(rect.midY - corner.y) else { return nil }
+            return (node, hypot(corner.x - rect.midX, rect.midY - corner.y))
+        }.sorted { $0.1 < $1.1 }.map(\.0)
+
+        let text = staticText(header).filter { !$0.isWhitespace }
+        view.snapshot.totalText = text.firstMatch(of: #/(?:更新至第|共)\d+集/#).map { String($0.output) }
+        guard includeRows, let list = header.first(where: { $0.role == "AXList" }) else { return view }
+        view.list = list
+        view.viewport = list.frame?.intersection(bounds) ?? .null
+        let entries = try section(list) { $0.matches("related-list-item-in-small-card") }
+        for row in entries where row.matches("related-list-item-in-small-card") {
+            let parts = try section(row)
+            let image = parts.first { $0.role == "AXImage" }
+            let heading = parts.first { $0.role == "AXHeading" }
+            let title = [heading?.text, image?.text].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            // A partial row must not shift later indices or make "next" skip an episode.
+            guard let title else { throw CommentFailure.unknown }
+            let labels = parts.filter { $0.role == "AXStaticText" }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let playing = parts.contains { $0.classes.contains("video-playing-item") } || labels.contains("播放中")
+            let duration = labels.first { $0.wholeMatch(of: #/(?:\d+:)?\d{1,3}:[0-5]\d/#) != nil } ?? ""
+            let cover = image?.url.flatMap { raw -> String? in
+                guard let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased()),
+                      url.host?.isEmpty == false else { return nil }
+                return raw
+            }
+            view.snapshot.episodes.append(DouyinSeriesEpisode(index: view.snapshot.episodes.count + 1,
+                title: title, duration: duration, coverUrl: cover, playing: playing))
+            view.rowGroups.append(parts.dropFirst().filter { $0.role == "AXGroup" })
+        }
+        return view
+    }
+}
+
+private struct SeriesSelector {
+    let id: String?
+    let index: Int?
+    let title: String?
+
+    init?(_ payload: [String: Any]) {
+        id = (payload["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = (payload["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        index = payload["index"] as? Int
+        if let raw = payload["index"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID() { return nil }
+        guard payload["id"] == nil || id?.isEmpty == false,
+              payload["title"] == nil || title?.isEmpty == false,
+              payload["index"] == nil || (index ?? 0) > 0,
+              id != nil || index != nil || title != nil else { return nil }
+    }
+
+    func unique(in episodes: [DouyinSeriesEpisode]) -> DouyinSeriesEpisode? {
+        let matches = episodes.filter { item in
+            (id == nil || item.id == id) && (index == nil || item.index == index) && (title == nil || item.title == title)
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+}
+
+private extension CommentFailure {
+    var seriesMessage: String {
+        switch self {
+        case .timeout: return "读取抖音合集超时，请重试"
+        case .unknown: return "无法确认抖音选集状态，请等页面加载后重试"
+        case .inactive: return rawValue
+        case .changed: return "抖音窗口或选集位置已变化，请刷新后重试"
+        case .target: return "未找到唯一匹配的分集，请刷新选集"
+        case .input: return "未能发送选集操作"
+        case .unconfirmed: return "未能确认选集操作已生效，请刷新选集"
+        }
+    }
+}
+
+extension DouyinController {
+    // Runs only on feedQueue, after Electron accessibility has been configured for this PID.
+    private func probeSeriesTitle(pid: pid_t) -> String? {
+        let reader = CommentReader(deadline: .now() + .milliseconds(350), limit: 220)
+        let app = AXUIElementCreateApplication(pid)
+        guard let main = attribute(kAXMainWindowAttribute, of: app, until: reader.deadline),
+              CFGetTypeID(main) == AXUIElementGetTypeID(),
+              let window = try? reader.read(CommentNode(element: (main as! AXUIElement))) else { return nil }
+        return try? reader.visibleSeriesTitle(in: window)
+    }
+
+    func seriesSnapshot(_ action: SeriesAction? = nil, payload: [String: Any] = [:]) -> DouyinSeriesSnapshot {
+        let selector = action == .select ? SeriesSelector(payload) : nil
+        if action == .select && selector == nil {
+            return DouyinSeriesSnapshot(error: "选集需要有效的 id、正整数 index 或分集标题 title")
+        }
+        if !isDryRunSmokeTest && !isAccessibilityTrusted() {
+            return DouyinSeriesSnapshot(error: "请先在 Mac 授予辅助功能权限")
+        }
+        let reader = CommentReader(deadline: .now() + (action == .next || action == .select ? 4.2 : 2.6))
+        var result = DouyinSeriesSnapshot()
+        let work = DispatchWorkItem {
+            do {
+                let controls: SeriesControls
+                if self.isDryRunSmokeTest {
+                    guard let dryRun = self.dryRunSeries else { throw CommentFailure.unknown }
+                    controls = dryRun
+                } else {
+                    guard let app = self.douyinRunningApp() else {
+                        result.error = "抖音未运行，请先点「一键开刷」"
+                        return
+                    }
+                    controls = try PanelSession(self, app: app, reader: reader, requiresFocus: action != nil)
+                }
+                try reader.performSeriesAction(action, selector: selector, controls: controls, result: &result)
+            } catch let failure as CommentFailure {
+                result.error = failure.seriesMessage
+            } catch {
+                result.error = error.localizedDescription
+            }
+        }
+        commentQueue.async(execute: work)
+        guard work.wait(timeout: reader.deadline) == .success else {
+            return DouyinSeriesSnapshot(error: reader.deadlineFailure.withLock { $0.seriesMessage })
+        }
+        return result
+    }
+}
+
+private extension CommentReader {
+    func performSeriesAction(_ action: SeriesAction?, selector: SeriesSelector?, controls: SeriesControls,
+                             result: inout DouyinSeriesSnapshot) throws {
+        var view = try seriesView(in: controls.window(), includeRows: action != .close)
+        result = view.snapshot
+        guard let action else { return }
+
+        func refresh() throws {
+            view = try seriesView(in: controls.window(), includeRows: action != .close)
+            result = view.snapshot
+        }
+        if !view.sideOpen && !view.collapsed {
+            try confirm(after: 0.08) {
+                try refresh()
+                return view.sideOpen || view.collapsed
+            }
+        }
+        func close() throws {
+            guard view.snapshot.open else { return }
+            guard let button = try view.closeButtons.first(where: supportsPress) else {
+                result.error = "未找到选集面板的关闭按钮"
+                return
+            }
+            try controls.press(button)
+            try confirm(after: 0.10) {
+                try seriesView(in: controls.window(), includeRows: false).collapsed
+            }
+            result.open = false
+        }
+        if action == .close {
+            try close()
+            return
+        }
+        if action == .more && !view.snapshot.open {
+            result.error = "请先打开选集"
+            return
+        }
+
+        let autoClose = action == .next && !view.sideOpen
+        if !view.snapshot.open {
+            guard let button = view.sideOpen ? view.tab : view.entry else {
+                result.error = "当前视频没有合集"
+                return
+            }
+            guard try supportsPress(button) else { throw CommentFailure.input }
+            try controls.press(button)
+        }
+        if !view.loaded || (action == .next && result.currentIndex == nil) {
+            try confirm(after: 0.12) {
+                try refresh()
+                return view.loaded && (action != .next || result.currentIndex != nil)
+            }
+        }
+        if action == .open { return }
+
+        let title = result.title
+        func refreshList() throws -> Bool {
+            try refresh()
+            if let title, let current = result.title, title != current { throw CommentFailure.changed }
+            return view.loaded
+        }
+        func scroll(_ delta: Int32) throws {
+            guard let list = view.list, !view.viewport.isEmpty else { throw CommentFailure.changed }
+            try controls.scroll(list, in: view.viewport, delta: delta)
+        }
+        if action == .more {
+            let previousCount = result.episodes.count
+            let total = result.totalCount
+            try scroll(600)
+            let settled = DispatchTime.now() + .milliseconds(900)
+            try confirm(after: 0.30) {
+                guard try refreshList() else { return false }
+                return result.episodes.count > previousCount || total == previousCount || DispatchTime.now() >= settled
+            }
+            return
+        }
+
+        let target: DouyinSeriesEpisode
+        if action == .next {
+            guard let current = result.currentIndex else { throw CommentFailure.unknown }
+            if current == result.episodes.count {
+                // One scroll can reveal another batch. Do not call a known incomplete list the last episode.
+                let playingID = result.episodes[current - 1].id
+                let total = result.totalCount
+                try scroll(320)
+                let settled = DispatchTime.now() + .milliseconds(850)
+                try confirm(after: 0.30) {
+                    guard try refreshList(), let marked = result.currentIndex else { return false }
+                    guard marked == current, result.episodes[marked - 1].id == playingID else { throw CommentFailure.changed }
+                    if result.episodes.count > current { return true }
+                    if let count = result.totalCount ?? total { return count == current }
+                    return DispatchTime.now() >= settled
+                }
+                if current == result.episodes.count {
+                    if autoClose { try close() }
+                    if result.error == nil { result.error = "已是合集最新一集" }
+                    return
+                }
+            }
+            target = result.episodes[current]
+        } else {
+            guard let match = selector?.unique(in: result.episodes) else { throw CommentFailure.target }
+            target = match
+        }
+        if result.currentIndex != target.index {
+            guard let group = try view.rowGroups[target.index - 1].first(where: supportsPress) else {
+                throw CommentFailure.target
+            }
+            try controls.press(group)
+            try confirm(after: 0.15) {
+                try refreshList() && result.currentIndex == target.index && result.episodes[target.index - 1].id == target.id
+            }
+        }
+        if autoClose { try close() }
     }
 }
