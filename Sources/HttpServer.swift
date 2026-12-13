@@ -291,16 +291,23 @@ final class HttpServer {
                 response["ok"] = snapshot.error == nil
                 sendJSON(status: 200, reason: "OK", object: response, on: connection)
 
+            case ("GET", "/api/series"):
+                let snapshot = controller.seriesSnapshot()
+                var response = snapshot.toDictionary()
+                response["ok"] = snapshot.error == nil
+                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+
             case ("POST", "/api/action"):
                 guard let payload = parseJSONObject(bodyData) else {
                     sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection)
                     return
                 }
                 let outcome = controller.handleAction(payload: payload)
+                let panelAction = outcome.commentsSnapshot != nil || outcome.seriesSnapshot != nil
                 let status = controller.statusDictionary(
                     boundPort: boundPort,
                     pendingFeed: outcome.pendingFeed,
-                    preferCachedAudio: outcome.commentsSnapshot != nil
+                    preferCachedAudio: panelAction
                 )
                 var response: [String: Any] = [
                     "ok": outcome.ok,
@@ -308,11 +315,14 @@ final class HttpServer {
                 ]
                 if outcome.ok, let label = HttpServer.actionReceipt(payload: payload, status: status) {
                     controller.recordRemoteAction(label)
-                    if outcome.commentsSnapshot != nil { response["receipt"] = label }
+                    if panelAction { response["receipt"] = label }
                 }
                 if outcome.pending { response["pending"] = true }
                 if let comments = outcome.commentsSnapshot {
                     response["comments"] = comments.toDictionary()
+                }
+                if let series = outcome.seriesSnapshot {
+                    response["series"] = series.toDictionary()
                 }
                 if let err = outcome.error {
                     response["error"] = err
@@ -368,6 +378,11 @@ final class HttpServer {
         case "comments_close": return "收起评论"
         case "comments_more": return "加载更多评论"
         case "comments_expand": return "展开回复"
+        case "series_open": return "打开选集"
+        case "series_close": return "收起选集"
+        case "series_next": return "合集 · 下一集"
+        case "series_select": return "切换合集分集"
+        case "series_more": return "加载更多选集"
         case "favorite": return "收藏"
         case "clear_screen": return "清屏"
         case "fullscreen": return "全屏"

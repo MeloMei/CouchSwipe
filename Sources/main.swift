@@ -369,6 +369,196 @@ private func checkDouyinCommentsParsing() throws {
                         "同一条评论的展开文案变化也可确认，拒绝重复 id")
 }
 
+// The HTTP dry run uses the real parser, polling and action logic. Only AX and scrolling are simulated.
+private final class SmokeSeriesPanel: SeriesControls {
+    typealias Node = CommentNode
+    enum Tab { case closed, comments, series }
+    var tab = Tab.closed
+    var entryText = "合集：《博斯》第一季解说"
+    var entryHeight: CGFloat = 25
+    var entryPressable = true
+    var playing = 1
+    var loaded = 2
+    var inputs: [String] = []
+    private(set) var lastReadWidth: CGFloat = 0
+    private var closing = false
+    private var loading = false
+    private var pendingEpisode: Int?
+    private let bounds = CGRect(x: 100, y: 100, width: 1600, height: 1200)
+    private let listFrame = CGRect(x: 1300, y: 200, width: 400, height: 1100)
+
+    private func player(_ text: String, height: CGFloat, frame: CGRect, pressable: Bool) -> Node {
+        let entry = Node(domID: "entry", children: [
+            Node(role: "AXImage"),
+            Node(role: "AXStaticText", text: text, frame: CGRect(x: 173, y: 1235, width: 207, height: height))
+        ], pressable: pressable)
+        let info = Node(domID: "video-info-wrap", children: [entry])
+        let unrelated = Node(children: [Node(role: "AXStaticText", text: "合集：错位", frame: frame)], pressable: true)
+        return Node(domID: "sliderVideo", classes: ["sliderVideo"], frame: frame,
+                    children: [unrelated, Node(classes: ["playerContainer"], children: [info])])
+    }
+
+    private func row(_ index: Int) -> Node {
+        let title = ["第一集", "第二集", "第三集"][index - 1]
+        let classes = index == playing && index != 2 ? ["video-playing-item"] : []
+        let cover = index == 2 ? "file:///invalid" : "https://example.com/\(index).jpg"
+        let group = Node(domID: "episode-\(index)", classes: classes, children: [
+            Node(role: "AXImage", text: title, url: cover),
+            Node(role: "AXStaticText", text: index == playing && index != 1 ? "播放中" : "32:16"),
+            Node(role: "AXHeading", text: index == 3 ? "" : title)
+        ], pressable: true)
+        return Node(classes: ["related-list-item-in-small-card"], children: [group])
+    }
+
+    func window() -> Node {
+        let width: CGFloat = tab == .closed ? (closing ? 70 : 1) : 400
+        lastReadWidth = width
+        let frame = CGRect(x: bounds.maxX - width, y: 100, width: width, height: 1200)
+        var header = [
+            Node(role: "AXRadioButton", domID: "tab", text: "合集", selected: tab != .comments, pressable: true),
+            Node(role: "AXImage", domID: "wrong", frame: CGRect(x: 1320, y: 112, width: 24, height: 24), pressable: true),
+            Node(role: "AXButton", domID: "close", frame: CGRect(x: 1656, y: 112, width: 28, height: 28), pressable: true)
+        ]
+        if tab == .comments {
+            header.append(Node(domID: "merge-all-comment-container", children: [Node(role: "AXList")]))
+        } else {
+            header.append(Node(role: "AXLink", text: "合集·《博斯》第一季解说"))
+            header += ["更新至第", "3", "集"].map { Node(role: "AXStaticText", text: $0) }
+            header.append(Node(role: "AXList", frame: listFrame, children: (1...loaded).map(row)))
+        }
+        let side = Node(domID: "videoSideCard", frame: frame,
+                        children: [Node(domID: "relatedVideoCard", frame: frame, children: header)])
+        let page = Node(role: "AXWebArea", url: "https://www.douyin.com/?recommend=1", frame: bounds, children: [
+            player("合集：屏幕外", height: 25, frame: bounds.offsetBy(dx: 0, dy: -1200), pressable: true),
+            player("合集：预加载", height: 1, frame: bounds, pressable: true),
+            player(entryText, height: entryHeight, frame: bounds, pressable: entryPressable), side
+        ])
+        // Leave one stale frame after each switch and one intermediate width during close.
+        if let pendingEpisode { playing = pendingEpisode; self.pendingEpisode = nil }
+        if loading { loaded = 3; loading = false }
+        closing = false
+        return Node(role: "AXWindow", frame: bounds, children: [page])
+    }
+
+    func press(_ node: Node) throws {
+        guard node.pressable else { throw CommentFailure.input }
+        inputs.append(node.domID)
+        switch node.domID {
+        case "entry", "tab": tab = .series
+        case "close": tab = .closed; closing = true
+        default:
+            guard let index = Int(node.domID.dropFirst("episode-".count)), (1...loaded).contains(index) else {
+                throw CommentFailure.input
+            }
+            pendingEpisode = index
+        }
+    }
+
+    func scroll(_ node: Node, in viewport: CGRect, delta: Int32) throws {
+        guard node.role == "AXList", viewport == listFrame, delta > 0 else { throw CommentFailure.changed }
+        inputs.append("scroll")
+        loading = true
+    }
+}
+
+private func checkDouyinSeries() throws {
+    let panel = SmokeSeriesPanel()
+    let reader = CommentReader(deadline: .now() + 1, limit: 220)
+    for prefix in ["合集：", "合集:", "合集·"] {
+        panel.entryText = prefix + "  《博斯》第一季解说 "
+        try assertCondition(try reader.visibleSeriesTitle(in: panel.window()) == "《博斯》第一季解说", "合集名或前缀解析错误")
+    }
+    panel.entryHeight = 1
+    try assertCondition(try reader.visibleSeriesTitle(in: panel.window()) == nil, "裁成 1pt 的预加载合集不能被识别")
+    panel.entryHeight = 25
+    panel.entryPressable = false
+    try assertCondition(try reader.visibleSeriesTitle(in: panel.window()) == nil, "不可按的合集文字不能算入口")
+    let controller = DouyinController(configStore: ConfigStore(ephemeralForSmokeTest: true),
+                                      isDryRunSmokeTest: true, dryRunSeries: panel)
+    try assertCondition(controller.seriesSnapshot(.open).error == "当前视频没有合集" && panel.inputs.isEmpty,
+                        "无可见入口时不能操作预加载视频")
+    panel.entryPressable = true
+    panel.tab = .comments
+    let first = controller.seriesSnapshot(.open)
+    try assertCondition(first.open && first.error == nil && panel.inputs == ["tab"] && first.title == "《博斯》第一季解说" &&
+                        first.totalText == "更新至第3集" && first.currentIndex == 1 && first.hasNext && first.episodes.count == 2,
+                        "应从评论切到合集并识别 video-playing-item 和分段总集数")
+    let a = first.episodes[0], b = first.episodes[1]
+    try assertCondition(a.title == "第一集" && a.index == 1 && a.id == "s_7898c705e1c1e350" &&
+                        a.coverUrl == "https://example.com/1.jpg" && b.duration == "32:16" && b.coverUrl == nil,
+                        "分集标题、稳定 id、封面协议或时长有误")
+    let second = controller.seriesSnapshot(.next)
+    try assertCondition(second.open && second.error == nil && second.currentIndex == 2 && second.hasNext &&
+                        second.episodes.last?.id == b.id && panel.inputs == ["tab", "episode-2"],
+                        "下一集必须确认播放中标记，保留已打开的选集并识别未加载的后续集")
+    panel.tab = .closed
+    panel.inputs = []
+    let third = controller.seriesSnapshot(.next)
+    try assertCondition(!third.open && third.error == nil && third.currentIndex == 3 && !third.hasNext &&
+                        third.episodes.last?.title == "第三集" && panel.inputs == ["entry", "scroll", "episode-3", "close"],
+                        "当前处于已加载列表末尾时应滚动一次，按下一行并自动收起")
+    panel.inputs = []
+    let end = controller.seriesSnapshot(.next)
+    try assertCondition(end.error == "已是合集最新一集" && !end.open && panel.inputs == ["entry", "scroll", "close"],
+                        "末集不能越界或重复切集，须恢复原来关闭的面板")
+}
+
+private func checkSeriesHTTP(base: String, token: String, controller: DouyinController, panel: SmokeSeriesPanel) throws {
+    let headers = ["X-Auth-Token": token]
+    let endpoint = URL(string: "\(base)/api/series")!
+    let unauthorized = try performSyncHTTP(url: endpoint)
+    let closed = try performSyncHTTP(url: endpoint, headers: headers)
+    try assertCondition(unauthorized.statusCode == 401 && closed.statusCode == 200 && closed.json?["ok"] as? Bool == true &&
+                        closed.json?["open"] as? Bool == false && closed.json?["currentIndex"] is NSNull &&
+                        closed.json?["totalText"] is NSNull && closed.json?["error"] is NSNull &&
+                        (closed.json?["episodes"] as? [Any])?.isEmpty == true && panel.inputs.isEmpty,
+                        "GET /api/series 应鉴权且只读，不能展开残留宽度为 1pt 的面板")
+    func post(_ action: String, _ fields: [String: Any] = [:], receipt: String? = nil) throws -> [String: Any] {
+        var payload = fields
+        payload["action"] = action
+        let response = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
+                                           headers: headers, bodyObject: payload)
+        let snapshot = response.json?["series"] as? [String: Any]
+        try assertCondition(response.statusCode == 200 && response.json?["ok"] as? Bool == (receipt != nil) &&
+                            response.json?["receipt"] as? String == receipt && snapshot?["episodes"] is [Any],
+                            "\(action) 应返回合集快照和正确的成功状态")
+        if let receipt {
+            try assertCondition(snapshot?["error"] is NSNull && controller.remoteActivity().actionLabel == receipt,
+                                "\(action) 的 Mac 回执错误")
+        } else {
+            try assertCondition(snapshot?["error"] is String && snapshot?["error"] as? String == response.json?["error"] as? String,
+                                "\(action) 失败时应同时报告快照错误")
+        }
+        return snapshot ?? [:]
+    }
+    let opened = try post("series_open", receipt: "打开选集")
+    let read = try performSyncHTTP(url: endpoint, headers: headers)
+    let episodes = read.json?["episodes"] as? [[String: Any]]
+    try assertCondition(opened["open"] as? Bool == true && read.json?["currentIndex"] as? Int == 1 &&
+                        episodes?.last?["coverUrl"] is NSNull && panel.inputs == ["entry"], "读取打开的选集不应再次按入口")
+    let next = try post("series_next", receipt: "合集 · 下一集")
+    let more = try post("series_more", receipt: "加载更多选集")
+    try assertCondition(next["currentIndex"] as? Int == 2 && (more["episodes"] as? [Any])?.count == 3,
+                        "下一集与加载更多应返回刷新后的列表")
+    for (fields, index) in [(["id": "s_7898c705e1c1e350"] as [String: Any], 1), (["index": 2], 2), (["title": "第三集"], 3)] {
+        let selected = try post("series_select", fields, receipt: "切换合集分集")
+        try assertCondition(selected["currentIndex"] as? Int == index && selected["open"] as? Bool == true,
+                            "按 id、序号或标题选集后应保持展开")
+    }
+    let last = try post("series_next")
+    try assertCondition(last["open"] as? Bool == true && last["error"] as? String == "已是合集最新一集", "末集应保留原有抽屉")
+    let prior = panel.inputs
+    for invalid in [[:], ["index": true], ["index": 0], ["title": " "], ["id": "stale", "index": 1]] as [[String: Any]] {
+        _ = try post("series_select", invalid)
+    }
+    try assertCondition(panel.inputs == prior && controller.remoteActivity().actionLabel == "切换合集分集",
+                        "无效选择和末集错误不能产生成功回执或误按其他分集")
+    let end = try post("series_close", receipt: "收起选集")
+    try assertCondition(end["open"] as? Bool == false && panel.tab == .closed && panel.inputs.last == "close" &&
+                        panel.lastReadWidth == 1,
+                        "关闭选集须确认侧栏收起")
+}
+
 private func checkRecommendMediaCardDetection() throws {
     let win = CGRect(x: 284, y: 1473, width: 1470, height: 923), vis = CGRect(x: 444, y: 1529, width: 1242, height: 856)
     let zero = CGRect(x: 444, y: 2396, width: 1242, height: 0), off = CGRect(x: 444, y: 2500, width: 1242, height: 856)
@@ -584,7 +774,8 @@ private func checkGlassOpacityConfig() throws {
 
 private func runSmokeTestMode() -> Never {
     let configStore = ConfigStore(ephemeralForSmokeTest: true)
-    let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true)
+    let panel = SmokeSeriesPanel()
+    let controller = DouyinController(configStore: configStore, isDryRunSmokeTest: true, dryRunSeries: panel)
     let server = HttpServer(configStore: configStore, controller: controller, enableBonjour: false)
 
     do {
@@ -592,9 +783,18 @@ private func runSmokeTestMode() -> Never {
         try checkDouyinWindowWait()
         try checkDouyinCommentHits()
         try checkDouyinCommentsParsing()
+        try checkDouyinSeries()
         try checkRecommendMediaCardDetection()
         try checkOTAUpdateEngine()
         try checkGlassOpacityConfig()
+        let muted = AudioState(volume: 100, muted: true, volumeAdjustable: true,
+                               audioDevice: "Test", audioDeviceID: 0, updatedAt: .distantPast)
+        for change in [AudioState.VolumeChange.step(6), .set(100)] {
+            let update = muted.applying(change)
+            try assertCondition(update.state.volume == 100 && !update.state.muted &&
+                                update.script == "set volume output volume 100 without output muted",
+                                "静音且音量已到顶时，加音量或设为 100% 应解除系统静音并同步状态")
+        }
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -654,6 +854,8 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(statusJSON["accessibility"] is Bool, "/api/status 缺少 accessibility")
         try assertCondition(statusJSON["douyinRunning"] is Bool, "/api/status 缺少 douyinRunning")
         try assertCondition(statusJSON["douyinFrontmost"] is Bool, "/api/status 缺少 douyinFrontmost")
+        try assertCondition(statusJSON["hasSeries"] as? Bool == false && statusJSON["seriesTitle"] is NSNull,
+                            "抖音未运行时应报告无合集")
         try assertCondition((statusJSON["douyinFeedState"] as? String).flatMap(DouyinFeedState.init(rawValue:)) != nil, "/api/status 推荐流状态无效")
         try assertCondition(statusJSON["douyinOpening"] as? Bool == false, "初始开刷状态应为 false")
         try assertCondition(statusJSON["douyinFeedError"] is NSNull, "初始开刷错误应为 null")
@@ -819,6 +1021,7 @@ private func runSmokeTestMode() -> Never {
                                 "无效展开参数应返回明确错误，不能产生成功回执")
         }
 
+        try checkSeriesHTTP(base: base, token: token, controller: controller, panel: panel)
         for action in ["launch_douyin", "start_watching"] {
             let launch = try performSyncHTTP(url: URL(string: "\(base)/api/action")!, method: "POST",
                                              headers: ["X-Auth-Token": token], bodyObject: ["action": action])
@@ -884,6 +1087,11 @@ private func runSmokeTestMode() -> Never {
                 "commentsHitTestingUnitTests": true,
                 "commentsParserUnitTests": true,
                 "commentsExpansionPolling": true,
+                "seriesStatusAndVisibleEntry": true,
+                "seriesEpisodeParsing": true,
+                "seriesNextAndLastEpisode": true,
+                "seriesAuthAndReadOnlyEndpoint": true,
+                "seriesActionsDryRunAndReceipts": true,
                 "recommendCardKindUnitTests": true,
                 "quitDouyinDryRunAndReceipt": true,
                 "lockAndDisplaySleepDryRunAndReceipt": true,
@@ -891,6 +1099,7 @@ private func runSmokeTestMode() -> Never {
                 "canResolveLockScreenSymbol": DouyinController.canResolveLockScreenSymbol(),
                 "otaUpdateUnitTests": true,
                 "glassOpacityConfigUnitTests": true,
+                "volumeUnmutesAtMaximum": true,
                 "statusReportsAppVersion": true
             ]
         ])

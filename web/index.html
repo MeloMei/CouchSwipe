@@ -226,7 +226,8 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 body.saying .say{opacity:1}
 body.saying .say.armed{opacity:.42}
 body.holding .say,#rail.on ~ .swp .say{opacity:0!important}
-.quiet{position:absolute;left:26px;bottom:18px;display:flex;align-items:baseline;gap:8px;color:var(--mu);transition:opacity .22s}
+.quiet{position:absolute;left:26px;bottom:18px;display:flex;align-items:baseline;gap:8px;color:var(--mu);transition:opacity .22s,transform .26s var(--ease)}
+body.has-series .quiet{transform:translate3d(0,-64px,0)}
 .quiet b{font-size:34px;font-weight:300;letter-spacing:-.02em;color:var(--i2);line-height:1}
 .quiet span{font-size:14px}
 body.saying .quiet{opacity:.35}
@@ -296,6 +297,39 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .roll .strip span{display:block;height:1em;line-height:1}
 .roll.instant .strip{transition:none}
 
+/* ── series: a two-part glass capsule that exists only while the video belongs to a 合集; the right edge stays free for volume ── */
+.sbar{position:absolute;left:14px;right:calc(11% + 6px);bottom:14px;z-index:3;height:52px;padding:0 4px;border-radius:26px;display:flex;align-items:center;overflow:hidden;--ra:172deg;
+  opacity:0;visibility:hidden;transform:translate3d(0,10px,0);transition:opacity .18s,transform .26s var(--ease),visibility 0s .26s}
+.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .2s .04s,transform .28s var(--ease),visibility 0s}
+#zone > .sbar.on{pointer-events:auto}
+.sbar > button{position:relative;z-index:3;height:44px;border-radius:22px;display:flex;align-items:center;transition:transform .14s var(--ease),color .15s}
+.sbar > button.press{transform:scale(.96)}
+.sb-open{flex:1;min-width:0;gap:9px;padding:0 10px 0 13px;font-size:15px;font-weight:500;text-align:left}
+.sb-open svg{font-size:19px;color:var(--i2)}
+#seriesName{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sb-rule{position:relative;z-index:3;flex:none;width:.5px;height:22px;background:var(--fill2)}
+.sb-next{flex:none;gap:3px;padding:0 10px 0 15px;font-size:15px;font-weight:600;white-space:nowrap}
+.sb-next svg,.sb-next .spin{font-size:15px}
+.sb-next .spin{display:none;width:15px;height:15px;border-width:1.6px}
+.sb-next[aria-busy="true"]{color:var(--i2)}
+.sb-next[aria-busy="true"] svg{display:none}
+.sb-next[aria-busy="true"] .spin{display:block}
+
+/* Hardware volume keys while a drawer covers the rail: a small glass readout above every layer that never takes a touch,
+   hung just under the top capsules so it never sits on top of them. */
+.vhud{position:fixed;left:50%;top:calc(var(--sa-t) + 64px);z-index:40;height:44px;min-width:156px;padding:0 16px 0 14px;border-radius:22px;display:flex;align-items:center;gap:11px;pointer-events:none;--ra:170deg;
+  opacity:0;transform:translate3d(-50%,-8px,0) scale(.96);transform-origin:50% 0;transition:opacity .2s,transform .26s var(--ease)}
+.vhud.on{opacity:1;transform:translate3d(-50%,0,0);transition:opacity .12s,transform .22s var(--ease)}
+.vhud > *{position:relative;z-index:3}
+.vhud svg{font-size:19px}
+.vhud .vh-off,.vhud.muted .vh-on{display:none}
+.vhud.muted .vh-off{display:block}
+.vhud-bar{flex:1;min-width:58px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
+.vhud-bar i{display:block;height:100%;background:var(--ink);opacity:.85;transform-origin:0 50%;transform:scaleX(0);transition:transform .18s var(--ease)}
+.vhud.muted .vhud-bar i{opacity:.3}
+.vhud.step .vhud-bar{display:none}
+.vhud-num{min-width:46px;text-align:right;font:600 16px/1 var(--font);white-space:nowrap}
+
 #fx{position:absolute;inset:0}
 .fx{position:absolute;left:0;top:0;will-change:transform,opacity}
 .fx-ring{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:1.5px solid var(--mu);animation:ring .5s var(--ease) forwards}
@@ -354,6 +388,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
 .mi svg{font-size:20px;color:var(--i2)}
 .mi.press{background:var(--fillc)}
+.mi-sw{padding-right:10px}
+.mi-sw > span{flex:1;min-width:0}
 .mr hr{flex:none;border:0;height:1px;background:var(--ru);margin:4px 12px}
 .ga{flex:none;padding:10px 14px 6px}
 .ga-h{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--i2)}
@@ -464,11 +500,12 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 #commentSheet{--fs:19px}
 #commentSheet[data-size="s"]{--fs:16px}
 #commentSheet[data-size="l"]{--fs:22px}
-#commentSheet .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
+#seriesSheet{--fs:19px}
+.reader .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
 .rd-head{flex:none;position:relative;padding:10px 6px 4px 20px}
 .rd-head .grip{margin:0 auto 6px}
 .rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--ru);opacity:0;transition:opacity .18s var(--ease)}
-#commentSheet.scrolled .rd-head::after{opacity:1}
+.reader.scrolled .rd-head::after{opacity:1}
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
 .rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
 .rd-count{font-size:15px;font-weight:500;color:var(--mu)}
@@ -478,10 +515,10 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 .rd-size button:last-child{font-size:19px}
 .rd-size button:disabled{opacity:.3;cursor:default}
 .rd-size i{width:1px;height:16px;background:var(--fill2)}
-#cmtRefresh.busy svg{animation:spin .9s linear infinite}
+.icon-btn.busy svg{animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-#cmtScroll{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
+.rd-scroll{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
 
 .cmt{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 .cmt:last-child{border-bottom:0}
@@ -557,9 +594,32 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 .rd-in{animation:fadeIn .2s var(--ease) .04s both}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 
-#cmtNote{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:14px;font-weight:500;
+.rd-note{position:absolute;left:50%;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:14px;font-weight:500;
   box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
-#cmtNote.on{opacity:1;transform:translate3d(-50%,0,0)}
+.rd-note.on{opacity:1;transform:translate3d(-50%,0,0)}
+
+/* ── series drawer: the comment reader's twin, one matte card with big type; covers keep their own colour ── */
+.sr-copy{flex:1;min-width:0;line-height:1.25}
+.sr-title{font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-sub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#serScroll{padding:4px 12px 20px}
+#serList{display:flex;flex-direction:column;gap:4px}
+.ep{width:100%;display:flex;align-items:center;gap:14px;padding:10px;border-radius:20px;text-align:left;transition:transform .15s var(--ease),background-color .18s,box-shadow .18s}
+.ep.press{transform:scale(.985)}
+.ep.enter{animation:rowIn .26s var(--ease) both}
+.ep.playing{background:var(--fillc);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ep-cover{position:relative;flex:none;width:118px;aspect-ratio:16/10;border-radius:12px;overflow:hidden;background:var(--fill2);display:grid;place-items:center;color:var(--mu);font:600 24px/1 var(--font)}
+.ep-cover::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--ru);pointer-events:none}
+.ep-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.ep-cover.loaded img{opacity:1}
+.ep-main{flex:1;min-width:0}
+.ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ep-meta{margin-top:6px;display:flex;align-items:center;gap:8px;min-height:22px;font-size:14px;line-height:1.2;color:var(--mu);white-space:nowrap}
+.ep-tag{flex:none;height:22px;padding:0 9px;border-radius:11px;background:var(--ink);color:var(--inv);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center}
+.ep.busy .ep-meta{color:var(--ink);font-weight:500}
+.ep-sk{display:flex;align-items:center;gap:14px;padding:10px}
+.ep-sk .ep-cover{background:var(--fillc)}
+.ep-sk .ep-cover::after{display:none}
 
 /* ── photo viewer: always dark so the picture carries the light, whatever the theme ──
    Script sizes the picture to fill the stage (capped at 3× its pixels); max-* only guards the frame before that runs. */
@@ -591,13 +651,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  .air,.panel,.mr,#nightSheet,#toast,#modeChip,#prompt,.lens,.rail-cap,.gb,.cap button,.cap.conn,.pt-btn,.opt,.sec,.nt-x,.switch::after,.ntm-c .ln,.roll .strip,.pill,.rd-more,.update-btn,#cmtNote,.c-img-btn,.lb-btn,.lb-stage img,.sheen,.rs .kb{transition-property:opacity,visibility,background-color,color!important}
-  #toast,#cmtNote{transform:translate3d(-50%,0,0)!important}
+  .air,.panel,.mr,#nightSheet,#toast,#modeChip,#prompt,.lens,.rail-cap,.gb,.cap button,.cap.conn,.pt-btn,.opt,.sec,.nt-x,.switch::after,.ntm-c .ln,.roll .strip,.pill,.rd-more,.update-btn,.rd-note,.c-img-btn,.lb-btn,.lb-stage img,.sheen,.rs .kb,.sbar,.sbar > button,.quiet,.vhud,.vhud-bar i,.ep{transition-property:opacity,visibility,background-color,color!important}
+  #toast,.rd-note,.vhud{transform:translate3d(-50%,0,0)!important}
+  .sbar{transform:none!important}
   #modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
   .lens,.rail-cap,.lb-stage img,.press,.sheen,.rs.drag .kb{transform:none!important}
-  .cmt.enter,.c-replies.enter,.rd-in{animation:fadeIn .15s ease both!important}
-  .rd-skeleton,#cmtRefresh.busy svg,.spin,.rs.snap .kb{animation:none!important}
+  .cmt.enter,.c-replies.enter,.rd-in,.ep.enter{animation:fadeIn .15s ease both!important}
+  .rd-skeleton,.icon-btn.busy svg,.spin,.rs.snap .kb{animation:none!important}
   .panel,.mr{transform:none!important;opacity:0}
   .sheet.open .panel,#moreSheet.open .mr{opacity:1}
   #nightSheet{transform:none!important;opacity:0;transition:opacity .15s,visibility 0s .15s!important}
@@ -636,6 +697,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></symbol>
+  <symbol id="i-series" viewBox="0 0 24 24"><path d="M4.5 6.5h11M4.5 11h11M4.5 15.5h6.5"/><path d="M15 14.2v5.6l4.6-2.8z" fill="currentColor"/></symbol>
   <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></symbol>
 </svg>
 
@@ -681,6 +743,12 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       <span class="pt-copy"><span id="promptTitle"></span><span id="promptSub"></span></span>
       <button id="promptBtn" class="pt-btn"></button>
     </div>
+    <div id="seriesBar" class="sbar lg" data-rf="row" role="group" aria-label="合集" aria-hidden="true" inert>
+      <i class="sheen"></i>
+      <button class="sb-open" data-cmd="series-open" aria-controls="seriesSheet"><svg class="i" aria-hidden="true"><use href="#i-series"/></svg><span id="seriesName"></span></button>
+      <i class="sb-rule" aria-hidden="true"></i>
+      <button id="seriesNext" class="sb-next" data-cmd="series-next" aria-busy="false">下一集<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg><i class="spin" aria-hidden="true"></i></button>
+    </div>
     <div id="fx"></div>
   </main>
 
@@ -698,6 +766,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="volHud" class="vhud lg" data-rf="cap" aria-hidden="true">
+  <svg class="i vh-on" aria-hidden="true"><use href="#i-vol"/></svg><svg class="i vh-off" aria-hidden="true"><use href="#i-mute"/></svg>
+  <i class="vhud-bar"><i id="vhudLevel"></i></i>
+  <span id="vhudNum" class="vhud-num"><span class="roll" id="vhudRoll"></span>%</span><span id="vhudStep" class="vhud-num" hidden></span>
+</div>
 
 <section id="moreSheet" class="sheet" aria-hidden="true" aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
@@ -719,6 +792,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       <button class="mi" data-cmd="pair"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>重新配对</button>
       <button class="mi" data-cmd="help-sheet"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>手势说明</button>
       <hr>
+      <button id="volKeysSwitch" class="mi mi-sw" role="switch" aria-checked="true" data-cmd="toggle-vol-keys" hidden><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg><span>实体音量键控 Mac</span><i class="switch"></i></button>
       <div class="ga">
         <div class="ga-h"><span id="glassLabel">玻璃透明度</span><output id="glassOut" for="glassRange"></output></div>
         <div class="ga-track">
@@ -785,7 +859,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   </div>
 </section>
 
-<section id="commentSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
+<section id="commentSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
     <header class="rd-head">
@@ -799,7 +873,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
         <button class="icon-btn" data-cmd="close" aria-label="关闭评论"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
     </header>
-    <div id="cmtScroll" class="scroll-y">
+    <div id="cmtScroll" class="rd-scroll scroll-y">
       <div id="cmtSkeleton" class="rd-skeleton" aria-hidden="true">
         <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:92%"></i><i style="width:58%"></i></div></div>
         <div class="sk"><i class="av"></i><div class="sk-lines"><i></i><i style="width:76%"></i></div></div>
@@ -816,8 +890,40 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       <div id="cmtFeed" role="feed" aria-labelledby="cmtTitle" aria-busy="false"></div>
       <div id="cmtFoot" class="rd-foot" hidden><button id="cmtMore" class="rd-more" data-cmd="reader-more"></button></div>
     </div>
-    <div id="cmtNote" aria-hidden="true"></div>
+    <div id="cmtNote" class="rd-note" aria-hidden="true"></div>
     <div id="cmtLive" class="sr" role="status" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="seriesSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="serTitle">
+  <div class="scrim" data-cmd="close"></div>
+  <div class="panel">
+    <header class="rd-head">
+      <div class="grip"></div>
+      <div class="rd-bar">
+        <div class="sr-copy"><h3 id="serTitle" class="sr-title">合集</h3><span id="serSub" class="sr-sub"></span></div>
+        <button id="serRefresh" class="icon-btn" data-cmd="series-refresh" aria-label="刷新分集"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-cmd="close" aria-label="关闭选集"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div id="serScroll" class="rd-scroll scroll-y">
+      <div id="serSkeleton" class="rd-skeleton" aria-hidden="true">
+        <div class="ep-sk"><i class="ep-cover"></i><div class="sk-lines"><i style="width:90%"></i><i style="width:48%"></i></div></div>
+        <div class="ep-sk"><i class="ep-cover"></i><div class="sk-lines"><i style="width:76%"></i><i style="width:40%"></i></div></div>
+        <div class="ep-sk"><i class="ep-cover"></i><div class="sk-lines"><i style="width:84%"></i><i style="width:44%"></i></div></div>
+        <div class="ep-sk"><i class="ep-cover"></i><div class="sk-lines"><i style="width:70%"></i><i style="width:38%"></i></div></div>
+      </div>
+      <div id="serState" class="rd-state" hidden>
+        <div class="badge"><svg class="i" aria-hidden="true"><use href="#i-series"/></svg></div>
+        <h4 id="serStateTitle"></h4>
+        <p id="serStateText"></p>
+        <button class="opt primary" data-cmd="series-retry">重试</button>
+      </div>
+      <div id="serList" aria-labelledby="serTitle" aria-busy="false"></div>
+      <div id="serFoot" class="rd-foot" hidden><button id="serMore" class="rd-more" data-cmd="series-more"></button></div>
+    </div>
+    <div id="serNote" class="rd-note" aria-hidden="true"></div>
+    <div id="serLive" class="sr" role="status" aria-live="polite"></div>
   </div>
 </section>
 
@@ -890,6 +996,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   const VOLUME_TRAVEL_RATIO = 0.72;  // a drag over 72% of the pad spans 0→100
   const VOLUME_STEP_PX = 34;
   const VOLUME_STEP_DELTA = 6;       // HDMI fallback: one notch ≈ one macOS volume key press
+  const VOLUME_KEY_STEP = 5;
   const SCROLL_GAIN = 2.2;           // phone px → 27" screen wheel delta
   const MOMENTUM_DECAY_PER_MS = 0.9955;
   const TICK_PITCH = 23;             // comment ruler line spacing
@@ -904,6 +1011,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   const INTRO_MS = 2500;
   const SAY_MS = 1100;
   const RAIL_COLLAPSE_MS = 500;
+  const VOLUME_KEY_HUD_MS = 900;
   const SLEEP_PRESETS = [15, 30, 45, 60];
   // A night runs until 5 a.m., so a session that crosses midnight still counts as one evening.
   const NIGHT_ROLLOVER_HOURS = 5;
@@ -921,7 +1029,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     railRoll: $('railRoll'), railStep: $('railStep'),
     connCap: $('connCap'), lamp: $('lamp'), conn: $('conn'), capTimer: $('capTimer'), sleepTime: $('sleepTime'), axBanner: $('axBanner'),
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'),
-    moreSheet: $('moreSheet'), helpSheet: $('helpSheet'), nightSheet: $('nightSheet'),
+    moreSheet: $('moreSheet'), volKeysSwitch: $('volKeysSwitch'), helpSheet: $('helpSheet'), nightSheet: $('nightSheet'),
     glassRange: $('glassRange'), glassKnob: $('glassKnob'), glassOut: $('glassOut'), glassPresets: $('glassPresets'), moreTailRule: $('moreTailRule'),
     nightValue: $('nightValue'), nightSub: $('nightSub'), timerChips: $('timerChips'), quitSwitch: $('quitSwitch'),
     slide: $('slide'), slideFill: $('slideFill'), slideLabel: $('slideLabel'), slideKnob: $('slideKnob'),
@@ -931,6 +1039,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     photoLightbox: $('photoLightbox'), lbStage: $('lbStage'), lbImg: $('lbImg'), lbFail: $('lbFail'), lbClose: $('lbClose'),
     lbNav: $('lbNav'), lbPrev: $('lbPrev'), lbNext: $('lbNext'), lbCount: $('lbCount'),
     openInAppBtn: $('openInAppBtn'), rfDefs: $('rfDefs'),
+    volHud: $('volHud'), vhudLevel: $('vhudLevel'), vhudNum: $('vhudNum'), vhudRoll: $('vhudRoll'), vhudStep: $('vhudStep'),
+    seriesBar: $('seriesBar'), seriesName: $('seriesName'), seriesNext: $('seriesNext'),
+    seriesSheet: $('seriesSheet'), serTitle: $('serTitle'), serSub: $('serSub'), serRefresh: $('serRefresh'), serScroll: $('serScroll'),
+    serSkeleton: $('serSkeleton'), serState: $('serState'), serStateTitle: $('serStateTitle'), serStateText: $('serStateText'),
+    serList: $('serList'), serFoot: $('serFoot'), serMore: $('serMore'), serNote: $('serNote'), serLive: $('serLive'),
     pair: $('pair'), pairBadgeLink: $('pairBadgeLink'), pairBadgeQr: $('pairBadgeQr'),
     pairTitle: $('pairTitle'), pairText: $('pairText'), pairScanBtn: $('pairScanBtn'), pairScanLbl: $('pairScanLbl'),
     pairHintWrap: $('pairHintWrap'), pairHint: $('pairHint'), pairSettingsBtn: $('pairSettingsBtn'),
@@ -946,7 +1059,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   };
 
   const prefs = (() => {
-    const defaults = { quitDouyin: true };
+    const defaults = { quitDouyin: true, volumeKeys: true };
     try { return Object.assign(defaults, JSON.parse(storage.get(PREFS_KEY) || '{}')); } catch { return defaults; }
   })();
   const savePrefs = () => storage.set(PREFS_KEY, JSON.stringify(prefs));
@@ -976,9 +1089,41 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     volume: null,
     muted: false,
     volumeAdjustable: true,
+    audioFresh: false,  // false after leaving the page or losing the Mac, until a reply carries the live audio again
     mode: 'video',      // video | comment
     watching: false,
   };
+
+  let volumeKeysEnabled = prefs.volumeKeys !== false;
+  let lastVolumeKeysActive = null;
+
+  function renderVolumeKeysSwitch() {
+    els.volKeysSwitch.hidden = !nativeBridge();
+    els.volKeysSwitch.setAttribute('aria-checked', String(volumeKeysEnabled));
+  }
+
+  // One rule for both sides: Android only takes the keys, and the page only acts on them, while this holds.
+  const volumeKeysLive = () => volumeKeysEnabled
+    && state.link === 'ok'
+    && !els.pair.classList.contains('open')
+    && document.visibilityState === 'visible';
+
+  function syncVolumeKeysIntercept(force = false) {
+    if (!nativeBridge()) return;
+    const active = volumeKeysLive();
+    if (!force && active === lastVolumeKeysActive) return;
+    if (callBridge('setVolumeKeysActive', active)) lastVolumeKeysActive = active;
+  }
+
+  function setVolumeKeysEnabled(enabled, { persistNative = true } = {}) {
+    volumeKeysEnabled = Boolean(enabled);
+    prefs.volumeKeys = volumeKeysEnabled;
+    savePrefs();
+    renderVolumeKeysSwitch();
+    if (persistNative) callBridge('setVolumeKeysEnabled', volumeKeysEnabled);
+    if (!volumeKeysEnabled) dropQueuedVolumeKeys(false);
+    syncVolumeKeysIntercept();
+  }
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -1220,6 +1365,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     pairAttempt = null;
     statusController = null;
     pendingVolume = null;
+    state.audioFresh = false;
+    volumeKeyStream.take();
     for (const controller of requests) controller.abort();
     requests.clear();
   }
@@ -1348,6 +1495,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     };
     return {
       push(value) { pending = pending === null ? value : merge(pending, value); if (!timer) pump(); },
+      // Hands back what was still waiting; a request already on the wire cannot be recalled.
+      take() {
+        const value = pending;
+        pending = null;
+        clearTimeout(timer);
+        timer = 0;
+        return value;
+      },
     };
   }
 
@@ -1355,6 +1510,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   const sum = (a, b) => a + b;
   const volumeStream = createStream(VOLUME_STREAM_MS, ({ level, revision }) => act('volume_set', { level }, revision), keepLatest);
   const volumeStepStream = createStream(VOLUME_STREAM_MS, (delta) => act('volume_step', { delta }), sum);
+  // Hardware keys get their own stream, so dropping what a key hold queued never touches a drag on the rail.
+  // `pressDelta` is the part that came from separate presses rather than from holding a key down.
+  let volumeKeyInflight = null;
+  const volumeKeyStream = createStream(VOLUME_STREAM_MS, (step) => {
+    volumeKeyInflight = step;
+    return act('volume_step', { delta: step.delta }, step.revision)
+      .finally(() => { if (volumeKeyInflight === step) volumeKeyInflight = null; });
+  }, (a, b) => ({ delta: a.delta + b.delta, pressDelta: a.pressDelta + b.pressDelta, revision: b.revision }));
   const scrollStream = createStream(SCROLL_STREAM_MS, (deltaY) => {
     const rounded = Math.round(deltaY);
     return rounded ? act('scroll', { deltaY: rounded, area: 'comment' }) : null;
@@ -1377,6 +1540,10 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   function setLink(link) {
     if (state.link === link) return;
     state.link = link;
+    if (link !== 'ok') {
+      state.audioFresh = false;
+      dropQueuedVolumeKeys(false);
+    }
     syncRediscovery();
     renderStatus();
   }
@@ -1391,6 +1558,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       else if (src.volume === null) state.volume = null;
       if (typeof src.muted === 'boolean') state.muted = src.muted;
       if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
+      if ('volume' in src) state.audioFresh = true;
     }
     // A slower heartbeat must not restore the page or opening flag from before the action receipt.
     if (sequence >= lastStatusSequence) {
@@ -1490,10 +1658,15 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     els.muteBtn.classList.toggle('on', state.muted);
     els.muteBtn.setAttribute('aria-pressed', String(state.muted));
     els.muteBtn.setAttribute('aria-label', state.muted ? '已静音，点按取消' : '静音');
-    renderPrompt(promptKind(s, online));
+    const prompt = promptKind(s, online);
+    renderPrompt(prompt);
+    renderSeriesBar(online && !prompt && s.hasSeries === true);
     if (!gesture.volume) renderRailIdle();
+    renderVolumeHud();
     renderSleep();
     syncOpenInAppEntry();
+    renderVolumeKeysSwitch();
+    syncVolumeKeysIntercept();
   }
 
   function renderSleep() {
@@ -1858,6 +2031,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   let railCollapseTimer = 0;
   function beginVolume() {
     clearTimeout(railCollapseTimer);
+    els.volHud.classList.remove('on');
     const base = state.volume === null ? 50 : state.volume;
     gesture.volume = {
       base, level: base, anchorY: gesture.y0,
@@ -1908,6 +2082,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     renderRail(false);
   }
 
+  const stepLabel = (steps) => (steps > 0 ? `+${steps}` : steps < 0 ? `−${-steps}` : '±0');
+
   function renderRail(instant) {
     const v = gesture.volume;
     if (!v) return;
@@ -1915,7 +2091,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     els.railRoll.hidden = stepped;
     els.railStep.hidden = !stepped;
     if (stepped) {
-      els.railStep.textContent = v.steps > 0 ? `+${v.steps}` : v.steps < 0 ? `−${-v.steps}` : '±0';
+      els.railStep.textContent = stepLabel(v.steps);
       els.railNum.style.transform = `translate3d(0,${v.wellH / 2}px,0)`;
       return;
     }
@@ -1957,7 +2133,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   function onPointerDown(e) {
     if (gesture.id !== null || !e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target.closest('button')) return;
+    if (e.target.closest('button, .sbar')) return;
     stopMomentum();
     landSwipeFlight();
     gesture.id = e.pointerId;
@@ -2083,9 +2259,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   // Every close path (button, scrim, dock, Android back, popstate) funnels through here.
   function hideSheets() {
     const readerWasOpen = els.commentSheet.classList.contains('open');
+    const seriesWasOpen = els.seriesSheet.classList.contains('open');
     hidePhoto();
     document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
     if (readerWasOpen) onReaderHidden();
+    if (seriesWasOpen) onSeriesHidden();
   }
   // In a browser tab the sheet and the photo viewer each own one history entry.
   const historyDepth = () => (nativeBridge() || !history.state ? 0 : history.state.photo ? 2 : history.state.sheet ? 1 : 0);
@@ -2368,21 +2546,25 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   const firstGlyph = (name) => (Array.from(name)[0] || '·').toUpperCase();
 
-  function buildAvatar(item) {
-    const avatar = createEl('span', 'av', firstGlyph(item.author));
-    avatar.setAttribute('aria-hidden', 'true');
-    const url = item.avatarUrl;
-    if (!url || failedImages.has(url)) return avatar;
+  // A picture laid over a text placeholder: it fades in once decoded, and a broken one leaves the placeholder standing.
+  function attachPicture(box, url) {
+    if (!url || failedImages.has(url)) return box;
     const img = new Image();
     img.alt = '';
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
-    if (loadedImages.has(url)) avatar.classList.add('loaded');
-    img.addEventListener('load', () => { loadedImages.add(url); avatar.classList.add('loaded'); });
+    if (loadedImages.has(url)) box.classList.add('loaded');
+    img.addEventListener('load', () => { loadedImages.add(url); box.classList.add('loaded'); });
     img.addEventListener('error', () => { failedImages.add(url); img.remove(); });
     img.src = url;
-    avatar.appendChild(img);
-    return avatar;
+    box.appendChild(img);
+    return box;
+  }
+
+  function buildAvatar(item) {
+    const avatar = createEl('span', 'av', firstGlyph(item.author));
+    avatar.setAttribute('aria-hidden', 'true');
+    return attachPicture(avatar, item.avatarUrl);
   }
 
   const emojiText = (alt) => (alt ? (alt.startsWith('[') ? alt : `[${alt}]`) : '');
@@ -2526,28 +2708,34 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     return row;
   }
 
-  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only changed rows rebuild.
-  function renderFeed(animateNew) {
-    const feed = els.cmtFeed;
+  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only rows whose version moved rebuild.
+  // `rows` is [{ key, version, build }] in display order; `nodes` maps key → { el, version } across renders.
+  function reconcileRows(container, nodes, rows, animateNew) {
     const live = new Set();
     let previous = null;
-    for (const item of reader.items) {
-      live.add(item.id);
-      let node = reader.nodes.get(item.id);
-      if (!node || node.rev !== item.rev) {
-        const row = buildComment(item, false);
+    for (const { key, version, build } of rows) {
+      live.add(key);
+      let node = nodes.get(key);
+      if (!node || node.version !== version) {
+        const row = build();
         if (node) node.el.replaceWith(row);
         else if (animateNew) row.classList.add('enter');
-        node = { el: row, rev: item.rev };
-        reader.nodes.set(item.id, node);
+        node = { el: row, version };
+        nodes.set(key, node);
       }
-      const slot = previous ? previous.nextSibling : feed.firstChild;
-      if (slot !== node.el) feed.insertBefore(node.el, slot);
+      const slot = previous ? previous.nextSibling : container.firstChild;
+      if (slot !== node.el) container.insertBefore(node.el, slot);
       previous = node.el;
     }
-    for (const [id, node] of reader.nodes) {
-      if (!live.has(id)) { node.el.remove(); reader.nodes.delete(id); }
+    for (const [key, node] of nodes) {
+      if (!live.has(key)) { node.el.remove(); nodes.delete(key); }
     }
+  }
+
+  function renderFeed(animateNew) {
+    reconcileRows(els.cmtFeed, reader.nodes, reader.items.map((item) => ({
+      key: item.id, version: item.rev, build: () => buildComment(item, false),
+    })), animateNew);
   }
 
   function revealView(node, visible) {
@@ -2557,21 +2745,28 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (visible) { void node.offsetWidth; node.classList.add('rd-in'); }
   }
 
-  function renderFooter() {
-    const more = els.cmtMore;
-    more.classList.toggle('end', reader.exhausted && !reader.loadingMore);
-    more.setAttribute('aria-busy', String(reader.loadingMore));
-    if (reader.loadingMore) more.replaceChildren(createEl('i', 'spin'), document.createTextNode('正在加载更多…'));
-    else more.textContent = reader.exhausted ? '已显示当前全部 · 点此重试加载' : '加载更多评论';
+  // A drawer shows one of three faces: its list, a skeleton while the first page loads, or what went wrong.
+  function renderDrawerView({ skeleton, problem, list, foot }, hasItems, loading) {
+    const view = hasItems ? 'list' : loading ? 'loading' : 'problem';
+    revealView(skeleton, view === 'loading');
+    revealView(problem, view === 'problem');
+    list.hidden = !hasItems;
+    foot.hidden = !hasItems;
+    return view;
   }
 
+  function renderMoreButton(button, loading, exhausted, copy) {
+    button.classList.toggle('end', exhausted && !loading);
+    button.setAttribute('aria-busy', String(loading));
+    if (loading) button.replaceChildren(createEl('i', 'spin'), document.createTextNode(copy.loading));
+    else button.textContent = exhausted ? copy.end : copy.more;
+  }
+
+  const COMMENT_MORE_COPY = { loading: '正在加载更多…', end: '已显示当前全部 · 点此重试加载', more: '加载更多评论' };
+  const COMMENT_VIEW = { skeleton: els.cmtSkeleton, problem: els.cmtState, list: els.cmtFeed, foot: els.cmtFoot };
+
   function renderReader() {
-    const hasItems = reader.items.length > 0;
-    const view = hasItems ? 'list' : reader.loading ? 'loading' : 'problem';
-    revealView(els.cmtSkeleton, view === 'loading');
-    revealView(els.cmtState, view === 'problem');
-    els.cmtFeed.hidden = !hasItems;
-    els.cmtFoot.hidden = !hasItems;
+    const view = renderDrawerView(COMMENT_VIEW, reader.items.length > 0, reader.loading);
     if (view === 'problem') {
       const problem = reader.problem || describeProblem({});
       els.cmtStateTitle.textContent = problem.title;
@@ -2581,35 +2776,44 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     els.cmtCount.textContent = reader.total;
     els.cmtRefresh.classList.toggle('busy', reader.loading);
     els.cmtFeed.setAttribute('aria-busy', String(reader.loading || reader.loadingMore));
-    renderFooter();
+    renderMoreButton(els.cmtMore, reader.loadingMore, reader.exhausted, COMMENT_MORE_COPY);
   }
 
-  let noteTimer = 0;
-  function readerNote(message) {
-    els.cmtNote.textContent = message;
-    els.cmtLive.textContent = message;
-    els.cmtNote.classList.add('on');
-    clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => els.cmtNote.classList.remove('on'), NOTE_MS);
+  // A short note at the foot of a drawer, also read out by screen readers.
+  function drawerNote(note, live, message) {
+    note.textContent = message;
+    live.textContent = message;
+    note.classList.add('on');
+    clearTimeout(note._timer);
+    note._timer = setTimeout(() => note.classList.remove('on'), NOTE_MS);
   }
+  function dismissDrawerNote(note) {
+    clearTimeout(note._timer);
+    note.classList.remove('on');
+  }
+  const readerNote = (message) => drawerNote(els.cmtNote, els.cmtLive, message);
 
   /* network */
 
-  async function commentRequest(action, extra) {
+  // Comment and series actions both answer with a snapshot of a big-screen panel next to the status.
+  async function snapshotRequest(action, extra, { field, read, fallback, timeout }) {
     const sequence = ++audioSequence;
     try {
-      const data = await api('/api/action', Object.assign({ action }, extra), undefined, COMMENTS_TIMEOUT_MS);
+      const data = await api('/api/action', Object.assign({ action }, extra), undefined, timeout);
       mergeStatus(data, sequence);
-      return { snapshot: readSnapshot(data.comments), error: '' };
+      return { snapshot: read(data[field]), error: '' };
     } catch (err) {
       if (err.kind === 'http' && err.data) {
         mergeStatus(err.data, sequence);
-        const snapshot = readSnapshot(err.data.comments);
-        return { snapshot, error: cleanText(err.data.error) || (snapshot && snapshot.error) || 'Mac 端没能读取评论' };
+        const snapshot = read(err.data[field]);
+        return { snapshot, error: cleanText(err.data.error) || (snapshot && snapshot.error) || fallback };
       }
       return { snapshot: null, error: '', offline: err.kind !== 'auth' };
     }
   }
+
+  const COMMENT_PANEL = { field: 'comments', read: (raw) => readSnapshot(raw), fallback: 'Mac 端没能读取评论', timeout: COMMENTS_TIMEOUT_MS };
+  const commentRequest = (action, extra) => snapshotRequest(action, extra, COMMENT_PANEL);
 
   function describeProblem(result) {
     if (result.offline) return { title: '连不上 Mac', text: '请确认 Mac 已打开「躺刷」，再点重试', legacy: false };
@@ -2732,8 +2936,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     reader.loadingMore = false;
     reader.expanding.clear();
     ids.forEach(setExpandBusy);
-    clearTimeout(noteTimer);
-    els.cmtNote.classList.remove('on');
+    dismissDrawerNote(els.cmtNote);
     els.cmtBtn.classList.toggle('on', state.mode === 'comment');
     reader.bigOpen = null;
     if (reader.keepBigScreen) { reader.keepBigScreen = false; return; }
@@ -2794,19 +2997,314 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   /* scrolling */
 
-  let readerScrolled = false;
-  els.cmtScroll.addEventListener('scroll', () => {
-    const scrolled = els.cmtScroll.scrollTop > 2;
-    if (scrolled === readerScrolled) return;
-    readerScrolled = scrolled;
-    els.commentSheet.classList.toggle('scrolled', scrolled);
-  }, { passive: true });
+  // Once a drawer's list leaves the top, a hairline separates it from the fixed header.
+  for (const [scroller, sheet] of [[els.cmtScroll, els.commentSheet], [els.serScroll, els.seriesSheet]]) {
+    scroller.addEventListener('scroll', () => {
+      const scrolled = scroller.scrollTop > 2;
+      if (scrolled !== sheet.classList.contains('scrolled')) sheet.classList.toggle('scrolled', scrolled);
+    }, { passive: true });
+  }
 
   if ('IntersectionObserver' in window) {
     new IntersectionObserver((entries) => {
       reader.footVisible = entries.some((entry) => entry.isIntersecting);
       if (reader.footVisible) loadMore(false);
     }, { root: els.cmtScroll, rootMargin: '0px 0px 520px 0px' }).observe(els.cmtFoot);
+  }
+
+  /* ── series: the 合集 capsule on the pad and the big-type episode drawer ── */
+
+  // Opening waits for the big-screen panel and reads its list; switching waits for the next video to load.
+  const SERIES_TIMEOUT_MS = 6000;
+  const SERIES_PANEL = { field: 'series', read: (raw) => readSeries(raw), fallback: 'Mac 端没能读取合集', timeout: SERIES_TIMEOUT_MS };
+  const seriesRequest = (action, extra) => snapshotRequest(action, extra, SERIES_PANEL);
+  const SERIES_MORE_COPY = { loading: '正在加载更多分集…', end: '已显示当前全部分集 · 点此重试加载', more: '加载更多分集' };
+  const SERIES_VIEW = { skeleton: els.serSkeleton, problem: els.serState, list: els.serList, foot: els.serFoot };
+
+  const series = {
+    session: 0,          // bumped on close so a late reply never lands in a closed drawer
+    open: false,
+    forTitle: '',        // the status seriesTitle this list was read for
+    title: '',
+    totalText: '',
+    items: [],           // episodes in index order, merged by key
+    nodes: new Map(),    // key → { el, version }
+    loading: false,
+    loadingMore: false,
+    selecting: '',       // key of the episode being switched to
+    nexting: false,
+    stalls: 0,
+    exhausted: false,
+    lastMoreAt: 0,
+    footVisible: false,
+    problem: null,       // { title, text } when nothing readable is on screen
+    revealed: false,     // the playing episode has been brought into view since the drawer opened
+  };
+
+  const episodeKey = (ep) => ep.id || `#${ep.index}`;
+  const seriesNote = (message) => drawerNote(els.serNote, els.serLive, message);
+
+  function readEpisode(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = cleanText(raw.id);
+    const index = Number.isInteger(raw.index) && raw.index > 0 ? raw.index : 0;
+    if (!id && !index) return null;
+    return { id, index, title: cleanText(raw.title), duration: cleanText(raw.duration), coverUrl: httpUrl(raw.coverUrl), playing: raw.playing === true };
+  }
+
+  function readSeries(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      open: raw.open === true,
+      title: cleanText(raw.title),
+      totalText: cleanText(raw.totalText),
+      episodes: Array.isArray(raw.episodes) ? raw.episodes.map(readEpisode).filter(Boolean) : [],
+      error: cleanText(raw.error),
+    };
+  }
+
+  function markPlaying(episodes, key) {
+    for (const ep of episodes) {
+      const playing = episodeKey(ep) === key;
+      if (ep.playing !== playing) { ep.playing = playing; ep.rev++; }
+    }
+  }
+
+  // A later page adds episodes and refreshes known ones in place; a field the big screen left out this time keeps its last value.
+  function mergeEpisodes(incoming) {
+    const byKey = new Map(series.items.map((ep) => [episodeKey(ep), ep]));
+    let added = 0;
+    for (const ep of incoming) {
+      const known = byKey.get(episodeKey(ep));
+      if (!known) { byKey.set(episodeKey(ep), { ...ep, rev: 0 }); added++; continue; }
+      const next = { ...ep, title: ep.title || known.title, duration: ep.duration || known.duration, coverUrl: ep.coverUrl || known.coverUrl };
+      if (Object.keys(next).some((field) => next[field] !== known[field])) Object.assign(known, next, { rev: known.rev + 1 });
+    }
+    const playing = incoming.find((ep) => ep.playing);
+    if (playing) markPlaying(byKey.values(), episodeKey(playing));
+    const order = (ep) => ep.index || Number.MAX_SAFE_INTEGER;
+    series.items = [...byKey.values()].sort((a, b) => order(a) - order(b));
+    return added;
+  }
+
+  function absorbSeries(snap) {
+    if (!snap) return null;
+    if (snap.title) series.title = snap.title;
+    if (snap.totalText) series.totalText = snap.totalText;
+    return snap.episodes.length ? { added: mergeEpisodes(snap.episodes) } : null;
+  }
+
+  function forgetSeries(title) {
+    series.forTitle = title;
+    series.title = '';
+    series.totalText = '';
+    series.items = [];
+    series.nodes.forEach((node) => node.el.remove());
+    series.nodes.clear();
+    Object.assign(series, { stalls: 0, exhausted: false, problem: null });
+    els.serScroll.scrollTop = 0;
+  }
+
+  function describeSeriesProblem(result) {
+    if (result.offline) return { title: '连不上 Mac', text: '请确认 Mac 已打开「躺刷」，再点重试' };
+    const error = result.error || result.snapshot?.error;
+    if (error) return { title: '没读到合集', text: error };
+    if (result.snapshot && !result.snapshot.open) return { title: '大屏没打开合集面板', text: '这条视频可能已不在合集里，可以点重试再看看' };
+    return { title: '暂时没读到分集', text: '大屏的合集列表可能还在加载，稍后点重试' };
+  }
+
+  /* rendering */
+
+  function buildEpisode(ep, busy) {
+    const row = createEl('button', 'ep');
+    row.type = 'button';
+    row.dataset.cmd = 'series-select';
+    row.dataset.key = episodeKey(ep);
+    row.classList.toggle('playing', ep.playing);
+    row.classList.toggle('busy', busy);
+    row.setAttribute('aria-busy', String(busy));
+    if (ep.playing) row.setAttribute('aria-current', 'true');
+    // Without a cover the episode number stands in its place.
+    const cover = createEl('span', 'ep-cover', ep.index ? String(ep.index) : '·');
+    cover.setAttribute('aria-hidden', 'true');
+    const main = createEl('span', 'ep-main');
+    main.appendChild(createEl('span', 'ep-title', ep.title || (ep.index ? `第 ${ep.index} 集` : '未命名分集')));
+    const meta = createEl('span', 'ep-meta');
+    if (busy) {
+      meta.append(createEl('i', 'spin'), document.createTextNode('正在切换…'));
+    } else {
+      if (ep.playing) meta.appendChild(createEl('span', 'ep-tag', '播放中'));
+      const facts = [ep.index ? `第 ${ep.index} 集` : '', ep.duration].filter(Boolean).join(' · ');
+      if (facts) meta.appendChild(document.createTextNode(facts));
+    }
+    main.appendChild(meta);
+    row.append(attachPicture(cover, ep.coverUrl), main);
+    return row;
+  }
+
+  function renderSeries(animateNew = false) {
+    const hasItems = series.items.length > 0;
+    const view = renderDrawerView(SERIES_VIEW, hasItems, series.loading);
+    if (view === 'problem') {
+      const problem = series.problem || describeSeriesProblem({});
+      els.serStateTitle.textContent = problem.title;
+      els.serStateText.textContent = problem.text;
+    }
+    els.serTitle.textContent = series.title || series.forTitle || '合集';
+    els.serSub.textContent = series.totalText || (hasItems ? `已载入 ${series.items.length} 集` : '');
+    els.serRefresh.classList.toggle('busy', series.loading);
+    els.serList.setAttribute('aria-busy', String(series.loading || series.loadingMore));
+    renderMoreButton(els.serMore, series.loadingMore, series.exhausted, SERIES_MORE_COPY);
+    reconcileRows(els.serList, series.nodes, series.items.map((ep) => {
+      const busy = series.selecting === episodeKey(ep);
+      return { key: episodeKey(ep), version: `${ep.rev}${busy ? '·busy' : ''}`, build: () => buildEpisode(ep, busy) };
+    }), animateNew);
+  }
+
+  // Opening lands with the playing episode just under the header, so the next one is already in view.
+  function revealPlaying() {
+    if (series.revealed) return;
+    const playing = series.items.find((ep) => ep.playing);
+    const node = playing && series.nodes.get(episodeKey(playing));
+    if (!node) return;
+    series.revealed = true;
+    els.serScroll.scrollTop = Math.max(0, node.el.offsetTop - els.serScroll.clientHeight * 0.22);
+  }
+
+  function renderSeriesNext() {
+    els.seriesNext.setAttribute('aria-busy', String(series.nexting));
+    els.seriesNext.disabled = series.nexting;
+  }
+
+  // Absent for an ordinary video, so the pad stays exactly as clean as before.
+  function renderSeriesBar(shown) {
+    if (shown) els.seriesName.textContent = cleanText(state.status.seriesTitle) || '合集';
+    renderSeriesNext();
+    if (els.seriesBar.classList.contains('on') === shown) return;
+    els.seriesBar.classList.toggle('on', shown);
+    els.seriesBar.setAttribute('aria-hidden', String(!shown));
+    els.seriesBar.inert = !shown;
+    document.body.classList.toggle('has-series', shown);
+  }
+
+  /* network */
+
+  async function loadSeries() {
+    if (!series.open || series.loading) return;
+    const session = series.session;
+    const firstLoad = !series.items.length;
+    series.loading = true;
+    renderSeries();
+    const result = await seriesRequest('series_open');
+    if (session !== series.session) return;
+    series.loading = false;
+    if (absorbSeries(result.snapshot)) {
+      series.problem = null;
+      series.exhausted = false;
+      series.stalls = 0;
+      if (result.error) seriesNote(result.error);
+    } else {
+      series.problem = describeSeriesProblem(result);
+      if (series.items.length) seriesNote(series.problem.title);
+      haptic('warn');
+    }
+    renderSeries(!firstLoad);
+    revealPlaying();
+    if (series.footVisible) loadMoreEpisodes(false);
+  }
+
+  async function loadMoreEpisodes(manual) {
+    if (!series.open || series.loading || series.loadingMore || !series.items.length) return;
+    if (!manual && (series.exhausted || performance.now() - series.lastMoreAt < MORE_GAP_MS)) return;
+    if (manual) { series.exhausted = false; series.stalls = 0; }
+    const session = series.session;
+    series.loadingMore = true;
+    series.lastMoreAt = performance.now();
+    renderSeries();
+    const result = await seriesRequest('series_more');
+    if (session !== series.session) return;
+    series.loadingMore = false;
+    const merged = absorbSeries(result.snapshot);
+    if (!merged) seriesNote(describeSeriesProblem(result).title);
+    series.stalls = merged && merged.added > 0 ? 0 : series.stalls + 1;
+    series.exhausted = series.stalls >= MORE_STALL_LIMIT;
+    renderSeries(true);
+    if (!series.exhausted && series.footVisible) setTimeout(() => { if (session === series.session) loadMoreEpisodes(false); }, MORE_GAP_MS);
+  }
+
+  async function selectEpisode(key) {
+    const ep = series.items.find((entry) => episodeKey(entry) === key);
+    if (!ep || series.selecting) return;
+    if (ep.playing) { haptic('tick'); seriesNote('正在播放这一集'); return; }
+    const session = series.session;
+    series.selecting = key;
+    haptic('tick');
+    renderSeries();
+    const result = await seriesRequest('series_select', { id: ep.id, index: ep.index, title: ep.title });
+    if (session !== series.session) return;
+    series.selecting = '';
+    absorbSeries(result.snapshot);
+    if (result.offline || result.error) {
+      haptic('warn');
+      seriesNote(result.offline ? '连不上 Mac' : result.error);
+    } else {
+      // The Mac's own playing mark wins; without one the episode the Mac just accepted is the one playing.
+      if (!result.snapshot?.episodes.some((entry) => entry.playing)) markPlaying(series.items, key);
+      forgetComments();
+      haptic('confirm');
+      seriesNote(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
+    }
+    renderSeries();
+  }
+
+  async function nextEpisode() {
+    if (series.nexting) return;
+    series.nexting = true;
+    haptic('tick');
+    renderSeriesNext();
+    const result = await seriesRequest('series_next');
+    series.nexting = false;
+    renderSeriesNext();
+    if (result.offline) { reportFailure({ kind: 'network' }); return; }
+    if (result.error) { haptic('warn'); toast(result.error, 'warn'); return; }
+    if (series.forTitle === cleanText(state.status?.seriesTitle)) absorbSeries(result.snapshot);
+    forgetComments();
+    haptic('confirm');
+    const playing = result.snapshot?.episodes.find((ep) => ep.playing);
+    toast(playing?.index ? `已切到第 ${playing.index} 集` : '已切到下一集');
+  }
+
+  /* open, close */
+
+  function openSeries() {
+    const title = cleanText(state.status?.seriesTitle);
+    if (title !== series.forTitle) forgetSeries(title);
+    series.open = true;
+    series.revealed = false;
+    haptic('tick');
+    openSheet(els.seriesSheet);
+    renderSeries();
+    revealPlaying();
+    loadSeries();
+  }
+
+  function onSeriesHidden() {
+    series.open = false;
+    series.session++;
+    series.loading = false;
+    series.loadingMore = false;
+    series.selecting = '';
+    dismissDrawerNote(els.serNote);
+    renderSeries();
+    // An open request may still land on the Mac after a client-side timeout, so close unless we know it is unreachable.
+    if (state.link !== 'off') seriesRequest('series_close');
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      series.footVisible = entries.some((entry) => entry.isIntersecting);
+      if (series.footVisible) loadMoreEpisodes(false);
+    }, { root: els.serScroll, rootMargin: '0px 0px 360px 0px' }).observe(els.serFoot);
   }
 
   /* ── finish up: sleep timer, quit switch, slide to confirm ── */
@@ -3017,11 +3515,13 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     closeSheets();
     hideIntro();
     els.pair.classList.add('open');
+    syncVolumeKeysIntercept();
   }
   function hidePair() {
     setScanBusy(false);
     els.pairInput.blur();
     els.pair.classList.remove('open');
+    syncVolumeKeysIntercept();
   }
 
   function dismissPair() {
@@ -3312,6 +3812,12 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     'reader-expand': (btn) => expandReplies(btn.dataset.id),
     'reader-legacy': useBigScreenScroll,
     'reader-photo': openPhoto,
+    'series-open': openSeries,
+    'series-next': nextEpisode,
+    'series-select': (btn) => selectEpisode(btn.dataset.key),
+    'series-refresh': () => { haptic('tick'); loadSeries(); },
+    'series-retry': () => { haptic('tick'); loadSeries(); },
+    'series-more': () => { haptic('tick'); loadMoreEpisodes(true); },
     'photo-close': () => { if (performance.now() - lightbox.swipedAt > 400) closePhoto(false); },
     'photo-prev': () => stepPhoto(-1),
     'photo-next': () => stepPhoto(1),
@@ -3327,8 +3833,9 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     'sleep-chip': (btn) => startSleep(Number(btn.dataset.min)),
     'sleep-cancel': sleepCancel,
     'toggle-quit': () => { prefs.quitDouyin = !prefs.quitDouyin; savePrefs(); renderQuitSwitch(); haptic('tick'); },
+    'toggle-vol-keys': () => { setVolumeKeysEnabled(!volumeKeysEnabled); haptic('tick'); },
     'quit-douyin': quitDouyin,
-    'more-sheet': () => { haptic('tick'); syncOpenInAppEntry(); openSheet(els.moreSheet); },
+    'more-sheet': () => { haptic('tick'); renderVolumeKeysSwitch(); syncOpenInAppEntry(); openSheet(els.moreSheet); },
     'glass-preset': (btn) => setGlass(Number(btn.dataset.v), { magnet: false }),
     'update-check': () => { haptic('tick'); callBridge('checkAppUpdate', true); },
     'update-install': () => { haptic('tick'); callBridge('downloadAndInstallUpdate'); },
@@ -3389,7 +3896,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   // Explicit pressed state: :active is unreliable on Android when touch-action is none.
   // Inside a shared glass body the press also slides the highlight under the pressed icon.
-  const PRESSABLE = '.gb,.cap.duo button,.cap.conn,.pt-btn,.mi,.opt,.sec,.nt-x,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled';
+  const PRESSABLE = '.gb,.cap.duo button,.cap.conn,.pt-btn,.mi,.opt,.sec,.nt-x,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled,.sbar > button:enabled,.ep:enabled';
   let pressed = null, pressedGlass = null;
   const release = () => {
     if (pressed) pressed.classList.remove('press');
@@ -3440,12 +3947,16 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   document.addEventListener('visibilitychange', () => {
     syncRediscovery();
+    syncVolumeKeysIntercept();
     if (document.visibilityState === 'visible') {
       fullscreenTried = false;
       requestWakeLock();
       if (rollTonight()) bumpTonight(0);
-      if (state.token && state.link !== 'auth') startPolling();
+      // Audio may have changed on the Mac while away: read it afresh before anything leans on the old reading.
+      if (state.token && state.link !== 'auth') startPolling({ force: true });
     } else {
+      state.audioFresh = false;
+      dropQueuedVolumeKeys(false);
       abortGesture();
       stopMomentum();
       stopPolling();
@@ -3524,6 +4035,9 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   function applyNativeConfigObject(cfg, triggerPoll) {
     if (!cfg || typeof cfg !== 'object') return;
+    if (typeof cfg.volumeKeysEnabled === 'boolean') {
+      setVolumeKeysEnabled(cfg.volumeKeysEnabled, { persistNative: false });
+    }
     const endpoint = endpointFromBase(cfg.baseUrl);
     const token = validToken(cfg.token) ? cfg.token : state.token;
     if (!triggerPoll) {
@@ -3577,9 +4091,116 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     return false;
   };
 
+  /* ── hardware volume keys: relative steps the Mac applies to its own live volume and output ── */
+
+  const volumeKeys = { steps: 0, warnedAt: 0 };
+
+  // Releasing a key drops whatever the hold queued, so the volume stops where the finger let go; separate presses are
+  // each a deliberate step and still go out. Leaving the page, losing the Mac or switching keys off drops everything.
+  function dropQueuedVolumeKeys(keepPresses) {
+    const queued = volumeKeyStream.take();
+    if (!queued) return;
+    if (keepPresses && queued.pressDelta) {
+      volumeKeyStream.push({ delta: queued.pressDelta, pressDelta: queued.pressDelta, revision: queued.revision });
+      return;
+    }
+    if (pendingVolume !== queued.revision) return;
+    // The readout ran ahead on the dropped steps: settle on the step still on the wire, or read the Mac afresh.
+    pendingVolume = volumeKeyInflight ? volumeKeyInflight.revision : null;
+    if (pendingVolume === null && state.link === 'ok' && document.visibilityState === 'visible') refreshStatus(true);
+  }
+
+  const volumeFeedbackOn = () => els.volHud.classList.contains('on') || els.rail.classList.contains('on');
+
+  window.__onNativeVolumeKey = (direction, held) => {
+    const dir = Math.sign(Number(direction) || 0);
+    if (!dir) return;
+    // A late callback from after the page went to the background, the Mac dropped or the switch went off is discarded.
+    if (!volumeKeysLive()) {
+      dropQueuedVolumeKeys(false);
+      syncVolumeKeysIntercept();
+      return;
+    }
+    if (gesture.volume) return;
+    hideIntro();
+    // Always a relative step, even at 100% or muted: the Mac applies it to its real volume on the output it has now.
+    const delta = dir * VOLUME_KEY_STEP;
+    const revision = ++audioSequence;
+    pendingVolume = revision;
+    volumeKeyStream.push({ delta, pressDelta: held ? 0 : delta, revision });
+
+    const before = state.volume;
+    const stepped = state.volumeAdjustable === false;
+    // A fresh reading lets the readout step ahead of the Mac; a stale one waits for the Mac's reply instead of guessing.
+    if (!stepped && state.audioFresh && typeof before === 'number') state.volume = clamp(before + delta, 0, 100);
+    volumeKeys.steps = (volumeFeedbackOn() ? volumeKeys.steps : 0) + dir;
+    if (stepped && Date.now() - volumeKeys.warnedAt > 1800) {
+      volumeKeys.warnedAt = Date.now();
+      toast('当前输出设备不支持调音量 · 改为按档调节', 'warn');
+      haptic('warn');
+    } else {
+      haptic(!stepped && (state.volume === 0 || state.volume === 100) ? 'confirm' : 'detent');
+    }
+    showVolumeKeyFeedback(before);
+  };
+
+  window.__onNativeVolumeKeyStop = () => dropQueuedVolumeKeys(true);
+
+  // On the remote the rail answers; a drawer or the photo viewer covers the rail, so the glass readout above every layer answers instead.
+  function showVolumeKeyFeedback(before) {
+    const covered = Boolean(openSheetEl() || lightbox.open);
+    const surface = covered ? els.volHud : els.rail;
+    if (covered) els.rail.classList.remove('on', 'step');
+    else {
+      els.volHud.classList.remove('on');
+      quietSay();
+      els.lens.classList.remove('blip');
+    }
+    // A readout that was not showing starts on the old value, so the digits roll forward instead of flashing.
+    if (!surface.classList.contains('on') && typeof before === 'number') setRoll(covered ? els.vhudRoll : els.railRoll, before, true);
+    surface.classList.add('on');
+    renderKeyRail();
+    renderVolumeHud();
+    clearTimeout(railCollapseTimer);
+    railCollapseTimer = setTimeout(() => {
+      els.volHud.classList.remove('on');
+      if (!gesture.volume) els.rail.classList.remove('on', 'step');
+    }, VOLUME_KEY_HUD_MS);
+  }
+
+  function renderKeyRail() {
+    if (!els.rail.classList.contains('on')) return;
+    const stepped = state.volumeAdjustable === false;
+    els.rail.classList.toggle('step', stepped);
+    els.railRoll.hidden = stepped;
+    els.railStep.hidden = !stepped;
+    if (stepped) {
+      els.railStep.textContent = stepLabel(volumeKeys.steps);
+      els.railNum.style.transform = `translate3d(0,${els.railWell.clientHeight / 2}px,0)`;
+    }
+    renderRailIdle();
+  }
+
+  function renderVolumeHud() {
+    if (!els.volHud.classList.contains('on')) return;
+    const stepped = state.volumeAdjustable === false;
+    const level = state.volume ?? 0;
+    els.volHud.classList.toggle('step', stepped);
+    els.volHud.classList.toggle('muted', state.muted);
+    els.vhudNum.hidden = stepped;
+    els.vhudStep.hidden = !stepped;
+    if (stepped) {
+      els.vhudStep.textContent = `${stepLabel(volumeKeys.steps)} 档`;
+      return;
+    }
+    setRoll(els.vhudRoll, level, false);
+    els.vhudLevel.style.transform = `scaleX(${level / 100})`;
+  }
+
   /* ── boot ── */
 
   buildRoll(els.railRoll);
+  buildRoll(els.vhudRoll);
   buildGlassControl();
   renderGlass();
   els.tonight.textContent = String(tonight.count);
@@ -3600,6 +4221,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   applyReaderSize(READER_SIZES.includes(storage.get(READER_SIZE_KEY)) ? storage.get(READER_SIZE_KEY) : 'm', false);
   setMode('video');
   renderStatus();
+  syncVolumeKeysIntercept(true);
   resetSlide();
   if (initialPair !== undefined) connectCandidate(initialPair);
   else if (state.token) { startPolling(); maybeShowIntro(); }

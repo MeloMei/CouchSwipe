@@ -16,12 +16,15 @@ import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -61,9 +64,12 @@ public final class MainActivity extends Activity {
     // "system", "light" or "dark", mirrored from the page so launch paints the palette the page will use.
     private static final String KEY_THEME = "theme_pref";
     private static final String KEY_SCHEME = "scheme";
+    private static final String KEY_VOLUME_KEYS = "volume_keys_enabled";
     private static final int REQ_CAMERA_PERMISSION = 1001;
     private static final int REQ_QR_SCAN = 1002;
     private static final long REDISCOVER_MIN_GAP_MS = 1200L;
+    private static final long VOLUME_REPEAT_INITIAL_DELAY_MS = 280L;
+    private static final long VOLUME_REPEAT_INTERVAL_MS = 110L;
 
     private static final String SERVICE_TYPE = "_http._tcp.";
     private static final int BG_LIGHT = 0xFFF2F2F4;
@@ -78,6 +84,26 @@ public final class MainActivity extends Activity {
     private String pendingPairCandidate;
     private boolean foreground;
     private boolean cameraRationaleBeforeRequest = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean volumeKeysEnabled = true;
+    private volatile boolean volumeKeysActive = false;
+    // Which side owns the press in progress, decided once on its first ACTION_DOWN and kept until its ACTION_UP,
+    // so one physical press never ends up half on the phone's volume and half on the Mac's.
+    private boolean consumingVolumeUp = false;
+    private boolean consumingVolumeDown = false;
+    private int activeVolumeKeyCode = 0;
+    private int activeVolumeDirection = 0;
+    private final Runnable volumeRepeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (activeVolumeKeyCode == 0 || !shouldInterceptVolumeKeys()) {
+                stopVolumeRepeat();
+                return;
+            }
+            dispatchVolumeKeyToWeb(activeVolumeDirection, true);
+            mainHandler.postDelayed(this, VOLUME_REPEAT_INTERVAL_MS);
+        }
+    };
 
     private NsdManager nsdManager;
     private WifiManager.MulticastLock multicastLock;
@@ -99,6 +125,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        volumeKeysEnabled = prefs.getBoolean(KEY_VOLUME_KEYS, true);
         migrateLegacyLocalHostIfNeeded();
         nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
 
@@ -301,6 +328,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         foreground = false;
+        stopVolumeRepeat();
         updates.onPause();
         stopDiscovery();
         if (webView != null) {
@@ -310,7 +338,16 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            stopVolumeRepeat();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(volumeRepeatRunnable);
         updates.close();
         stopDiscovery();
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
@@ -328,6 +365,94 @@ public final class MainActivity extends Activity {
             webView = null;
         }
         super.onDestroy();
+    }
+
+    /* ── hardware volume keys ── */
+
+    private boolean shouldInterceptVolumeKeys() {
+        return foreground
+                && hasWindowFocus()
+                && pageLoaded
+                && webView != null
+                && volumeKeysEnabled
+                && volumeKeysActive;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event == null) {
+            return false;
+        }
+        int keyCode = event.getKeyCode();
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.dispatchKeyEvent(event);
+        }
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            boolean owned = shouldInterceptVolumeKeys();
+            setVolumeKeyOwned(keyCode, owned);
+            if (!owned) {
+                return super.dispatchKeyEvent(event);
+            }
+            int direction = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1;
+            activeVolumeKeyCode = keyCode;
+            activeVolumeDirection = direction;
+            dispatchVolumeKeyToWeb(direction, false);
+            scheduleVolumeRepeat(VOLUME_REPEAT_INITIAL_DELAY_MS);
+            return true;
+        }
+        boolean owned = isVolumeKeyOwned(keyCode);
+        if (action == KeyEvent.ACTION_UP) {
+            setVolumeKeyOwned(keyCode, false);
+            if (owned && keyCode == activeVolumeKeyCode) {
+                stopVolumeRepeat();
+            }
+        }
+        // System auto-repeats of an owned press are swallowed: the Handler paces the repeat on its own.
+        return owned || super.dispatchKeyEvent(event);
+    }
+
+    private boolean isVolumeKeyOwned(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP ? consumingVolumeUp : consumingVolumeDown;
+    }
+
+    private void setVolumeKeyOwned(int keyCode, boolean owned) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            consumingVolumeUp = owned;
+        } else {
+            consumingVolumeDown = owned;
+        }
+    }
+
+    private void scheduleVolumeRepeat(long delayMs) {
+        mainHandler.removeCallbacks(volumeRepeatRunnable);
+        mainHandler.postDelayed(volumeRepeatRunnable, delayMs);
+    }
+
+    /**
+     * Ends the repeat without touching ownership, and tells the page to drop whatever the hold queued,
+     * so nothing reaches the Mac after the key is released, the window loses focus or the switch goes off.
+     */
+    private void stopVolumeRepeat() {
+        activeVolumeKeyCode = 0;
+        activeVolumeDirection = 0;
+        mainHandler.removeCallbacks(volumeRepeatRunnable);
+        if (webView != null && pageLoaded) {
+            webView.evaluateJavascript(
+                    "window.__onNativeVolumeKeyStop && window.__onNativeVolumeKeyStop();",
+                    null
+            );
+        }
+    }
+
+    private void dispatchVolumeKeyToWeb(int direction, boolean held) {
+        if (webView == null || !pageLoaded) {
+            return;
+        }
+        webView.evaluateJavascript(
+                "window.__onNativeVolumeKey && window.__onNativeVolumeKey(" + direction + "," + held + ");",
+                null
+        );
     }
 
     /* ── mDNS discovery ── */
@@ -767,6 +892,19 @@ public final class MainActivity extends Activity {
         return scheme + "://" + PairingPayload.formatUrlHost(host) + ":" + port;
     }
 
+    private String buildConfigJson() {
+        try {
+            String token = prefs.getString(KEY_TOKEN, "");
+            return new JSONObject()
+                    .put("baseUrl", savedBaseUrl())
+                    .put("token", PairingPayload.isValidToken(token) ? token : "")
+                    .put("volumeKeysEnabled", volumeKeysEnabled)
+                    .toString();
+        } catch (org.json.JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     private void pushUpdateState(String json) {
         if (webView == null || !pageLoaded) return;
         webView.post(() -> {
@@ -919,13 +1057,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getConfigJson() {
-            try {
-                String token = prefs.getString(KEY_TOKEN, "");
-                return new JSONObject().put("baseUrl", savedBaseUrl())
-                        .put("token", PairingPayload.isValidToken(token) ? token : "").toString();
-            } catch (org.json.JSONException impossible) {
-                throw new IllegalStateException(impossible);
-            }
+            return buildConfigJson();
         }
 
         @JavascriptInterface
@@ -1030,6 +1162,23 @@ public final class MainActivity extends Activity {
         public void setThemePreference(String pref) {
             if ("system".equals(pref) || "light".equals(pref) || "dark".equals(pref)) {
                 prefs.edit().putString(KEY_THEME, pref).apply();
+            }
+        }
+
+        @JavascriptInterface
+        public void setVolumeKeysEnabled(boolean enabled) {
+            volumeKeysEnabled = enabled;
+            prefs.edit().putBoolean(KEY_VOLUME_KEYS, enabled).apply();
+            if (!enabled) {
+                mainHandler.post(MainActivity.this::stopVolumeRepeat);
+            }
+        }
+
+        @JavascriptInterface
+        public void setVolumeKeysActive(boolean active) {
+            volumeKeysActive = active;
+            if (!active) {
+                mainHandler.post(MainActivity.this::stopVolumeRepeat);
             }
         }
 
