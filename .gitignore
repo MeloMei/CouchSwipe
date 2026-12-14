@@ -1,6 +1,9 @@
 .DS_Store
 ._*
 /android/build/
+/ios/build/
+/ios/CouchSwipe.xcodeproj/
+/ios/Info.plist
 /build/
 /.build/
 /tmp/
