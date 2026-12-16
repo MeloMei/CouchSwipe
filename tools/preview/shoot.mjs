@@ -12,6 +12,9 @@ const CHROME = process.env.COUCHSWIPE_CHROME
   || path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 
 export const PIXEL_9 = { width: 412, height: 915, deviceScaleFactor: 2.625 };
+const TAP_HOLD_MS = 160;
+// Backdrop-filtered glass needs a few compositor frames after a seek before its pixels are final.
+const FRAME_SETTLE_MS = 90;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ── CDP plumbing ──
@@ -77,7 +80,7 @@ export async function launchBrowser() {
   const child = spawn('nice', ['-n', '10', CHROME,
     '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
-    '--force-color-profile=srgb', '--font-render-hinting=none', '--disable-background-timer-throttling',
+    '--force-color-profile=srgb', '--disable-gpu', '--font-render-hinting=none', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=Translate',
     'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 
@@ -120,7 +123,9 @@ const TOKEN_KEY = 'douyin_remote_token';
 function seedScript({ token, theme, glass, seeds }) {
   const entries = { couchswipe_theme: theme, couchswipe_glass: String(glass), couchswipe_intro_seen: '1', ...seeds };
   if (token) entries[TOKEN_KEY] = token;
-  return `(() => { try { const e = ${JSON.stringify(entries)}; for (const k in e) if (localStorage.getItem(k) === null) localStorage.setItem(k, e[k]); } catch {} })();`;
+  // A seeded Math.random keeps anything the page randomises identical between runs.
+  const seededRandom = 'let s = 0x2545F491; Math.random = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };';
+  return `${seededRandom} (() => { try { const e = ${JSON.stringify(entries)}; for (const k in e) if (localStorage.getItem(k) === null) localStorage.setItem(k, e[k]); } catch {} })();`;
 }
 
 export class Phone {
@@ -202,7 +207,9 @@ export class Phone {
     await this.evalAsync(`(async () => {
       await document.fonts.ready;
       const end = performance.now() + ${imageTimeout};
-      while ([...document.images].some((img) => !img.complete) && performance.now() < end) await new Promise((r) => setTimeout(r, 30));
+      const busy = () => [...document.images].some((img) => !img.complete)
+        || document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime));
+      while (busy() && performance.now() < end) await new Promise((r) => setTimeout(r, 30));
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     })()`);
   }
@@ -250,9 +257,10 @@ export class Phone {
   }
 
   async tap(target) {
+    // Long enough for press-feedback transitions to finish, so frame capture never races them.
     await this.touchDown(target);
-    await sleep(40);
-    await this.touchUp(40);
+    await sleep(TAP_HOLD_MS);
+    await this.touchUp(TAP_HOLD_MS);
   }
 
   async swipe(from, to, { ms = 240, steps = Math.max(4, Math.round(ms / 16)), release = true } = {}) {
@@ -292,23 +300,32 @@ export class Phone {
   }
 
   // ── animation frames ──
-  // Runs `action`, then freezes every CSS/Web animation the moment it exists and seeks it to each requested
-  // progress. A paused animation renders purely from its currentTime, so the frame does not depend on timing.
+  // Runs `action`, freezes every CSS/Web animation at the instant the interaction lands, then seeks each to the
+  // requested progress. A paused animation renders purely from its currentTime, so a frame does not depend on timing.
+  // The freeze happens in-page right after the trigger event's handlers ran (not when the CDP call returns), so the
+  // set of animations is the same on every run. trigger: 'click' for taps, 'pointerup' for swipes, 'poll' when the
+  // action is scripted (waits for the first new unfinished animation).
 
-  async frames(action, { at = [0, 25, 50, 75, 100], name, dir, startTimeout = 600 }) {
+  async frames(action, { at = [0, 25, 50, 75, 100], name, dir, trigger = 'click', startTimeout = 800 }) {
     await this.evalAsync(`(() => {
-      window.__frameHold = null;
-      window.__armFreeze = () => new Promise((resolve) => {
-        const begin = performance.now();
-        const tick = () => {
-          const live = document.getAnimations().filter((a) => a.playState !== 'finished' && a.effect);
-          if (live.length || performance.now() - begin > ${startTimeout}) {
-            live.forEach((a) => a.pause());
-            window.__frameHold = live;
-            resolve(live.length);
-          } else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
+      const hold = () => {
+        const all = document.getAnimations().filter((a) => a.effect);
+        all.forEach((a) => a.pause());
+        window.__frameHold = all;
+        return all.filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length;
+      };
+      window.__frozen = new Promise((resolve) => {
+        const known = new Set(document.getAnimations());
+        const timeout = setTimeout(() => resolve(hold()), ${startTimeout});
+        if (${JSON.stringify(trigger)} === 'poll') {
+          const tick = () => {
+            const fresh = document.getAnimations().some((a) => !known.has(a) && a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
+            if (fresh) { clearTimeout(timeout); resolve(hold()); } else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        } else {
+          window.addEventListener(${JSON.stringify(trigger)}, () => setTimeout(() => { clearTimeout(timeout); resolve(hold()); }, 0), { once: true, capture: true });
+        }
       });
       window.__seekFrames = (p) => {
         for (const a of window.__frameHold) {
@@ -318,16 +335,20 @@ export class Phone {
         }
       };
     })()`);
-    const freezing = this.evalAsync('window.__armFreeze()');
     await action();
-    const count = await freezing;
+    const count = await this.evalAsync('window.__frozen');
+    // The glass refraction maps are SVG filter images decoded lazily; a dry pass over every frame lets them settle.
+    for (const percent of [...at, ...at]) {
+      await this.eval(`window.__seekFrames(${percent / 100})`);
+      await sleep(FRAME_SETTLE_MS);
+    }
     const files = [];
     for (const percent of at) {
       await this.eval(`window.__seekFrames(${percent / 100})`);
-      await this.evalAsync('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      await sleep(FRAME_SETTLE_MS);
       files.push(await this.screenshot(path.join(dir, `${name}-${String(percent).padStart(3, '0')}.png`)));
     }
-    await this.eval('(() => { for (const a of window.__frameHold || []) { try { a.finish(); } catch { a.cancel(); } } window.__frameHold = null; })()');
+    await this.eval('(() => { for (const a of window.__frameHold || []) { if (Number.isFinite(a.effect?.getComputedTiming().endTime)) { try { a.finish(); } catch { a.cancel(); } } else a.play(); } window.__frameHold = null; })()');
     await this.settle();
     return { animations: count, files };
   }
@@ -373,16 +394,16 @@ export async function diffImages(browser, fileA, fileB, outFile) {
       const read = (img) => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0); return x.getImageData(0, 0, img.width, img.height); };
       const [da, db] = [read(a), read(b)];
       const out = new ImageData(a.width, a.height);
-      let different = 0, max = 0;
+      let different = 0, max = 0, x0 = a.width, y0 = a.height, x1 = -1, y1 = -1;
       for (let i = 0; i < da.data.length; i += 4) {
         const d = Math.max(Math.abs(da.data[i] - db.data[i]), Math.abs(da.data[i + 1] - db.data[i + 1]), Math.abs(da.data[i + 2] - db.data[i + 2]), Math.abs(da.data[i + 3] - db.data[i + 3]));
-        if (d > 0) { different++; if (d > max) max = d; }
+        if (d > 0) { different++; if (d > max) max = d; const px = (i / 4) % a.width, py = Math.floor(i / 4 / a.width); if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
         const shade = d === 0 ? 255 - Math.round((da.data[i] + da.data[i + 1] + da.data[i + 2]) / 3 * 0.25) : 0;
         out.data[i] = d === 0 ? shade : 255; out.data[i + 1] = d === 0 ? shade : 40; out.data[i + 2] = d === 0 ? shade : 40; out.data[i + 3] = 255;
       }
       let image = null;
       if (${outFile ? 'true' : 'false'} && different) { const c = document.createElement('canvas'); c.width = a.width; c.height = a.height; c.getContext('2d').putImageData(out, 0, 0); image = c.toDataURL('image/png').split(',')[1]; }
-      return { width: a.width, height: a.height, differentPixels: different, maxChannelDelta: max, image };
+      return { width: a.width, height: a.height, differentPixels: different, maxChannelDelta: max, bounds: different ? { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 } : null, image };
     })()`;
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (exceptionDetails) throw new Error(`diff: ${exceptionDetails.exception?.description || exceptionDetails.text}`);
@@ -400,7 +421,7 @@ export async function diffImages(browser, fileA, fileB, outFile) {
 
 // ── contact sheet: tiles with captions, composed on a canvas ──
 
-export async function contactSheet(browser, entries, outFile, { columns = 6, tileWidth = 300, background = '#111' } = {}) {
+export async function contactSheet(browser, entries, outFile, { columns = 6, tileWidth = 300, background = '#111', caption: captionColor = '#d8d8d8' } = {}) {
   const { cdp } = browser;
   const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -425,7 +446,7 @@ export async function contactSheet(browser, entries, outFile, { columns = 6, til
       images.forEach((img, i) => {
         const x = gap + (i % columns) * (tileW + gap), y = gap + Math.floor(i / columns) * (tileH + caption + gap);
         g.drawImage(img, x, y, tileW, tileH);
-        g.fillStyle = '#d8d8d8';
+        g.fillStyle = ${JSON.stringify(captionColor)};
         g.fillText(items[i].label, x + 2, y + tileH + caption / 2);
       });
       return canvas.toDataURL('image/png').split(',')[1];
@@ -479,6 +500,7 @@ export class Runner {
   constructor({ browser, phone, mock, outDir, baseline = { scene: 'default' } }) {
     Object.assign(this, { browser, phone, mock, outDir, baseline });
     this.log = [];
+    this.notes = [];
   }
 
   async control(route, body) {
@@ -518,8 +540,11 @@ export class Runner {
         await this.control('set', { video: this.baseline.video ?? 0 });
         return phone.goto(this.url);
       case 'frames': {
-        const result = await phone.frames(() => this.step(normalizeSteps([value.do])[0]), { ...value, dir: this.outDir });
+        const inner = normalizeSteps([value.do])[0];
+        const trigger = value.trigger || (['tap', 'press'].includes(Object.keys(inner)[0]) ? 'click' : ['swipe', 'hold'].includes(Object.keys(inner)[0]) ? 'pointerup' : 'poll');
+        const result = await phone.frames(() => this.step(inner), { ...value, trigger, dir: this.outDir });
         this.log.push(...result.files);
+        this.notes.push(`${value.name}: 冻结 ${result.animations} 个有限动画`);
         return result;
       }
       case 'burst': {
@@ -601,7 +626,6 @@ async function main() {
 
   let steps = [...options.steps];
   if (options.do) steps.push(...options.do.split(';').map((s) => s.trim()).filter(Boolean));
-  if (options.steps && typeof options.steps === 'string') steps = [];
   if (options['steps-file'] || options.stepsFile) {
     const module = await import(pathToFileURL(path.resolve(options['steps-file'] || options.stepsFile)).href);
     steps.push(...(module.default || module.steps));
@@ -619,6 +643,7 @@ async function main() {
     if (!steps.length) steps.push({ shot: positional[0] || 'home' });
     await runner.run(steps);
     for (const file of runner.log) console.log(file);
+    for (const note of runner.notes) console.log(note);
     if (phone.consoleErrors.length) console.error(`页面脚本错误 ${phone.consoleErrors.length} 条:\n${phone.consoleErrors.join('\n')}`);
     await phone.close();
   });

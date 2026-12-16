@@ -3,7 +3,7 @@
 // for dark and light, plus an overview sheet per theme. Each group starts from a clean profile.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withSession, openPhone, Runner, contactSheet } from './shoot.mjs';
+import { withSession, openPhone, Runner, contactSheet, launchBrowser } from './shoot.mjs';
 
 const EDGE_X = 392; // the outermost 11% of the pad drives volume
 const SHEET_OPEN = 650;
@@ -110,10 +110,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   for (const theme of themes) {
     const out = path.join(root, theme);
     const entries = await shootAll({ theme, glass: Number(options.glass || 50), out, only, reducedMotion: options.reducedMotion });
-    const { launchBrowser } = await import('./shoot.mjs');
     const browser = await launchBrowser();
     try {
-      await contactSheet(browser, entries, path.join(root, `overview-${theme}.png`), { background: theme === 'dark' ? '#0a0a0a' : '#e9e9e9' });
+      await contactSheet(browser, entries, path.join(root, `overview-${theme}.png`), theme === 'dark' ? { background: '#0a0a0a' } : { background: '#e9e9e9', caption: '#222' });
     } finally { browser.close(); }
     console.log(`${theme}: ${entries.length} 张 → ${out}`);
   }
