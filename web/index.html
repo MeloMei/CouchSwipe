@@ -471,11 +471,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
 /* ── pairing: no card, just type on the canvas; the controls sit under the thumb, the overlay fades away over the live remote ── */
 /* Arriving the canvas covers the remote first, then the words come in; leaving, the words go first, so old and new never overlap. */
-#pair{position:fixed;inset:0;z-index:30;background:var(--cv);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  padding:max(calc(var(--sa-t) + 56px),20vh) 24px calc(var(--sa-b) + 32px);
+#pair{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--cv);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:calc(var(--sa-t) + 56px) 24px calc(var(--sa-b) + 12vh);
   visibility:hidden;opacity:0;pointer-events:none;transition:opacity .2s var(--ease) .1s,visibility 0s .3s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
-.pair-in{width:100%;max-width:380px;margin:0 auto;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
+.pair-in{width:100%;max-width:380px;margin:auto auto 0;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
 #pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform .26s var(--ease)}
 .pair-in h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-wrap:balance}
 /* Two lines are always reserved, so swapping the instruction for an error never moves the controls. */
