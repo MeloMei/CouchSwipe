@@ -82,7 +82,7 @@ Keep your phone and Mac on the same Wi-Fi network:
 | Dock | Like (`点赞`) | Like current video | `Z` |
 | Dock | Comment (`评论`) | Toggle comment drawer & comment scroll mode | `X` |
 | Dock | Favorite (`收藏`) | Bookmark current video | `C` |
-| Dock | Mute (`静音`) | Toggle system audio mute | `osascript` output mute |
+| Dock | Mute (`静音`) | Toggle system audio mute | CoreAudio output mute |
 | Top bar | Moon (`睡前休眠`) | Preset or dialled 1–180 min timer, quit-on-sleep toggle, double-tap instant sleep | Quit (or pause + mute) Douyin → `pmset displaysleepnow` |
 | More sheet | Clean / Fullscreen / Web Fullscreen | Toggle clean-screen, fullscreen or web-fullscreen mode | `J` / `H` / `Y` |
 | More sheet | Launch (`打开抖音`) | Open or focus Douyin and move it to the external display | Open `/Applications/抖音.app` + AX move |

@@ -1,53 +1,10 @@
 import AppKit
 import ApplicationServices
-import CoreAudio
 import CoreGraphics
 import Darwin
 import Foundation
 import SystemConfiguration
 import os
-
-struct AudioState {
-    var volume: Int?
-    var muted: Bool
-    var volumeAdjustable: Bool
-    var audioDevice: String
-    var audioDeviceID: AudioDeviceID
-    var updatedAt: Date
-
-    enum VolumeChange {
-        case set(Int), step(Int)
-
-        func target(from current: Int) -> Int {
-            let level: Int
-            switch self {
-            case .set(let value): level = value
-            case .step(let delta): level = current + min(100, max(-100, delta))
-            }
-            return min(100, max(0, level))
-        }
-
-        var fallbackDelta: Int {
-            switch self {
-            case .set: return target(from: 50) - 50
-            case .step(let delta): return delta
-            }
-        }
-    }
-
-    func applying(_ change: VolumeChange) -> (script: String, state: AudioState) {
-        let target = change.target(from: volume ?? 50)
-        var next = self
-        next.volume = target
-        var script = "set volume output volume \(target)"
-        // At the ceiling, setting the same level alone can leave macOS muted.
-        if target > 0 {
-            script += " without output muted"
-            next.muted = false
-        }
-        return (script, next)
-    }
-}
 
 struct DisplaySummary {
     let id: CGDirectDisplayID
@@ -314,12 +271,7 @@ final class DouyinController {
     private var lastActionLabel: String?
     private var lastActionAt: Date?
 
-    // Slider drags push many targets; only the newest one is applied once the queue frees up.
-    private var pendingUIVolume: Int?
-
-    private var cachedAudio: AudioState?
-    private var audioRefreshPending = false
-    private let audioQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
+    private let systemAudio = SystemAudio()
 
     private let feedQueue = DispatchQueue(label: "com.melomei.couchswipe.feed", qos: .userInitiated)
     private let commentQueue = DispatchQueue(label: "com.melomei.couchswipe.comments", qos: .userInitiated)
@@ -508,63 +460,13 @@ final class DouyinController {
 
     // MARK: - Status & Diagnostics
 
-    func currentAudioState(forceRefresh: Bool = false) -> AudioState {
-        audioQueue.sync { readAudioState(forceRefresh: forceRefresh) }
+    func currentAudioState() -> AudioState {
+        systemAudio.state()
     }
 
-    private func readAudioState(forceRefresh: Bool = false) -> AudioState {
-        let device = readDefaultOutputDevice()
-
-        stateLock.lock()
-        let cached = cachedAudio
-        stateLock.unlock()
-
-        if !forceRefresh,
-           let cached = cached,
-           cached.audioDeviceID == device.id,
-           Date().timeIntervalSince(cached.updatedAt) < 2.0 {
-            return cached
-        }
-
-        let queried = queryAppleScriptVolumeSettings(device: device)
-        cacheAudio(queried)
-        return queried
-    }
-
-    func cachedAudioStateNonBlocking() -> AudioState {
-        let device = readDefaultOutputDevice()
-        stateLock.lock()
-        let cached = cachedAudio
-        stateLock.unlock()
-
-        if let cached = cached, cached.audioDeviceID == device.id {
-            return cached
-        }
-        return AudioState(
-            volume: nil,
-            muted: false,
-            volumeAdjustable: false,
-            audioDevice: device.name,
-            audioDeviceID: device.id,
-            updatedAt: .distantPast
-        )
-    }
-
-    func refreshAudioAsync() {
-        stateLock.lock()
-        let alreadyPending = audioRefreshPending
-        audioRefreshPending = true
-        stateLock.unlock()
-        guard !alreadyPending else { return }
-
-        audioQueue.async { [weak self] in
-            guard let self else { return }
-            _ = self.readAudioState(forceRefresh: true)
-            self.stateLock.lock()
-            self.audioRefreshPending = false
-            self.stateLock.unlock()
-            self.notifyStateChanged()
-        }
+    /// Forwards default-output, volume and mute changes (including ones made outside this app) to `onStateDidChange`.
+    func startAudioMonitoring() {
+        systemAudio.startMonitoring { [weak self] in self?.notifyStateChanged() }
     }
 
     func sleepTimerSnapshot() -> (remainingSec: Int, totalSec: Int) {
@@ -577,20 +479,10 @@ final class DouyinController {
 
     func statusDictionary(
         boundPort: Int? = nil,
-        forceAudioRefresh: Bool = false,
-        pendingFeed: DouyinFeedSnapshot? = nil,
-        preferCachedAudio: Bool = false
+        pendingFeed: DouyinFeedSnapshot? = nil
     ) -> [String: Any] {
         let app = douyinRunningApp()
-        let audio: AudioState
-        if pendingFeed != nil || preferCachedAudio {
-            audio = cachedAudioStateNonBlocking()
-            if preferCachedAudio && !isDryRunSmokeTest && Date().timeIntervalSince(audio.updatedAt) >= 2.0 {
-                refreshAudioAsync()
-            }
-        } else {
-            audio = currentAudioState(forceRefresh: forceAudioRefresh)
-        }
+        let audio = currentAudioState()
         let trusted = isAccessibilityTrusted()
         let pid = app?.processIdentifier
         refreshFeedStateAsync(for: pid, trusted: trusted)
@@ -629,7 +521,7 @@ final class DouyinController {
     }
 
     func checkReportDictionary() -> [String: Any] {
-        let audio = currentAudioState(forceRefresh: true)
+        let audio = currentAudioState()
         let pid = douyinRunningApp()?.processIdentifier
         let trusted = isAccessibilityTrusted()
         let snapshot = feedQueue.sync {
@@ -683,6 +575,8 @@ final class DouyinController {
                 feedUpdatedAt = .distantPast
             }
         }
+        // actionQueue serialises keyboard events only; system audio never waits behind it.
+        if let outcome = handleAudioAction(action, payload: payload) { return outcome }
         return actionQueue.sync {
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
@@ -691,16 +585,6 @@ final class DouyinController {
                 return handleSpeedDownLocked()
             case "speed_up":
                 return handleSpeedUpLocked()
-            case "volume_set":
-                return handleVolumeSetLocked(payload: payload)
-            case "volume_step":
-                return handleVolumeStepLocked(payload: payload)
-            case "volume_up":
-                return handleVolumeStepLocked(payload: ["delta": 6])
-            case "volume_down":
-                return handleVolumeStepLocked(payload: ["delta": -6])
-            case "mute_toggle":
-                return handleMuteToggleLocked()
             default:
                 releaseSpeedHoldIfNeededLocked()
             }
@@ -969,8 +853,7 @@ final class DouyinController {
                    isAccessibilityTrusted(), isSleepCurrent(generation), ensureDouyinFocusedLocked() == nil {
                     whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: []) }
                 }
-                _ = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted true"], timeoutSec: 2.0, sleepGeneration: generation)
-                refreshAudioAsync()
+                whileSleepIsCurrent(generation) { _ = systemAudio.setMuted(true) }
             }
 
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
@@ -1007,6 +890,9 @@ final class DouyinController {
 
     // MARK: - Douyin Focus & Launch
 
+    private static let notFrontmostError = "抖音未切到前台，请重试"
+
+    /// The single gate for every keyboard or wheel event aimed at Douyin: nil means Douyin is confirmed frontmost.
     private func ensureDouyinFocusedLocked(_ target: NSRunningApplication? = nil, until deadline: DispatchTime? = nil) -> String? {
         guard isAccessibilityTrusted() else {
             return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权"
@@ -1020,7 +906,7 @@ final class DouyinController {
         }
         if !app.isActive {
             let end = deadline ?? .distantFuture
-            guard DispatchTime.now() < end else { return "抖音未切到前台，请重试" }
+            guard DispatchTime.now() < end else { return Self.notFrontmostError }
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
             if deadline?.prepareAX(axApp) != false {
                 AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -1028,13 +914,14 @@ final class DouyinController {
             if let window = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline?.prepareAX(window) != false {
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
-            guard DispatchTime.now() < end else { return app.isActive ? nil : "抖音未切到前台，请重试" }
+            guard DispatchTime.now() < end else { return app.isActive ? nil : Self.notFrontmostError }
             app.activate(options: [.activateAllWindows])
 
             let focusDeadline = min(end, .now() + .milliseconds(320))
             while !app.isActive && DispatchTime.now() < focusDeadline {
                 Thread.sleep(forTimeInterval: max(0, min(0.015, focusDeadline.secondsRemaining)))
             }
+            guard app.isActive else { return Self.notFrontmostError }
             // Give Electron's renderer a brief beat to settle focus before posting keystrokes.
             Thread.sleep(forTimeInterval: max(0, min(0.03, end.secondsRemaining)))
         }
@@ -1606,9 +1493,6 @@ final class DouyinController {
         if fullscreenCardKind(app: app, until: deadline) == .livePreview {
             return ActionOutcome(ok: false, error: "当前是直播预览，不支持视频全屏")
         }
-        guard !app.isTerminated, app.isActive else {
-            return ActionOutcome(ok: false, error: "抖音已退出或不在前台，未发送全屏快捷键")
-        }
         return postKeyboardTap(keyCode: 4, flags: []) ? ActionOutcome(ok: true, error: nil) : ActionOutcome(ok: false, error: "发送按键事件失败")
     }
 
@@ -1850,74 +1734,50 @@ final class DouyinController {
 
     /// The Mac window only adjusts system output; HDMI falls back to Douyin hotkeys, which would steal focus.
     func setVolumeFromUI(percent: Int) {
-        let target = max(0, min(100, percent))
-        stateLock.lock()
-        let alreadyScheduled = pendingUIVolume != nil
-        pendingUIVolume = target
-        stateLock.unlock()
-        guard !alreadyScheduled else { return }
-
-        audioQueue.async { [weak self] in
-            guard let self else { return }
-            self.stateLock.lock()
-            let level = self.pendingUIVolume
-            self.pendingUIVolume = nil
-            self.stateLock.unlock()
-            guard let level, !self.isDryRunSmokeTest else { return }
-            _ = self.setSystemVolume(.set(level), using: self.readAudioState())
-        }
+        guard !isDryRunSmokeTest else { return }
+        _ = systemAudio.apply(.set(percent))
     }
 
     func toggleMuteFromUI() {
-        audioQueue.async { [weak self] in
-            guard let self, !self.isDryRunSmokeTest else { return }
-            _ = self.toggleSystemMute()
-        }
+        guard !isDryRunSmokeTest else { return }
+        _ = systemAudio.toggleMute()
     }
 
-    private func handleVolumeSetLocked(payload: [String: Any]) -> ActionOutcome {
-        guard let rawLevel = parseNumericInt(payload["level"]) ?? parseNumericInt(payload["volume"]) else {
-            return ActionOutcome(ok: false, error: "缺少音量 level 参数")
+    /// Returns nil for actions that are not audio actions. Never touches actionQueue except for the HDMI hotkey fallback.
+    private func handleAudioAction(_ action: String, payload: [String: Any]) -> ActionOutcome? {
+        let change: AudioState.VolumeChange
+        switch action {
+        case "volume_set":
+            guard let level = parseNumericInt(payload["level"]) ?? parseNumericInt(payload["volume"]) else {
+                return ActionOutcome(ok: false, error: "缺少音量 level 参数")
+            }
+            change = .set(level)
+        case "volume_step":
+            var delta = parseNumericInt(payload["delta"]) ?? parseNumericInt(payload["step"]) ?? 0
+            if delta == 0, let direction = payload["direction"] as? String {
+                delta = direction == "down" ? -6 : 6
+            }
+            guard delta != 0 else { return ActionOutcome(ok: true, error: nil) }
+            change = .step(delta)
+        case "volume_up":
+            change = .step(6)
+        case "volume_down":
+            change = .step(-6)
+        case "mute_toggle":
+            return isDryRunSmokeTest ? ActionOutcome(ok: true, error: nil) : toggleSystemMute()
+        default:
+            return nil
         }
-        return handleVolumeChangeLocked(.set(rawLevel))
+        return isDryRunSmokeTest ? ActionOutcome(ok: true, error: nil) : changeVolume(change)
     }
 
-    private func handleVolumeChangeLocked(_ change: AudioState.VolumeChange) -> ActionOutcome {
-        let result: ActionOutcome? = audioQueue.sync {
-            let audio = readAudioState()
-            return audio.volumeAdjustable ? setSystemVolume(change, using: audio) : nil
+    private func changeVolume(_ change: AudioState.VolumeChange) -> ActionOutcome {
+        guard systemAudio.state().volumeAdjustable else {
+            let delta = change.fallbackDelta
+            return delta == 0 ? ActionOutcome(ok: true, error: nil)
+                : actionQueue.sync { sendDouyinVolumeHotkeysLocked(delta: delta) }
         }
-        if let result { return result }
-        let delta = change.fallbackDelta
-        return delta == 0 ? ActionOutcome(ok: true, error: nil) : sendDouyinVolumeHotkeysLocked(delta: delta)
-    }
-
-    private func setSystemVolume(_ change: AudioState.VolumeChange, using audio: AudioState) -> ActionOutcome {
-        guard audio.volumeAdjustable else {
-            return ActionOutcome(ok: false, error: "当前输出不支持系统音量")
-        }
-        let update = audio.applying(change)
-        let res = runProcess("/usr/bin/osascript", arguments: ["-e", update.script], timeoutSec: 2.0)
-        if res.exitCode != 0 {
-            return ActionOutcome(ok: false, error: "调节系统音量失败")
-        }
-        var updated = update.state
-        updated.updatedAt = Date()
-        cacheAudio(updated)
-        notifyStateChanged()
-        return ActionOutcome(ok: true, error: nil)
-    }
-
-    private func handleVolumeStepLocked(payload: [String: Any]) -> ActionOutcome {
-        var delta = parseNumericInt(payload["delta"]) ?? parseNumericInt(payload["step"]) ?? 0
-        if delta == 0, let direction = payload["direction"] as? String {
-            delta = direction == "down" ? -6 : 6
-        }
-        if delta == 0 {
-            return ActionOutcome(ok: true, error: nil)
-        }
-
-        return handleVolumeChangeLocked(.step(delta))
+        return systemAudio.apply(change) ? ActionOutcome(ok: true, error: nil) : ActionOutcome(ok: false, error: "调节系统音量失败")
     }
 
     private func sendDouyinVolumeHotkeysLocked(delta: Int) -> ActionOutcome {
@@ -1939,107 +1799,14 @@ final class DouyinController {
         return ActionOutcome(ok: true, error: nil)
     }
 
-    private func handleMuteToggleLocked() -> ActionOutcome {
-        audioQueue.sync { toggleSystemMute() }
-    }
-
     private func toggleSystemMute() -> ActionOutcome {
-        var audio = readAudioState(forceRefresh: true)
-        guard audio.volumeAdjustable else {
+        guard systemAudio.state().volumeAdjustable else {
             return ActionOutcome(ok: false, error: "当前 HDMI 输出不支持系统静音，请滑动右侧调节音量")
         }
-        let nextMuted = !audio.muted
-        let flag = nextMuted ? "true" : "false"
-        let res = runProcess("/usr/bin/osascript", arguments: ["-e", "set volume output muted \(flag)"], timeoutSec: 2.0)
-        if res.exitCode != 0 {
-            return ActionOutcome(ok: false, error: "切换静音失败")
-        }
-        audio.muted = nextMuted
-        audio.updatedAt = Date()
-        cacheAudio(audio)
-        notifyStateChanged()
-        return ActionOutcome(ok: true, error: nil)
+        return systemAudio.toggleMute() ? ActionOutcome(ok: true, error: nil) : ActionOutcome(ok: false, error: "切换静音失败")
     }
 
-    private func cacheAudio(_ audio: AudioState) {
-        stateLock.lock()
-        cachedAudio = audio
-        stateLock.unlock()
-    }
-
-    // MARK: - CoreAudio & osascript Helpers
-
-    private func readDefaultOutputDevice() -> (id: AudioDeviceID, name: String) {
-        var deviceID = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var addr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let status = AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &addr,
-            0,
-            nil,
-            &size,
-            &deviceID
-        )
-        guard status == noErr, deviceID != 0 else {
-            return (0, "默认音频")
-        }
-
-        var nameRef: Unmanaged<CFString>?
-        var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        var nameAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let nameStatus = AudioObjectGetPropertyData(deviceID, &nameAddr, 0, nil, &nameSize, &nameRef)
-        if nameStatus == noErr, let cfName = nameRef?.takeRetainedValue() {
-            return (deviceID, cfName as String)
-        }
-        return (deviceID, "默认音频")
-    }
-
-    private func queryAppleScriptVolumeSettings(device: (id: AudioDeviceID, name: String)) -> AudioState {
-        let res = runProcess("/usr/bin/osascript", arguments: ["-e", "get volume settings"], timeoutSec: 2.0)
-        guard res.exitCode == 0 else {
-            return AudioState(volume: nil, muted: false, volumeAdjustable: false, audioDevice: device.name, audioDeviceID: device.id, updatedAt: Date())
-        }
-        let text = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var volume: Int?
-        var adjustable = false
-        var muted = false
-
-        for segment in text.split(separator: ",") {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("output volume:") {
-                let raw = trimmed.dropFirst("output volume:".count).trimmingCharacters(in: .whitespaces)
-                if raw == "missing value" {
-                    volume = nil
-                    adjustable = false
-                } else if let parsed = Int(raw) {
-                    volume = parsed
-                    adjustable = true
-                }
-            } else if trimmed.hasPrefix("output muted:") {
-                let raw = trimmed.dropFirst("output muted:".count).trimmingCharacters(in: .whitespaces)
-                muted = (raw == "true")
-            }
-        }
-
-        return AudioState(
-            volume: volume,
-            muted: muted,
-            volumeAdjustable: adjustable,
-            audioDevice: device.name,
-            audioDeviceID: device.id,
-            updatedAt: Date()
-        )
-    }
+    // MARK: - Process Helpers
 
     private struct ProcessResult {
         let exitCode: Int32

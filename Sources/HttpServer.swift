@@ -304,11 +304,7 @@ final class HttpServer {
                 }
                 let outcome = controller.handleAction(payload: payload)
                 let panelAction = outcome.commentsSnapshot != nil || outcome.seriesSnapshot != nil
-                let status = controller.statusDictionary(
-                    boundPort: boundPort,
-                    pendingFeed: outcome.pendingFeed,
-                    preferCachedAudio: panelAction
-                )
+                let status = controller.statusDictionary(boundPort: boundPort, pendingFeed: outcome.pendingFeed)
                 var response: [String: Any] = [
                     "ok": outcome.ok,
                     "status": status
