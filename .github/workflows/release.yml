@@ -51,12 +51,13 @@ jobs:
     needs: preflight
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      KEYCHAIN_PATH: ${{ runner.temp }}/couchswipe-signing.keychain-db
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The runner context is not available in job-level env, so the path is set here for later steps.
+      - name: Name the signing keychain
+        run: echo "KEYCHAIN_PATH=$RUNNER_TEMP/couchswipe-signing.keychain-db" >> "$GITHUB_ENV"
       - name: Import signing identity into a temporary keychain
         env:
           MAC_CODESIGN_P12_B64: ${{ secrets.MAC_CODESIGN_P12_B64 }}
