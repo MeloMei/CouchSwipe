@@ -4984,8 +4984,17 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       dismissPair();
       return true;
     }
-    return false;
+    // On the remote itself a back swipe is usually a thumb that strayed off the right edge while lying down, so leaving
+    // takes a second back within the window; the first only says so.
+    const now = Date.now();
+    if (now - lastRootBackAt < EXIT_CONFIRM_MS) return false;
+    lastRootBackAt = now;
+    haptic('tick');
+    toast('再返回一次退出');
+    return true;
   };
+  const EXIT_CONFIRM_MS = 2000;
+  let lastRootBackAt = 0;
 
   /* ── hardware volume keys: relative steps the Mac applies to its own live volume and output ── */
 
