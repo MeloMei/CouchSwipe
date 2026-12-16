@@ -701,6 +701,40 @@ private func checkOTAUpdateEngine() throws {
     dryRunManager.installUpdate()
     try assertCondition(dryRunManager.state == .idle, "smoke-test dry-run 下绝不能发起更新请求或变更状态")
 
+    let candidateApp = URL(fileURLWithPath: "/tmp/CouchSwipe-candidate.app")
+    let pinnedRequirement = "identifier \"com.melomei.couchswipe\" and certificate leaf = H\"0123456789abcdef0123456789abcdef01234567\""
+    func signatureOutcome(_ running: RunningSignature, validatorAccepts: (String?) -> Bool)
+        -> (rejected: Bool, requirements: [String?]) {
+        var seenRequirements = [String?]()
+        let error = UpdateManager.validateUpdateSignature(of: candidateApp, running: running) { _, requirement in
+            seenRequirements.append(requirement)
+            return validatorAccepts(requirement)
+        }
+        return (error != nil, seenRequirements)
+    }
+    let adhocPass = signatureOutcome(.adhoc) { $0 == nil }
+    let adhocFail = signatureOutcome(.adhoc) { _ in false }
+    let signedPass = signatureOutcome(.signed(designatedRequirement: pinnedRequirement)) { $0 == pinnedRequirement }
+    let signedOtherSigner = signatureOutcome(.signed(designatedRequirement: pinnedRequirement)) { _ in false }
+    let unreadable = signatureOutcome(.unreadable) { _ in true }
+    try assertCondition(
+        !adhocPass.rejected && adhocPass.requirements == [nil] && adhocFail.rejected,
+        "临时签名的当前应用只做完整性校验：通过时不带签名者要求，失败时必须拒绝"
+    )
+    try assertCondition(
+        !signedPass.rejected && signedPass.requirements == [pinnedRequirement] &&
+        signedOtherSigner.rejected && signedOtherSigner.requirements == [pinnedRequirement],
+        "固定身份签名的当前应用必须要求更新包满足自己的 designated requirement"
+    )
+    try assertCondition(unreadable.rejected && unreadable.requirements.isEmpty, "读不到当前应用签名时必须拒绝且不放行校验器")
+    try assertCondition(
+        RunningSignature.classify(signatureFlags: SecCodeSignatureFlags.adhoc.rawValue, designatedRequirement: "cdhash H\"00\"") == .adhoc &&
+        RunningSignature.classify(signatureFlags: 0, designatedRequirement: pinnedRequirement) == .signed(designatedRequirement: pinnedRequirement) &&
+        RunningSignature.classify(signatureFlags: 0, designatedRequirement: nil) == .unreadable &&
+        RunningSignature.classify(signatureFlags: nil, designatedRequirement: pinnedRequirement) == .unreadable,
+        "当前应用签名分类错误"
+    )
+
     if case .success = UpdateManager.verifyWritableAppBundle(bundleURL: URL(fileURLWithPath: "/tmp/CouchSwipe")) {
         throw NSError(domain: "SmokeTest", code: 4, userInfo: [NSLocalizedDescriptionKey: "非 .app 路径必须拒绝原地替换"])
     }
