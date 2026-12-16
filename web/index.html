@@ -469,32 +469,44 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   box-shadow:inset 0 1.5px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.45),inset 0 0 14px rgb(255 255 255/.45),0 4px 14px rgb(0 0 0/.2);
   -webkit-backdrop-filter:blur(1px) brightness(1.1);backdrop-filter:var(--rf,) blur(1px) brightness(1.1)}
 
-/* ── pairing ── */
-#pair{position:fixed;inset:0;z-index:30;background:var(--cv);display:none;align-items:center;justify-content:center;padding:24px}
-#pair.open{display:flex}
-.pair-card{width:100%;max-width:360px;padding:28px 20px 16px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);text-align:center}
-.pair-card .badge{width:56px;height:56px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--fillc);color:var(--ink);font-size:24px}
-.pair-card h2{font-size:19px;font-weight:600;color:var(--ink);margin-bottom:8px}
-.pair-card p{font-size:14px;color:var(--i2);line-height:1.6;margin-bottom:22px}
-#pairInput{width:100%;height:50px;padding:0 16px;border-radius:16px;background:var(--fillc);border:1px solid transparent;color:var(--ink);font:inherit;font-size:15px;outline:0;
+/* ── pairing: no card, just type on the canvas; the controls sit under the thumb, the overlay fades away over the live remote ── */
+/* Arriving the canvas covers the remote first, then the words come in; leaving, the words go first, so old and new never overlap. */
+#pair{position:fixed;inset:0;z-index:30;background:var(--cv);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:max(calc(var(--sa-t) + 56px),20vh) 24px calc(var(--sa-b) + 32px);
+  visibility:hidden;opacity:0;pointer-events:none;transition:opacity .2s var(--ease) .1s,visibility 0s .3s}
+#pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
+.pair-in{width:100%;max-width:380px;margin:0 auto;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
+#pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform .26s var(--ease)}
+.pair-in h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-wrap:balance}
+/* Two lines are always reserved, so swapping the instruction for an error never moves the controls. */
+#pairText{min-height:3.1em;margin:10px 0 24px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
+#pairText span{display:inline-block}
+#pairText.err{color:var(--ink);font-weight:500}
+#pairText.swap{opacity:0;transition-duration:.09s}
+#pair .opt{height:54px;margin:0;border-radius:18px}
+#pair .opt:disabled{opacity:.4;cursor:default}
+#pair .opt.busy,#pair .opt.done{opacity:1}
+#pair .opt.busy{animation:pairBusy 1.1s ease-in-out infinite}
+@keyframes pairBusy{50%{opacity:.55}}
+#pairInput{display:block;width:100%;height:54px;padding:0 18px;border:0;border-radius:18px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;
   -webkit-user-select:text;user-select:text;touch-action:manipulation}
-#pairInput:focus{border-color:var(--ink)}
+#pairInput:focus{box-shadow:inset 0 0 0 1px var(--i2)}
+#pairInput[aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--ink)}
 #pairInput::placeholder{color:var(--mu)}
-.pair-actions{display:flex;gap:8px;margin-top:10px}
-.pair-actions button{flex:1;height:50px;border-radius:16px;background:var(--fillc);color:var(--ink);font-size:15px;font-weight:600;transition:transform .15s var(--ease)}
-.pair-actions .primary{background:var(--ink);color:var(--inv)}
-.pair-actions button.press{transform:scale(.97)}
-.pair-card .opt{height:50px;border-radius:16px;margin-bottom:10px}
-#pairScanBtn:disabled{opacity:.7;cursor:default}
-#pairHintWrap{margin:2px 0 10px;display:flex;flex-direction:column;gap:8px}
-.pair-hint{margin:0!important;padding:10px 12px;border-radius:14px;background:var(--fillc);color:var(--ink)!important;font-size:13px!important;line-height:1.5!important;font-weight:500;text-wrap:pretty}
-#pairSettingsBtn{margin-bottom:0}
-#pairToggleManual{margin:2px auto 0;height:40px;padding:0 14px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--i2);font-size:13.5px;font-weight:500;transition:transform .15s var(--ease)}
-#pairToggleManual svg{font-size:14px;transition:transform .2s var(--ease)}
-#pairToggleManual[aria-expanded="true"] svg{transform:rotate(180deg)}
-#pairToggleManual.press{transform:scale(.97)}
-#pairManualBox{margin-top:12px}
-#pairClose{margin-top:10px;width:100%;height:44px;color:var(--i2);font-size:14px;letter-spacing:.1em}
+.pair-actions{display:flex;gap:10px;margin-top:10px}
+.pair-actions button{flex:1}
+#pairScanBtn:not([hidden]) ~ #pairManualBox{margin-top:12px}
+#pairManualBox:not([hidden]){animation:pairRise .24s var(--ease) both}
+@keyframes pairRise{from{opacity:0;transform:translate3d(0,8px,0)}}
+.pair-link{display:block;margin:6px auto 0;height:44px;padding:0 16px;border-radius:99px;color:var(--i2);font-size:14.5px;font-weight:500;transition:transform .15s var(--ease),opacity .15s}
+.pair-link:active{opacity:.55}
+.pair-link.press{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){
+  .pair-in{transform:none!important}
+  #pair .opt.busy{animation:none}
+  #pairManualBox:not([hidden]){animation:pairFade .15s ease both}
+  @keyframes pairFade{from{opacity:0}}
+}
 
 /* ── comment reader: bedside-size type on a matte card, the phone reads what the big screen shows ── */
 #commentSheet{--fs:19px}
@@ -695,8 +707,6 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2-2.4 3.6"/><path d="M12 17.2h.01"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H11"/></symbol>
-  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M6.5 12h11"/></symbol>
-  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx=".6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx=".6"/><path d="M13 13h2v2h-2zM16.5 13v3.5H13"/></symbol>
   <symbol id="i-series" viewBox="0 0 24 24"><path d="M4.5 6.5h11M4.5 11h11M4.5 15.5h6.5"/><path d="M15 14.2v5.6l4.6-2.8z" fill="currentColor"/></symbol>
   <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></symbol>
 </svg>
@@ -943,31 +953,20 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 </section>
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
-  <div class="pair-card">
-    <div class="badge">
-      <svg id="pairBadgeLink" class="i" aria-hidden="true"><use href="#i-link"/></svg>
-      <svg id="pairBadgeQr" class="i" aria-hidden="true" hidden><use href="#i-qr"/></svg>
-    </div>
-    <h2 id="pairTitle">尚未配对</h2>
-    <p id="pairText">在 Mac「躺刷」窗口点右上角「配对」扫码</p>
-    <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>
-      <svg class="i" aria-hidden="true"><use href="#i-scan"/></svg><span id="pairScanLbl">扫码配对</span>
-    </button>
-    <div id="pairHintWrap" hidden>
-      <p id="pairHint" class="pair-hint" role="alert"></p>
-      <button id="pairSettingsBtn" class="opt ghost" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
-    </div>
-    <button id="pairToggleManual" data-cmd="pair-toggle-manual" aria-expanded="false" aria-controls="pairManualBox" hidden>
-      <span>手动粘贴配对链接</span><svg class="i" aria-hidden="true"><use href="#i-down"/></svg>
-    </button>
+  <div class="pair-in">
+    <h2 id="pairTitle"></h2>
+    <p id="pairText" aria-live="polite"></p>
+    <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>扫码配对</button>
+    <button id="pairSettingsBtn" class="pair-link" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
+    <button id="pairToggleManual" class="pair-link" data-cmd="pair-toggle-manual" aria-controls="pairManualBox" hidden>粘贴配对链接</button>
     <div id="pairManualBox">
-      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="或粘贴配对码 / 配对链接">
+      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="配对码或配对链接" placeholder="粘贴配对码 / 配对链接">
       <div class="pair-actions">
-        <button id="pairPaste" data-cmd="pair-paste" hidden>粘贴</button>
-        <button id="pairSubmit" class="primary" data-cmd="pair-submit">连接</button>
+        <button id="pairPaste" class="opt" data-cmd="pair-paste" hidden>粘贴</button>
+        <button id="pairSubmit" class="opt primary" data-cmd="pair-submit">连接</button>
       </div>
     </div>
-    <button id="pairClose" data-cmd="pair-close" hidden>取消</button>
+    <button id="pairClose" class="pair-link" data-cmd="pair-close" hidden>取消</button>
   </div>
 </section>
 
@@ -1052,11 +1051,10 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     seriesSheet: $('seriesSheet'), serTitle: $('serTitle'), serSub: $('serSub'), serRefresh: $('serRefresh'), serScroll: $('serScroll'),
     serSkeleton: $('serSkeleton'), serState: $('serState'), serStateTitle: $('serStateTitle'), serStateText: $('serStateText'),
     serList: $('serList'), serFoot: $('serFoot'), serMore: $('serMore'), serNote: $('serNote'), serLive: $('serLive'),
-    pair: $('pair'), pairBadgeLink: $('pairBadgeLink'), pairBadgeQr: $('pairBadgeQr'),
-    pairTitle: $('pairTitle'), pairText: $('pairText'), pairScanBtn: $('pairScanBtn'), pairScanLbl: $('pairScanLbl'),
-    pairHintWrap: $('pairHintWrap'), pairHint: $('pairHint'), pairSettingsBtn: $('pairSettingsBtn'),
+    pair: $('pair'), pairTitle: $('pairTitle'), pairText: $('pairText'),
+    pairScanBtn: $('pairScanBtn'), pairSettingsBtn: $('pairSettingsBtn'),
     pairToggleManual: $('pairToggleManual'), pairManualBox: $('pairManualBox'),
-    pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairClose: $('pairClose'),
+    pairInput: $('pairInput'), pairPaste: $('pairPaste'), pairSubmit: $('pairSubmit'), pairClose: $('pairClose'),
     themeColor: document.querySelector('meta[name="theme-color"]'),
   };
 
@@ -3553,56 +3551,112 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   /* ── pairing ── */
 
-  const PAIR_COPY = {
-    missing: ['尚未配对', '在 Mac「躺刷」窗口点右上角「配对」扫码'],
-    expired: ['配对已失效', '请在 Mac「躺刷」窗口点「配对」重新扫码'],
-    invalid: ['配对码无效', '请核对后重新粘贴，或在 Mac「躺刷」窗口点「配对」扫码'],
-    manual: ['重新配对', '扫描 Mac「躺刷」窗口里的配对二维码，或在此粘贴配对码'],
-  };
+  const PAIR_TITLE = { missing: '连上你的 Mac', invalid: '连上你的 Mac', expired: '配对已失效', manual: '重新配对' };
+  // The browser has no scanner of its own: the phone's camera app opens the QR link, which pairs on load.
+  const pairInstruction = (again, scanMode) => '在 Mac「躺刷」窗口点右上角「配对」，'
+    + (scanMode ? (again ? '重新扫码' : '然后扫码') : (again ? '用手机相机重新扫码' : '然后用手机相机扫码'));
+  const PAIR_DONE_MS = 260;
 
-  const NATIVE_PAIR_COPY = {
-    missing: ['尚未配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
-    expired: ['配对已失效', '在 Mac「躺刷」窗口点右上角「配对」，重新扫码即可连接'],
-    invalid: ['配对码无效', '请在 Mac「躺刷」窗口点右上角「配对」，重新扫码或核对配对链接'],
-    manual: ['重新配对', '在 Mac「躺刷」窗口点右上角「配对」，扫码即可连接'],
-  };
+  // One place owns what the screen says; every handler below only changes these and calls renderPair.
+  let pairReason = '';
+  let pairError = null;           // { text, field }: field is true when the pasted value itself is what is wrong
+  let pairSettingsOffered = false;
+  let pairCameraBusy = false;
+  let pairManualOpen = false;
+  let pairDone = false;
+  let pairCloseTimer = 0;
+  let pairLineTimer = 0;
+  const pairConnecting = () => Boolean(pairAttempt && !pairAttempt.automatic);
+
+  // Old words fade out before the new ones fade in, so two sentences never overlap.
+  // Each clause is an unbreakable run, so a long line wraps after a comma instead of inside a phrase.
+  function setPairLine(text, isError, immediate) {
+    const line = els.pairText;
+    clearTimeout(pairLineTimer);
+    const apply = () => {
+      line.replaceChildren(...text.split(/(?<=，)/).map((clause) => {
+        const run = document.createElement('span');
+        run.textContent = clause;
+        return run;
+      }));
+      line.dataset.text = text;
+      line.classList.toggle('err', isError);
+      line.classList.remove('swap');
+    };
+    if (immediate || (line.dataset.text === text && line.classList.contains('err') === isError)) { apply(); return; }
+    line.classList.add('swap');
+    pairLineTimer = setTimeout(apply, 90);
+  }
+
+  function renderPairLine(immediate = false) {
+    if (pairError) { setPairLine(pairError.text, true, immediate); return; }
+    setPairLine(pairInstruction(pairReason === 'expired' || pairReason === 'manual', canNativeScanQr()), false, immediate);
+  }
+
+  function renderPair() {
+    const scanMode = canNativeScanQr();
+    const manualOpen = pairManualOpen || !scanMode;
+    const connecting = pairConnecting();
+    const locked = connecting || pairDone;
+    // Whichever button the person is looking at carries the progress.
+    const progress = manualOpen ? els.pairSubmit : els.pairScanBtn;
+    const progressLabel = pairDone ? '已连接' : connecting ? '正在连接' : '';
+    els.pairScanBtn.hidden = !scanMode;
+    els.pairScanBtn.disabled = locked || pairCameraBusy;
+    // Once the paste field is open, 连接 is the one primary action.
+    els.pairScanBtn.classList.toggle('primary', !manualOpen);
+    els.pairScanBtn.textContent = progress === els.pairScanBtn && progressLabel
+      || (pairCameraBusy ? '正在打开相机' : '扫码配对');
+    els.pairScanBtn.classList.toggle('busy', pairCameraBusy || (connecting && progress === els.pairScanBtn));
+    els.pairSubmit.textContent = progress === els.pairSubmit && progressLabel || '连接';
+    els.pairSubmit.disabled = locked || !els.pairInput.value.trim();
+    els.pairSubmit.classList.toggle('busy', connecting && progress === els.pairSubmit);
+    els.pairSubmit.classList.toggle('done', pairDone && progress === els.pairSubmit);
+    els.pairScanBtn.classList.toggle('done', pairDone && progress === els.pairScanBtn);
+    els.pairPaste.hidden = !(navigator.clipboard && typeof navigator.clipboard.readText === 'function');
+    els.pairPaste.disabled = locked;
+    els.pairInput.readOnly = locked;
+    if (pairError && pairError.field) els.pairInput.setAttribute('aria-invalid', 'true');
+    else els.pairInput.removeAttribute('aria-invalid');
+    els.pairManualBox.hidden = !manualOpen;
+    els.pairToggleManual.hidden = !scanMode || manualOpen;
+    els.pairSettingsBtn.hidden = !pairSettingsOffered;
+    els.pairClose.hidden = pairReason !== 'manual';
+  }
 
   function setManualExpanded(expanded) {
-    els.pairManualBox.hidden = !expanded;
-    els.pairToggleManual.setAttribute('aria-expanded', String(Boolean(expanded)));
+    pairManualOpen = Boolean(expanded);
+    renderPair();
   }
 
   function setScanBusy(busy) {
-    els.pairScanBtn.disabled = Boolean(busy);
-    els.pairScanLbl.textContent = busy ? '正在打开相机…' : '扫码配对';
+    pairCameraBusy = Boolean(busy);
+    renderPair();
   }
 
-  let pairReason = '';
+  function clearPairNotice() {
+    pairError = null;
+    pairSettingsOffered = false;
+    renderPairLine();
+  }
+
   function userIsPairing() {
-    return els.pair.classList.contains('open') && (pairReason === 'manual' || !els.pairHintWrap.hidden
-      || !els.pairManualBox.hidden || els.pairScanBtn.disabled);
+    return els.pair.classList.contains('open') && (pairReason === 'manual' || Boolean(pairError)
+      || pairManualOpen || pairCameraBusy);
   }
 
   function showPair(reason) {
+    clearTimeout(pairCloseTimer);
     pairReason = reason;
-    const scanMode = canNativeScanQr();
-    const copyMap = scanMode ? NATIVE_PAIR_COPY : PAIR_COPY;
-    const [title, text] = copyMap[reason] || copyMap.missing;
-    els.pairTitle.textContent = title;
-    els.pairText.textContent = text;
-    // SVG elements have no `hidden` property, so the attribute is set directly.
-    els.pairBadgeQr.toggleAttribute('hidden', !scanMode);
-    els.pairBadgeLink.toggleAttribute('hidden', scanMode);
-    els.pairScanBtn.hidden = !scanMode;
-    els.pairToggleManual.hidden = !scanMode;
-    els.pairHintWrap.hidden = true;
-    els.pairHint.textContent = '';
-    els.pairSettingsBtn.hidden = true;
-    els.pairInput.placeholder = scanMode ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
-    setScanBusy(false);
-    setManualExpanded(!scanMode);
-    els.pairClose.hidden = reason !== 'manual';
-    els.pairPaste.hidden = !(navigator.clipboard && typeof navigator.clipboard.readText === 'function');
+    pairError = null;
+    pairSettingsOffered = false;
+    pairCameraBusy = false;
+    pairManualOpen = false;
+    pairDone = false;
+    els.pairTitle.textContent = PAIR_TITLE[reason] || PAIR_TITLE.missing;
+    els.pairInput.placeholder = canNativeScanQr() ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
+    renderPairLine(true);
+    renderPair();
     abortGesture();
     closeSheets();
     hideIntro();
@@ -3610,7 +3664,9 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     syncVolumeKeysIntercept();
   }
   function hidePair() {
-    setScanBusy(false);
+    clearTimeout(pairCloseTimer);
+    pairCameraBusy = false;
+    pairDone = false;
     els.pairInput.blur();
     els.pair.classList.remove('open');
     syncVolumeKeysIntercept();
@@ -3706,30 +3762,42 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     startPolling({ immediate: false });
   }
 
-  function pairingError(message, focus = false, settings = false) {
+  // `field` marks mistakes in the pasted value: the field is outlined and nudged, network failures leave it alone.
+  function pairingError(message, focus = false, settings = false, field = false) {
     cancelPairAttempt();
     if (!els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'invalid');
-    els.pairHint.textContent = message;
-    els.pairHintWrap.hidden = false;
-    els.pairSettingsBtn.hidden = !settings;
-    if (focus) {
-      setManualExpanded(true);
-      els.pairInput.focus();
-    }
+    pairError = { text: message, field };
+    pairSettingsOffered = settings;
+    pairDone = false;
+    if (focus) pairManualOpen = true;
+    renderPairLine();
+    renderPair();
+    if (focus) els.pairInput.focus();
+    if (field) nudgePairInput();
     haptic('warn');
   }
+
+  function nudgePairInput() {
+    if (reduceMotion.matches || !els.pairInput.animate) return;
+    els.pairInput.animate([
+      { transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(-6px,0,0)' }, { transform: 'translate3d(5px,0,0)' },
+      { transform: 'translate3d(-3px,0,0)' }, { transform: 'translate3d(0,0,0)' },
+    ], { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' });
+  }
+
+  const PAIR_FAILURES = {
+    auth: ['配对码不对或已失效，请在 Mac 上重新点「配对」', true],
+    protocol: ['这个地址不是「躺刷」，请重新复制配对链接', true],
+    http: ['Mac 没有正常响应，请确认「躺刷」已打开', false],
+    save: ['保存配对信息失败，请重试', false],
+  };
 
   function failPairing(attempt, kind) {
     if (pairAttempt !== attempt) return;
     pairAttempt = null;
     if (!attempt.automatic) {
-      const messages = {
-        auth: '配对码已失效，请重新扫描 Mac 上的配对二维码',
-        protocol: '该地址没有返回「躺刷」状态，请核对配对链接',
-        http: 'Mac 没有返回有效状态，请确认「躺刷」已打开',
-        save: '保存配对信息失败，请重试',
-      };
-      pairingError(messages[kind] || '找不到 Mac，请确认在同一网络并打开「躺刷」，或粘贴 IP 配对链接');
+      const [message, field] = PAIR_FAILURES[kind] || ['找不到 Mac，请确认「躺刷」已打开且在同一网络', false];
+      pairingError(message, false, false, field);
     }
     startPolling({ immediate: false });
   }
@@ -3756,23 +3824,27 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (!nativeBridge()) storage.set(TOKEN_KEY, token);
     setLink('ok');
     mergeStatus(data, ++audioSequence);
-    if (!automatic) {
-      els.pairInput.value = '';
-      hidePair();
-      haptic('confirm');
-      toast('已连接');
-      maybeShowIntro();
-    } else if (els.pair.classList.contains('open') && !userIsPairing()) {
-      hidePair();
-    }
+    if (!automatic) finishPairing();
+    else if (els.pair.classList.contains('open') && !userIsPairing()) hidePair();
     startPolling({ immediate: false });
+  }
+
+  // The remote is already live underneath: hold "已连接" for a beat, then let the overlay fade away.
+  function finishPairing() {
+    pairDone = true;
+    renderPair();
+    haptic('confirm');
+    pairCloseTimer = setTimeout(() => {
+      hidePair();
+      maybeShowIntro();
+    }, PAIR_DONE_MS);
   }
 
   function connectCandidate(candidate, focus = false, automatic = false) {
     const bridge = nativeBridge();
     if (!candidate || !validToken(candidate.token) || typeof candidate.host !== 'string'
         || candidate.isLocal !== isLocalMdnsHost(candidate.host)) {
-      if (!automatic) pairingError('请使用「躺刷」的配对链接或 32 位十六进制配对码', focus);
+      if (!automatic) pairingError('配对码无效，请在 Mac 上重新复制', focus, false, true);
       return;
     }
     const indirect = !candidate.host || candidate.isLocal;
@@ -3784,24 +3856,32 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       endpoint = directEndpoint(candidate);
     }
     if (!endpoint && !(bridge && indirect)) {
-      if (!automatic) pairingError('请使用 Mac 的局域网 IP 配对链接', focus);
+      if (!automatic) pairingError('请粘贴带 IP 地址的配对链接', focus, false, true);
       return;
     }
     invalidateConnection();
     const attempt = { token: candidate.token, localHost: candidate.isLocal ? candidate.host : '', automatic };
     pairAttempt = attempt;
     syncRediscovery();
-    if (!automatic && bridge && !els.pair.classList.contains('open')) showPair(state.token ? 'manual' : 'missing');
+    if (!automatic) {
+      els.pairInput.blur();
+      if (els.pair.classList.contains('open')) clearPairNotice();
+      else showPair(state.token ? 'manual' : 'missing');
+      renderPair();
+    }
     if (endpoint) return verifyPairing(attempt, endpoint);
     attempt.discoveryTimeout = setTimeout(() => failPairing(attempt, 'network'), 8000);
     triggerNativeRediscover();
   }
 
   function submitPair() {
+    if (pairConnecting() || pairDone) return;
+    if (!els.pairInput.value.trim()) { els.pairInput.focus(); return; }
     return connectCandidate(parsePairing(els.pairInput.value), true);
   }
 
   async function pasteToken() {
+    if (pairConnecting() || pairDone) return;
     try {
       els.pairInput.value = await navigator.clipboard.readText();
       submitPair();
@@ -3809,6 +3889,17 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       els.pairInput.focus();
     }
   }
+
+  // The pasted link holds the token: wipe it once the overlay has fully faded, never while it is still on screen.
+  els.pair.addEventListener('transitionend', (e) => {
+    if (e.target === els.pair && e.propertyName === 'opacity' && !els.pair.classList.contains('open')) els.pairInput.value = '';
+  });
+
+  // Typing is a retry: the old complaint goes away and the connect button wakes up.
+  els.pairInput.addEventListener('input', () => {
+    if (pairError) clearPairNotice();
+    renderPair();
+  });
 
   function capturePairFromUrl() {
     const url = new URL(location.href);
@@ -3940,19 +4031,18 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     'pair-scan': () => {
       cancelPairAttempt();
       haptic('tick');
-      els.pairHintWrap.hidden = true;
-      els.pairHint.textContent = '';
-      els.pairSettingsBtn.hidden = true;
+      clearPairNotice();
       setScanBusy(true);
       if (!callBridge('startQrScan')) {
         setScanBusy(false);
+        pairingError('无法启动扫码，请粘贴配对链接', false);
         setManualExpanded(true);
       }
     },
     'pair-toggle-manual': () => {
       haptic('tick');
-      setManualExpanded(els.pairManualBox.hidden);
-      if (!els.pairManualBox.hidden) els.pairInput.focus();
+      setManualExpanded(true);
+      els.pairInput.focus();
     },
     'pair-settings': () => {
       haptic('tick');
