@@ -64,11 +64,10 @@ elif [[ $# != 0 ]]; then
   fail '用法：bash android/build_local.sh [--unsigned]'
 fi
 
-APP_VERSION=1.4.0
-if [[ -f "$PROJECT_DIR/VERSION" ]]; then
-  APP_VERSION="$(<"$PROJECT_DIR/VERSION")"
-  APP_VERSION="${APP_VERSION%$'\r'}"
-fi
+# VERSION is the single source of truth for the app version.
+[[ -f "$PROJECT_DIR/VERSION" ]] || fail "缺少 VERSION 文件：$PROJECT_DIR/VERSION"
+APP_VERSION="$(<"$PROJECT_DIR/VERSION")"
+APP_VERSION="${APP_VERSION%$'\r'}"
 # Two decimal places per component keep version codes monotonic and unique.
 version_pattern='^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$'
 [[ "$APP_VERSION" =~ $version_pattern ]] || fail 'VERSION 应为 x.y.z，次版本和补丁号均须在 0–99 之间。'

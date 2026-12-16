@@ -1,0 +1,74 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Job-level skipping (not workflow-level `paths`) keeps required checks
+  # satisfiable: a skipped job counts as passing, a filtered workflow stays pending.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.scope.outputs.mac }}
+      android: ${{ steps.scope.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          mac=true
+          android=true
+          # web/ is bundled into both apps.
+          mac_paths='^(Sources/|web/|Assets/|install\.sh$|scripts/package_mac\.sh$|VERSION$|\.github/workflows/ci\.yml$)'
+          android_paths='^(android/|web/|VERSION$|\.github/actions/setup-android/|\.github/workflows/ci\.yml$)'
+          # Without a usable base (manual run, first push, unknown commit), build everything.
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] && changed=$(git diff --name-only "$BASE_SHA" HEAD); then
+            grep -Eq "$mac_paths" <<< "$changed" || mac=false
+            grep -Eq "$android_paths" <<< "$changed" || android=false
+          fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Same entry point as the release: build to a temp dir, self-test, sign, zip, verify.
+      - name: Build, self-test and package
+        env:
+          COUCHSWIPE_DIST_DIR: ${{ runner.temp }}/dist
+        run: scripts/package_mac.sh
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+      - name: Build unsigned APK
+        run: bash android/build_local.sh --unsigned
