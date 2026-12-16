@@ -431,8 +431,13 @@ enum MainWindowLayout {
     static let groupInset: CGFloat = 12
     static let groupSpacing: CGFloat = 10
     static let groupRadius: CGFloat = 12
+    static let rowLeading: CGFloat = 14
+    static let rowTrailing: CGFloat = 12
+    /// Text sitting straight on the glass shares the left and right axes of the text inside the cards.
+    static let glassTextLeading = groupInset + rowLeading
+    static let glassTextTrailing = groupInset + rowTrailing
     static let pillHeight: CGFloat = 26
-    static let qrSide: CGFloat = 196
+    static let qrSide: CGFloat = 224
 }
 
 /// Zero-chroma ink on matte cards; light and dark are mirror images, so state is carried by shape and weight, never hue.
@@ -455,6 +460,9 @@ struct Palette {
     let switchKnobOn: Color
     let halo: Color
     let cardShadow: Color
+    /// Combined opacity of tint and scrim under text that sits straight on the glass, whatever the wallpaper.
+    /// Light text needs a deeper floor than dark text: a bright wallpaper patch under a thin dark veil is the worst case.
+    let textFloor: Double
 
     static let dark = Palette(
         ink: Color(hex: 0xF2F2F4),
@@ -474,7 +482,8 @@ struct Palette {
         switchOffTrack: Color(hex: 0x7F7F7F).opacity(0.32),
         switchKnobOn: Color(hex: 0x111113),
         halo: Color(hex: 0x0C0C0E).opacity(0.32),
-        cardShadow: Color(hex: 0x0C0C0E).opacity(0.18)
+        cardShadow: Color(hex: 0x0C0C0E).opacity(0.18),
+        textFloor: 0.86
     )
 
     static let light = Palette(
@@ -495,7 +504,8 @@ struct Palette {
         switchOffTrack: Color(hex: 0x7F7F7F).opacity(0.32),
         switchKnobOn: Color.white,
         halo: Color.white.opacity(0.6),
-        cardShadow: Color(hex: 0x111113).opacity(0.06)
+        cardShadow: Color(hex: 0x111113).opacity(0.06),
+        textFloor: 0.78
     )
 }
 
@@ -540,9 +550,9 @@ struct GlassLevel: Equatable {
         0.08 + 0.84 * fraction
     }
 
-    /// Where text sits straight on the glass, a feathered scrim tops the tint up to this much, whatever the wallpaper.
-    var textFloorOpacity: Double {
-        max(0, 0.72 - tintOpacity)
+    /// Opacity of the scrim layer itself: stacked over the tint it lifts the combined cover to `floor`.
+    func scrimOpacity(reaching floor: Double) -> Double {
+        max(0, (floor - tintOpacity) / (1 - tintOpacity))
     }
 }
 
@@ -651,6 +661,8 @@ struct MainWindowView: View {
                 GlassGroup(viewModel: viewModel)
             }
             .padding(.horizontal, MainWindowLayout.groupInset)
+            // The footer scrim overhangs upwards; the cards stay above it so their matte colour is never tinted.
+            .zIndex(1)
 
             WindowFooter(viewModel: viewModel)
                 .background { GlassTextScrim(edge: .bottom) }
@@ -716,7 +728,7 @@ private struct GlassTextScrim: View {
     @Environment(\.glassLevel) private var level
 
     var body: some View {
-        let floor = palette.glassTint.opacity(level.textFloorOpacity)
+        let floor = palette.glassTint.opacity(level.scrimOpacity(reaching: palette.textFloor))
         LinearGradient(
             stops: [
                 .init(color: floor, location: 0),
@@ -806,13 +818,12 @@ private struct HeroSection: View {
         let connected = viewModel.phoneConnected
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
+                // The mark's dot, not its faint halo, sits on the text axis.
                 ConnectionMark(connected: connected, heartbeat: viewModel.phoneHeartbeatAt)
+                    .padding(.leading, -3)
                 Text(connected ? "手机遥控中" : "等待手机连接")
                     .foregroundStyle(palette.ink2)
-                Spacer(minLength: 8)
-                Text(connected ? "已连接" : "未连接")
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.ink3)
+                Spacer(minLength: 0)
             }
             .font(.system(size: 12.5))
             .frame(height: 18)
@@ -834,7 +845,7 @@ private struct HeroSection: View {
             HStack(spacing: 8) {
                 footnote
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(palette.ink3)
+                    .foregroundStyle(palette.ink2)
                 Spacer(minLength: 8)
                 if !connected {
                     Button(action: viewModel.showPairing) {
@@ -847,7 +858,8 @@ private struct HeroSection: View {
             .padding(.top, 2)
         }
         .glassHalo()
-        .padding(.horizontal, 20)
+        .padding(.leading, MainWindowLayout.glassTextLeading)
+        .padding(.trailing, MainWindowLayout.glassTextTrailing)
         .padding(.top, 2)
         .padding(.bottom, 12)
     }
@@ -869,8 +881,6 @@ private struct HeroSection: View {
             TimelineView(.periodic(from: receipt.at, by: 1)) { context in
                 Text(receipt.age(at: context.date))
             }
-        } else {
-            Text("手机已就绪")
         }
     }
 }
@@ -940,8 +950,8 @@ private struct GroupRow<Content: View>: View {
         HStack(spacing: 10) {
             content
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
+        .padding(.leading, MainWindowLayout.rowLeading)
+        .padding(.trailing, MainWindowLayout.rowTrailing)
         .padding(.top, continuation ? 0 : 7)
         .padding(.bottom, 7)
         .frame(minHeight: continuation ? 34 : 42)
@@ -1024,6 +1034,8 @@ private struct DouyinAudioGroup: View {
                         .frame(width: 16)
                 }
                 .buttonStyle(MiniButtonStyle())
+                // The glyph, not its 26pt hit circle, sits on the same left axis as the row titles above.
+                .padding(.leading, -5)
                 .disabled(!viewModel.volumeAdjustable)
                 .help(viewModel.muted ? "取消静音" : "静音")
 
@@ -1040,7 +1052,6 @@ private struct DouyinAudioGroup: View {
                     onEnd: viewModel.endVolumeDrag
                 )
             }
-            .opacity(viewModel.volumeAdjustable ? 1 : 0.45)
             .help(viewModel.volumeAdjustable ? "" : "当前输出不支持系统音量，请用手机或抖音应用内调节")
         }
     }
@@ -1136,13 +1147,11 @@ private struct SleepGroup: View {
     }
 }
 
-/// Two-step key: the first click arms it for 3 seconds and a fuse burns down along its bottom edge.
+/// Two-step key: the first click arms it for 3 seconds, and a darker tone fills the key from the left as the window closes.
 private struct ConfirmKey: View {
     let armed: Bool
     let action: () -> Void
-    @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var fuse: CGFloat = 1
 
     var body: some View {
         Button(action: action) {
@@ -1154,29 +1163,34 @@ private struct ConfirmKey: View {
         }
         .buttonStyle(PillButtonStyle(kind: armed ? .primary : .quiet))
         .overlay {
-            ZStack(alignment: .bottom) {
-                Color.clear
-                Rectangle()
-                    .fill(palette.inverse.opacity(0.7))
-                    .frame(height: 2)
-                    .scaleEffect(x: fuse, y: 1, anchor: .leading)
-                    .opacity(armed ? 1 : 0)
+            if armed && !reduceMotion {
+                ConfirmCountdownFill()
+                    .clipShape(Capsule(style: .continuous))
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
-            .clipShape(Capsule(style: .continuous))
-            .allowsHitTesting(false)
         }
         .animation(Motion.standard(reduceMotion), value: armed)
-        .onChange(of: armed) { _, isArmed in
-            guard isArmed else { return }
-            if reduceMotion {
-                fuse = 0.5
-                return
+    }
+}
+
+/// A fresh instance per arming, so every countdown starts empty instead of continuing from the last one's end state.
+private struct ConfirmCountdownFill: View {
+    /// Mirrors the 3-second window `MainWindowViewModel.triggerSleepNow` keeps the key armed for.
+    private static let window: TimeInterval = 3
+
+    @Environment(\.palette) private var palette
+    @ViewState private var elapsed: CGFloat = 0
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.inverse.opacity(0.14))
+            .scaleEffect(x: elapsed, y: 1, anchor: .leading)
+            .onAppear {
+                withAnimation(.linear(duration: Self.window)) {
+                    elapsed = 1
+                }
             }
-            fuse = 1
-            withAnimation(.linear(duration: 3)) {
-                fuse = 0
-            }
-        }
     }
 }
 
@@ -1339,7 +1353,7 @@ private struct LiquidSlider: View {
             Rectangle().fill(palette.switchOffTrack)
             Rectangle()
                 .fill(palette.ink)
-                .opacity(dimmed ? 0.3 : 1)
+                .opacity(dimmed || !enabled ? 0.3 : 1)
                 .scaleEffect(x: fraction(of: value), y: 1, anchor: .leading)
                 .animation(dragging ? nil : Motion.standard(reduceMotion), value: value)
         }
@@ -1534,9 +1548,10 @@ private struct WindowFooter: View {
             updateControl
         }
         .font(.system(size: 11.5).monospacedDigit())
-        .foregroundStyle(palette.ink3)
+        .foregroundStyle(palette.ink2)
         .glassHalo()
-        .padding(.horizontal, 20)
+        .padding(.leading, MainWindowLayout.glassTextLeading)
+        .padding(.trailing, MainWindowLayout.glassTextTrailing)
         .padding(.top, 10)
         .padding(.bottom, 14)
     }
@@ -1560,6 +1575,9 @@ private struct WindowFooter: View {
 // MARK: - Pairing Sheet
 
 private struct PairingSheet: View {
+    /// The sheet is taller than its content; extra bottom room lifts the code to the optical centre, above the geometric one.
+    private static let opticalLift: CGFloat = 24
+
     @ObservedObject var viewModel: MainWindowViewModel
     @Environment(\.palette) private var palette
     @Environment(\.displayScale) private var displayScale
@@ -1609,7 +1627,7 @@ private struct PairingSheet: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 12)
-        .padding(.bottom, 18)
+        .padding(.bottom, 18 + Self.opticalLift)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.sheet)
         .contentShape(Rectangle())
@@ -1760,6 +1778,7 @@ private struct MiniButtonStyle: ButtonStyle {
                 .frame(width: size, height: size)
                 .background(Circle().fill(hovering && isEnabled ? palette.fillHover : (resting ?? Color.clear)))
                 .contentShape(Circle())
+                .opacity(isEnabled ? 1 : 0.4)
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
                 .animation(Motion.press(reduceMotion), value: configuration.isPressed)
                 .onHover { hovering = $0 }
@@ -1890,40 +1909,52 @@ private struct MonoSwitchStyle: ToggleStyle {
 
 /// Fixed states rendered by `--render-preview` so the window can be reviewed without opening it.
 enum MainWindowPreviewScene: CaseIterable {
-    case dark15, dark50, dark95, light15, light50, light95
-    case disconnected, sleepArmed, pairing, pairingLight, updateAvailable, feedError
+    case dark15, dark25, dark50, dark95, light15, light50, light80, light95
+    case disconnected, sleepArmed, pairing, pairingLight, updateAvailable, updateDownloading, updateFailed, feedError
 
     var fileName: String {
         switch self {
         case .dark15: return "mac-dark-15.png"
+        case .dark25: return "mac-dark-25.png"
         case .dark50: return "mac-dark-50.png"
         case .dark95: return "mac-dark-95.png"
         case .light15: return "mac-light-15.png"
         case .light50: return "mac-light-50.png"
+        case .light80: return "mac-light-80.png"
         case .light95: return "mac-light-95.png"
         case .disconnected: return "mac-light-disconnected.png"
         case .sleepArmed: return "mac-dark-sleep-armed.png"
         case .pairing: return "mac-dark-pairing.png"
         case .pairingLight: return "mac-light-pairing.png"
         case .updateAvailable: return "mac-dark-update.png"
+        case .updateDownloading: return "mac-dark-update-downloading.png"
+        case .updateFailed: return "mac-light-update-failed.png"
         case .feedError: return "mac-light-feed-error.png"
         }
     }
 
     var colorScheme: ColorScheme {
         switch self {
-        case .dark15, .dark50, .dark95, .sleepArmed, .pairing, .updateAvailable: return .dark
-        case .light15, .light50, .light95, .disconnected, .pairingLight, .feedError: return .light
+        case .dark15, .dark25, .dark50, .dark95, .sleepArmed, .pairing, .updateAvailable, .updateDownloading: return .dark
+        case .light15, .light50, .light80, .light95, .disconnected, .pairingLight, .updateFailed, .feedError: return .light
         }
     }
 
     var glassOpacity: Int {
         switch self {
         case .dark15, .light15, .disconnected: return 15
+        case .dark25: return 25
+        case .light80: return 80
         case .dark95, .light95: return 95
-        case .dark50, .light50, .sleepArmed, .pairing, .pairingLight, .updateAvailable, .feedError: return 50
+        case .dark50, .light50, .sleepArmed, .pairing, .pairingLight, .updateAvailable, .updateDownloading, .updateFailed, .feedError: return 50
         }
     }
+
+    private static let previewRelease = ReleaseUpdateInfo(
+        version: "1.3.1",
+        downloadURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/download/v1.3.1/CouchSwipe-macOS-arm64.zip")!,
+        htmlURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/tag/v1.3.1")!
+    )
 
     func configure(_ viewModel: MainWindowViewModel) {
         viewModel.setServerState(running: true, port: AppConfig.defaultPort, error: nil)
@@ -1941,7 +1972,7 @@ enum MainWindowPreviewScene: CaseIterable {
         viewModel.previewGlassOpacity(glassOpacity)
 
         switch self {
-        case .dark15, .dark50, .dark95, .light15, .light50, .light95:
+        case .dark15, .dark25, .dark50, .dark95, .light15, .light50, .light80, .light95:
             break
         case .disconnected:
             viewModel.douyinFeedState = .notRunning
@@ -1960,11 +1991,13 @@ enum MainWindowPreviewScene: CaseIterable {
             viewModel.pairingVisible = true
             viewModel.phoneConnected = self == .pairing
         case .updateAvailable:
-            viewModel.updateState = .available(ReleaseUpdateInfo(
-                version: "1.3.1",
-                downloadURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/download/v1.3.1/CouchSwipe-macOS-arm64.zip")!,
-                htmlURL: URL(string: "https://github.com/MeloMei/CouchSwipe/releases/tag/v1.3.1")!
-            ))
+            viewModel.updateState = .available(Self.previewRelease)
+            viewModel.receipt = nil
+        case .updateDownloading:
+            viewModel.updateState = .downloading(0.42)
+            viewModel.receipt = nil
+        case .updateFailed:
+            viewModel.updateState = .installFailed(Self.previewRelease, "更新失败：校验未通过")
             viewModel.receipt = nil
         case .feedError:
             viewModel.douyinFeedState = .other
