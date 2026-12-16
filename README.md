@@ -5,25 +5,36 @@
   <p><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
-**CouchSwipe** (`躺刷`) turns your phone into a clean, responsive touchpad remote for the macOS Douyin desktop app—built for external monitors and relaxed bedside viewing.
+<p align="center">
+  <img src="docs/screenshots/remote.png" width="30%" alt="Touchpad with the series capsule" />
+  <img src="docs/screenshots/comments.png" width="30%" alt="Big-type comment reader" />
+  <img src="docs/screenshots/finish-up.png" width="30%" alt="Finish up: sleep timer and slide to turn off the display" />
+</p>
+
+**CouchSwipe** (`躺刷`) turns your phone into a touchpad remote for the macOS Douyin desktop app—built for external monitors and relaxed bedside viewing.
 
 ## Highlights
 
-- **Zero-dependency native macOS app** — Written in pure Swift using system frameworks (`AppKit`, `SwiftUI`, `Network`, `CoreGraphics`, `CoreAudio`) and compiled directly with `swiftc`. Closing the window (`⌘W`) keeps the remote server running quietly in the background; clicking the Dock icon or pressing `⌘0` brings it back, and `⌘Q` quits cleanly.
-- **Clean touchpad, dark or light** — Follows the phone's appearance (switchable from the top bar) and keeps the pad itself empty: a first-run hint fades out after a few seconds, and `?` brings the gesture list back. Supports vertical swipe to switch videos, tap to pause/play, double-tap to like, press-and-hold for 2.0× speed (with a 60-second safety watchdog on Mac so keys never get stuck), and horizontal swipe to seek.
-- **Right-edge volume rail with HDMI fallback** — Drag along the outermost 11% of the touchpad to adjust Mac system volume continuously. When audio is routed through an HDMI / DisplayPort monitor where macOS disables system volume control, the rail switches to steps and falls back to Douyin's in-app volume shortcuts (`Shift` + `=` / `-`). The Mac window has its own volume slider and mute button.
-- **Dedicated comment-drawer scrolling** — Tap the **Comment** button to toggle Douyin's right-side comment drawer (`X`) and switch the touchpad into comment scroll mode. Dragging moves the pointer over the comment pane and sends smooth pixel scroll events with momentum—no accidental video skips.
-- **Bedtime sleep timer & instant screen off** — Pick 15 / 30 / 60 minutes or any custom length (a 1–120 min dial on the phone, a 1–180 min field on the Mac); the last custom length is remembered on both. The countdown shows on the Mac Dock badge. Or double-tap **Sleep Now**. Before calling `pmset displaysleepnow`, CouchSwipe quits Douyin (or pauses and mutes it) so audio never keeps playing in the background—even if `caffeinate` is active.
-- **Zero-install Web remote + optional native Android app**:
-  - **Web / PWA**: Scan the QR code from any iOS or Android browser. Single self-contained HTML file with no external CDNs, Wake Lock support, and haptic feedback.
-  - **Native Android client**: Pure Java + Android SDK with bundled UI, mDNS (`_http._tcp`) auto-discovery of your Mac on LAN (survives router IP changes without re-scanning), native `FLAG_KEEP_SCREEN_ON`, and native haptics.
-- **Private LAN-only pairing** — Listens locally on port `17890` with a 128-bit random token (`SecRandomCopyBytes`, constant-time verification). Stored locally after first scan and resettable anytime from the Mac window.
+- **Zero-dependency native macOS app** — Pure Swift on system frameworks (`AppKit`, `SwiftUI`, `Network`, `CoreGraphics`, `CoreAudio`), compiled directly with `swiftc`. Closing the window (`⌘W`) keeps the remote server running in the background. It can launch Douyin and moves its window to the external display when one is connected.
+- **A touchpad that follows your finger** — Swipe vertically to switch videos, tap to pause/play, double-tap to like, press and hold for 2.0× speed (with a 60-second watchdog on the Mac so keys never get stuck), swipe horizontally to seek. Haptics fire the moment your finger lands; the direction is read after 14px, so a diagonal upward swipe still switches videos, and swipes that start on the dock or the series capsule work too.
+- **Volume in sync with the Mac** — The outermost 11% of the touchpad is a volume rail that reads and writes system volume through CoreAudio; changing volume on the Mac (keys or Control Center) shows up on the phone right away. When audio goes through an HDMI / DisplayPort monitor that macOS can't adjust, the rail switches to steps and sends Douyin's in-app volume shortcuts. The Android app can also drive Mac volume with the phone's hardware volume keys.
+- **Big-type comment reader** — Read the current video's comments and replies on the phone at an adjustable size. Photos in comments open full screen with pinch zoom, double-tap zoom and drag to dismiss.
+- **Series: next episode in one tap** — When a video belongs to a series (`合集`), a capsule appears above the dock: tap **下一集** for the next episode, or the series name for a big-type episode list.
+- **Finish up (`收工`)** — Stop playback and turn off the display after 15 / 30 / 45 / 60 minutes, with the remaining minutes on the Mac Dock badge. Or slide to turn off the display now, or quit Douyin only (tap twice within 3 seconds). CouchSwipe quits Douyin (or pauses and mutes it) before calling `pmset displaysleepnow`, so nothing keeps playing and the display turns off even with `caffeinate` active.
+- **Live status** — The phone holds a status request open until something changes on the Mac, so Douyin going to the background, volume, finish-up settings and series titles update right away without constant polling.
+- **Zero-install Web remote + native Android app**:
+  - **Web / PWA**: Scan the QR code from any iOS or Android browser. A single self-contained HTML file with no external CDNs, Wake Lock and haptics. Dark by default, with a light theme in the top bar.
+  - **Native Android client**: Pure Java + Android SDK with the web UI bundled, mDNS (`_http._tcp`) discovery of your Mac (survives router IP changes), and a system Back on the main screen that asks for a second Back before leaving.
+- **Private LAN-only pairing** — Listens on port `17890` with a 128-bit random token (`SecRandomCopyBytes`, constant-time comparison), resettable anytime from the Mac window. Nothing goes through a cloud server.
+- **Signed releases and in-app updates** — Releases are signed with a fixed certificate, so the Accessibility grant survives upgrades. Both the Mac and Android apps can update themselves; the Mac app only accepts updates signed by the same certificate.
 
 ## Quick Start
 
-### 1. Build & install the Mac app
+### 1. Install the Mac app
 
-Make sure Xcode Command Line Tools (`xcode-select --install`) and [Douyin Desktop for macOS](https://www.douyin.com/) (`/Applications/抖音.app`) are installed, then clone and build:
+**Download a release (recommended)**: Get `CouchSwipe-macOS-arm64.zip` from [Releases](https://github.com/MeloMei/CouchSwipe/releases/latest), unzip it, and drag **躺刷** into `~/Applications` or `/Applications`. The app is signed with a self-signed certificate and not notarized by Apple, so macOS blocks the first launch: click **Open Anyway** at the bottom of **System Settings → Privacy & Security**. You won't be asked again.
+
+**Build from source**: With Xcode Command Line Tools installed (`xcode-select --install`):
 
 ```bash
 git clone https://github.com/MeloMei/CouchSwipe.git
@@ -31,98 +42,124 @@ cd CouchSwipe
 ./install.sh --launch
 ```
 
-This compiles, bundles, and ad-hoc signs the app to `~/Applications/躺刷.app` (omit `--launch` to install without opening).
+This compiles, bundles and signs the app to `~/Applications/躺刷.app` (omit `--launch` to install without opening). It signs ad-hoc by default; see [Code signing](#code-signing) to keep the Accessibility grant across rebuilds.
+
+Either way, [Douyin Desktop for macOS](https://www.douyin.com/) must be installed at `/Applications/抖音.app`.
 
 ### 2. Grant Accessibility permission
 
-On first launch:
-
-1. Click **前往授权** (Grant Permission) in the top status card and enable **躺刷** under **System Settings → Privacy & Security → Accessibility**.
-2. Return to the app and click **重新检测** (Recheck) to confirm the status turns green.
-3. If macOS prompts for **Local Network** permission on first phone connection, click **Allow**.
+On first launch, click **前往授权** (Grant Permission) in the status card and enable **躺刷** under **System Settings → Privacy & Security → Accessibility**. The window switches to **已授权** (Granted) on its own. If macOS asks for **Local Network** access when the phone first connects, click **Allow**.
 
 ### 3. Connect your phone
 
-Keep your phone and Mac on the same Wi-Fi network:
+Keep the phone and Mac on the same Wi-Fi network:
 
-- **Option A: Mobile browser QR scan (zero install, recommended)**
-  Click **配对** (Pair) in the top-right corner of the Mac window and scan the QR code with your phone camera or browser. On iOS Safari or Android Chrome, use **Add to Home Screen** for a full-screen launcher icon.
+- **Option A: Browser QR scan (zero install)**
+  Click **扫码连接** (Scan to connect) in the Mac window and scan the QR code with the phone camera or browser. On iOS Safari or Android Chrome, use **Add to Home Screen** for a full-screen launcher.
 
-- **Option B: Native Android app (optional)**
-  With JDK 17+, `zip`, and Android SDK (`platforms;android-34` and `build-tools;35.0.0`):
+- **Option B: Android app**
+  Download `CouchSwipe.apk` from [Releases](https://github.com/MeloMei/CouchSwipe/releases/latest). It finds your Mac on the LAN; scan or paste the pairing link once and it connects directly from then on.
+
+  To build it yourself you need JDK 17+, `zip` and the Android SDK (`platforms;android-34` and `build-tools;35.0.0`):
   ```bash
   export ANDROID_HOME="$HOME/Library/Android/sdk"
   ./android/build_local.sh
   ```
-  Or build without a local Android SDK using `google-colab-cli` (run `colab usage` once to sign in):
+  Or build in a cloud sandbox with `google-colab-cli` (run `colab usage` once to sign in):
   ```bash
   ./android/build_via_colab.sh
   ```
-  The APK is output to `android/build/CouchSwipe.apk`. Once installed, it automatically discovers your Mac via mDNS; paste the pairing link or token once in **More → Re-pair** to bind permanently.
+  The APK is written to `android/build/CouchSwipe.apk`.
 
 ## Gestures & Controls
 
-### Touchpad Gestures
+### Touchpad
 
 | Zone / Mode | Gesture | Action | Mac Event |
 | :--- | :--- | :--- | :--- |
-| Touchpad (Video mode) | Swipe up | Next video | `↓` |
-| Touchpad (Video mode) | Swipe down | Previous video | `↑` |
-| Touchpad | Tap | Play / Pause | `Space` |
+| Touchpad (video mode) | Swipe up | Next video | `↓` |
+| Touchpad (video mode) | Swipe down | Previous video | `↑` |
+| Dock / series capsule | Press and swipe up / down | Same as the touchpad; without moving it's a normal tap | `↓` / `↑` |
+| Touchpad | Tap | Play / pause | `Space` |
 | Touchpad | Double-tap | Like | `Z` |
-| Touchpad | Press & hold | 2.0× speed while held | Hold / release `→` (60s auto-release watchdog) |
+| Touchpad | Press & hold | 2.0× speed while held | Hold / release `→` (60s auto-release) |
 | Touchpad | Swipe left / right | Seek backward / forward | `←` / `→` |
-| Right edge (outer 11%) | Drag up / down | Adjust volume | System volume `0–100`, or `Shift` + `=` / `-` on HDMI |
-| Touchpad (Comment mode) | Drag up / down | Scroll comments (with momentum) | Moves cursor to right comment drawer + pixel scroll |
+| Right edge (outer 11%) | Drag up / down | Adjust volume | CoreAudio system volume `0–100`, or `Shift` + `=` / `-` on HDMI |
+| Touchpad (comment scroll mode, fallback when the reader can't load comments) | Drag up / down | Scroll Douyin's comment pane on the big screen (with momentum) | Moves the cursor to the comment drawer + pixel scroll |
 
-### Quick Dock & Menus
+### Buttons & Sheets
 
 | Location | Control | Action | Shortcut / System Action |
 | :--- | :--- | :--- | :--- |
-| Dock | Like (`点赞`) | Like current video | `Z` |
-| Dock | Comment (`评论`) | Toggle comment drawer & comment scroll mode | `X` |
-| Dock | Favorite (`收藏`) | Bookmark current video | `C` |
-| Dock | Mute (`静音`) | Toggle system audio mute | `osascript` output mute |
-| Top bar | Moon (`睡前休眠`) | Preset or dialled 1–180 min timer, quit-on-sleep toggle, double-tap instant sleep | Quit (or pause + mute) Douyin → `pmset displaysleepnow` |
-| More sheet | Clean / Fullscreen / Web Fullscreen | Toggle clean-screen, fullscreen or web-fullscreen mode | `J` / `H` / `Y` |
-| More sheet | Launch (`打开抖音`) | Open or focus Douyin and move it to the external display | Open `/Applications/抖音.app` + AX move |
-| More sheet | Re-pair / Refresh | Update token or re-trigger mDNS discovery | Frontend & Android NSD |
+| Dock | Like (`点赞`) | Like the current video | `Z` |
+| Dock | Comment (`评论`) | Open the comment reader on the phone | Opens and reads Douyin's comment pane |
+| Dock | Favorite (`收藏`) | Bookmark the current video | `C` |
+| Dock | Mute (`静音`) | Toggle system mute | CoreAudio output mute |
+| Dock | Fullscreen (`全屏`) | Toggle Douyin fullscreen | `H` |
+| Top bar | Sun / Moon | Switch dark / light | — |
+| Top bar | Power | Finish up: sleep timer, display off now, quit Douyin only | Quit (or pause + mute) Douyin → `pmset displaysleepnow` |
+| Series capsule | Series name / 下一集 | Episode list / next episode | Drives Douyin's series sidebar |
+| More sheet | Clean screen / Web fullscreen | Toggle Douyin clean-screen or web-fullscreen | `J` / `Y` |
+| More sheet | Refresh / Re-pair | Re-check the connection or change the pairing token | Frontend state & mDNS rescan |
+| More sheet | Volume keys control Mac (Android) | Use the phone's volume keys for Mac volume | CoreAudio system volume |
+| More sheet | Glass opacity / Check for updates | Tune the glass material; check for and install updates | — |
 
-> **Mac tips**: Press `⌘W` to hide the window while keeping the remote active, `⌘0` (or click the Dock icon) to show it again, and `⌘Q` to quit. From Terminal, run `~/Applications/躺刷.app/Contents/MacOS/CouchSwipe --check` for diagnostics , `--smoke-test` for a local HTTP/auth self-test, or `--render-preview <dir>` to write offscreen PNGs of the main window.
+> **Mac tips**: `⌘W` hides the window while the remote keeps running, `⌘0` (or the Dock icon) brings it back, `⌘Q` quits. From Terminal, `~/Applications/躺刷.app/Contents/MacOS/CouchSwipe --check` prints diagnostics, `--smoke-test` runs a local self-test, and `--render-preview <dir>` writes offscreen PNGs of the main window.
+
+## Code signing
+
+macOS ties the Accessibility grant to the code signature. An ad-hoc signature changes with every build, so a rebuild needs a fresh grant. With a fixed certificate the grant is keyed to "bundle id + certificate" and survives upgrades, and the in-app updater checks that a new build carries the same certificate.
+
+To sign your own builds the same way, create a self-signed identity in a dedicated keychain (the login keychain is never touched):
+
+```bash
+COUCHSWIPE_IDENTITY_PASSPHRASE_FILE=<passphrase file> \
+  scripts/create_codesign_identity.sh <keychain file> <backup.p12>
+security unlock-keychain <keychain file>   # once per login / after reboot
+COUCHSWIPE_CODESIGN_IDENTITY=<certificate SHA-1> COUCHSWIPE_CODESIGN_KEYCHAIN=<keychain file> ./install.sh
+```
 
 ## Project Layout
 
 ```text
 CouchSwipe/
-├── Assets/          # App icons (AppIcon.png / AppIcon.icns)
-├── Sources/         # Native macOS app (SwiftUI window, HTTP server, input/audio/sleep controller)
-├── web/             # Single-file mobile touchpad UI (index.html, manifest.webmanifest, icon.svg)
+├── Assets/          # App icons
+├── Sources/         # Native macOS app (SwiftUI window, HTTP server, input/audio control, finish up, updater)
+├── web/             # Single-file phone touchpad (index.html, manifest.webmanifest, icon.svg)
 ├── android/         # Native Android client & Gradle-free build scripts
-├── install.sh       # One-command macOS compile, bundle & ad-hoc sign script
-├── README.md        # English documentation
-├── README.zh-CN.md  # Simplified Chinese documentation
-└── LICENSE          # MIT License
+├── ios/             # Native iOS client (SwiftUI)
+├── scripts/         # Mac packaging, signing identity setup
+├── tools/preview/   # Web UI preview: stand-in Mac service + headless Pixel screenshots
+├── docs/            # README screenshots
+├── install.sh       # One-command macOS compile, bundle & sign
+└── VERSION          # Single source of the app version
 ```
+
+## Development
+
+- **Preview the web UI**: `node tools/preview/scenes.mjs --theme both --out <dir>` captures every main phone state at Pixel 9 size without a phone or a Mac. See [tools/preview/README.md](tools/preview/README.md).
+- **CI**: Pushes to `main` and pull requests build the Mac app (with its self-test) and the Android app on GitHub Actions, depending on what changed.
+- **Releases**: Bump `VERSION` and push a `v<version>` tag. The workflow builds and signs the Mac zip and the APK and creates a draft release; write the notes and publish it by hand.
 
 ## Requirements
 
-- **macOS**: Apple Silicon (`arm64`), macOS 14.0 (Sonoma) or later, Xcode Command Line Tools, [Douyin Desktop](https://www.douyin.com/) at `/Applications/抖音.app`.
-- **Phone**: Any modern iOS or Android browser; optional Android client requires Android 8.0 (API 26) or later.
+- **macOS**: Apple Silicon (`arm64`), macOS 14.0 (Sonoma) or later; [Douyin Desktop](https://www.douyin.com/), verified with 8.8.1. The comment reader and series detection depend on Douyin's UI structure and may break on other versions. Building from source needs Xcode Command Line Tools.
+- **Phone**: Any modern iOS or Android browser; the Android app needs Android 8.0 (API 26) or later.
 
 ## FAQ
 
-**1. Accessibility shows "Not Granted" after running `./install.sh` again, even though the toggle is on?**
-`install.sh` uses ad-hoc local signing (`codesign --sign -`), so rebuilding changes the binary hash. In **System Settings → Privacy & Security → Accessibility**, toggle **躺刷** off and back on (or remove and re-add `~/Applications/躺刷.app`), then click **重新检测**.
+**1. Accessibility shows "not granted" after an upgrade or rebuild, even though the toggle is on?**
+The old entry doesn't match the new signature. In **System Settings → Privacy & Security → Accessibility**, toggle **躺刷** off and back on (or remove and re-add it); the window switches back to granted on its own. Releases use a fixed certificate from 1.5.0 on, so upgrading from 1.4.0 or earlier needs this once and later upgrades don't. Ad-hoc source builds need it after every rebuild—use [Code signing](#code-signing) to avoid that.
 
 **2. My phone and Mac are on the same Wi-Fi, why won't the remote connect?**
-- **Proxy / VPN routing**: If your phone runs Clash, Surge, Shadowrocket, or Stash (especially TUN mode), make sure private LAN ranges (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`) and `*.local` are routed `DIRECT` so local traffic stays on your router and consumes zero proxy/ISP data.
-- **Router / macOS permissions**: Ensure AP isolation is disabled on your Wi-Fi router, and allow **躺刷** under **System Settings → Privacy & Security → Local Network**.
+- **Proxy / VPN routing**: If the phone runs Clash, Surge, Shadowrocket or Stash (especially in TUN mode), route private LAN ranges (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`) and `*.local` as `DIRECT` so local traffic stays on your router.
+- **Router / macOS permissions**: Make sure AP isolation is off on the router, and allow **躺刷** under **System Settings → Privacy & Security → Local Network**.
 
-**3. Why does HDMI / DisplayPort audio switch to step mode instead of exact volume percentage?**
-macOS disables system-level digital volume control for most HDMI / DisplayPort outputs. CouchSwipe detects this automatically and sends Douyin's in-app volume shortcuts (`Shift` + `=` / `-`) instead.
+**3. Why does volume move in steps and mute not work on HDMI / DisplayPort audio?**
+macOS offers no system volume control for most HDMI / DisplayPort outputs. CouchSwipe detects this and sends Douyin's in-app volume shortcuts (`Shift` + `=` / `-`) instead.
 
 **4. Where is configuration stored?**
-In `~/Library/Application Support/CouchSwipe/config.json` (mode `0600`), defaulting to port `17890`. Edit `port` (`1024–65535`) and restart the app to change ports, or click **重置配对码** in the Mac window to revoke old tokens.
+In `~/Library/Application Support/CouchSwipe/config.json` (mode `0600`), port `17890` by default. Edit `port` (`1024–65535`) and restart the app to change it, or click **重置配对码** (Reset pairing code) in the Mac window to revoke old phones.
 
 ## License
 

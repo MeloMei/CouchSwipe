@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_DIR="$HOME/Applications/躺刷.app"
+# Overridable so packaging, CI and verification never touch the installed app.
+APP_DIR="${COUCHSWIPE_APP_DIR:-$HOME/Applications/躺刷.app}"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -13,25 +14,15 @@ PLIST_PATH="$CONTENTS_DIR/Info.plist"
 ICON_SRC="$SCRIPT_DIR/Assets/AppIcon.icns"
 ICON_DST="$RESOURCES_DIR/AppIcon.icns"
 
+# VERSION is the single source of truth for the app version.
 VERSION_FILE="$SCRIPT_DIR/VERSION"
-APP_VERSION="1.2.0"
-if [ -f "$VERSION_FILE" ]; then
-  RAW_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
-  if [ -n "$RAW_VERSION" ]; then
-    APP_VERSION="$RAW_VERSION"
-  fi
-fi
-
-CLEAN_VERSION="${APP_VERSION#[vV]}"
-CLEAN_VERSION="${CLEAN_VERSION%%[-+]*}"
-IFS='.' read -r VER_MAJOR VER_MINOR VER_PATCH _ <<< "$CLEAN_VERSION"
-VER_MAJOR="${VER_MAJOR:-1}"
-VER_MINOR="${VER_MINOR:-0}"
-VER_PATCH="${VER_PATCH:-0}"
-[[ "$VER_MAJOR" =~ ^[0-9]+$ ]] || VER_MAJOR=1
-[[ "$VER_MINOR" =~ ^[0-9]+$ ]] || VER_MINOR=0
-[[ "$VER_PATCH" =~ ^[0-9]+$ ]] || VER_PATCH=0
-BUNDLE_VERSION=$(( VER_MAJOR * 10000 + VER_MINOR * 100 + VER_PATCH ))
+[ -f "$VERSION_FILE" ] || { echo "缺少 VERSION 文件: $VERSION_FILE" >&2; exit 1; }
+APP_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+[[ "$APP_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || {
+  echo "VERSION 应为 x.y.z（当前: '$APP_VERSION'）" >&2
+  exit 1
+}
+BUNDLE_VERSION=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
 
 LAUNCH_AFTER_INSTALL=false
 for arg in "$@"; do
@@ -47,20 +38,6 @@ for arg in "$@"; do
 done
 
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-
-echo "正在编译 CouchSwipe (arm64)..."
-swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 \
-  -framework AppKit \
-  -framework SwiftUI \
-  -framework Network \
-  -framework CoreGraphics \
-  -framework CoreImage \
-  -framework ApplicationServices \
-  -framework CoreAudio \
-  -framework SystemConfiguration \
-  -framework Security \
-  "$SCRIPT_DIR"/Sources/*.swift \
-  -o "$BINARY_PATH"
 
 cat > "$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,6 +78,23 @@ cat > "$PLIST_PATH" <<EOF
 </plist>
 EOF
 
+# The plist is also linked into the binary so Bundle.main reports the same
+# version when it runs outside the .app (self-test, development).
+echo "正在编译 CouchSwipe (arm64)..."
+swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 \
+  -framework AppKit \
+  -framework SwiftUI \
+  -framework Network \
+  -framework CoreGraphics \
+  -framework CoreImage \
+  -framework ApplicationServices \
+  -framework CoreAudio \
+  -framework SystemConfiguration \
+  -framework Security \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PLIST_PATH" \
+  "$SCRIPT_DIR"/Sources/*.swift \
+  -o "$BINARY_PATH"
+
 rm -rf "$WEB_DST"
 mkdir -p "$WEB_DST"
 if [ -d "$WEB_SRC" ] && [ -n "$(ls -A "$WEB_SRC" 2>/dev/null || true)" ]; then
@@ -119,8 +113,17 @@ else
 fi
 
 echo "正在签名..."
-codesign --force --deep --sign - "$APP_DIR"
+# "-" is ad-hoc signing for source builders without a certificate. A real identity
+# (name or SHA-1) makes the designated requirement "bundle id + certificate", so the
+# Accessibility grant survives updates and the updater can pin the signer.
+# No --deep: the bundle has a single executable and plain resources, nothing nested to sign.
+codesign_args=(--force --sign "${COUCHSWIPE_CODESIGN_IDENTITY:--}")
+if [ -n "${COUCHSWIPE_CODESIGN_KEYCHAIN:-}" ]; then
+  codesign_args+=(--keychain "$COUCHSWIPE_CODESIGN_KEYCHAIN")
+fi
+codesign "${codesign_args[@]}" "$APP_DIR"
 codesign --verify --strict --verbose=2 "$APP_DIR"
+codesign --display --requirements - "$APP_DIR"
 
 # Refresh Finder/Dock icon metadata after the bundle changes.
 touch "$APP_DIR"

@@ -1,0 +1,16 @@
+name: Set up Android build toolchain
+description: JDK 17 and the SDK packages android/build_local.sh requires
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+    # Installing is a no-op when the runner image already ships these packages.
+    - name: Ensure Android SDK packages
+      shell: bash
+      run: |
+        set -euo pipefail
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;35.0.0"

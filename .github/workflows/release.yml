@@ -1,0 +1,154 @@
+name: Release
+
+"on":
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Builds the signed Mac zip and Android APK and attaches them to a DRAFT release
+# with an empty body. A person writes the notes and publishes it; publishing is
+# also what makes build-ios.yml attach the IPA.
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tag must match VERSION
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '[:space:]' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION 应为 x.y.z（当前: '$version'）"; exit 1; }
+          [[ "$TAG" == "v$version" ]] || { echo "::error::tag $TAG 与 VERSION 不一致，应为 v$version"; exit 1; }
+      # Never fall back to ad-hoc or unsigned artifacts: a missing secret fails the release.
+      - name: Signing secrets must exist
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          MAC_CODESIGN_P12_B64: ${{ secrets.MAC_CODESIGN_P12_B64 }}
+          MAC_CODESIGN_P12_PASS: ${{ secrets.MAC_CODESIGN_P12_PASS }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASS MAC_CODESIGN_P12_B64 MAC_CODESIGN_P12_PASS; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::缺少 secrets: ${missing[*]}"
+            exit 1
+          fi
+
+  mac:
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The runner context is not available in job-level env, so the path is set here for later steps.
+      - name: Name the signing keychain
+        run: echo "KEYCHAIN_PATH=$RUNNER_TEMP/couchswipe-signing.keychain-db" >> "$GITHUB_ENV"
+      - name: Import signing identity into a temporary keychain
+        env:
+          MAC_CODESIGN_P12_B64: ${{ secrets.MAC_CODESIGN_P12_B64 }}
+          MAC_CODESIGN_P12_PASS: ${{ secrets.MAC_CODESIGN_P12_PASS }}
+        run: |
+          set -euo pipefail
+          keychain_pass=$(uuidgen)
+          echo "::add-mask::$keychain_pass"
+          p12="$RUNNER_TEMP/signing.p12"
+          base64 --decode <<< "$MAC_CODESIGN_P12_B64" > "$p12"
+          security create-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
+          security import "$p12" -k "$KEYCHAIN_PATH" -P "$MAC_CODESIGN_P12_PASS" -T /usr/bin/codesign
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_pass" "$KEYCHAIN_PATH" > /dev/null
+          identities=$(security find-identity -p codesigning "$KEYCHAIN_PATH" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p')
+          [[ $(wc -l <<< "$identities") == 1 && -n "$identities" ]] || { echo "::error::p12 中应恰好包含一个代码签名身份"; exit 1; }
+          echo "COUCHSWIPE_CODESIGN_IDENTITY=$identities" >> "$GITHUB_ENV"
+          echo "COUCHSWIPE_CODESIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+      - name: Build, sign and package
+        env:
+          COUCHSWIPE_DIST_DIR: ${{ runner.temp }}/dist
+        run: scripts/package_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CouchSwipe-macOS-arm64.zip
+          path: ${{ runner.temp }}/dist/CouchSwipe-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" || true
+          rm -f "$RUNNER_TEMP/signing.p12"
+
+  android:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+      # sign_apk.sh requires the keystore to live in its own private directory outside the checkout.
+      - name: Restore keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          COUCHSWIPE_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          key_dir="$RUNNER_TEMP/couchswipe-keys"
+          mkdir -m 700 "$key_dir"
+          base64 --decode <<< "$ANDROID_KEYSTORE_B64" > "$key_dir/release.keystore"
+          chmod 600 "$key_dir/release.keystore"
+          # sign_apk.sh would silently create a fresh key if the file were unusable.
+          keytool -list -keystore "$key_dir/release.keystore" -storepass:env COUCHSWIPE_KEYSTORE_PASS -alias couchswipe
+          echo "COUCHSWIPE_KEYSTORE=$key_dir/release.keystore" >> "$GITHUB_ENV"
+      - name: Build and sign APK
+        env:
+          COUCHSWIPE_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: bash android/build_local.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CouchSwipe.apk
+          path: android/build/CouchSwipe.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Remove keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/couchswipe-keys"
+
+  draft-release:
+    needs: [mac, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l assets
+          [[ -f assets/CouchSwipe-macOS-arm64.zip && -f assets/CouchSwipe.apk ]]
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes "" \
+            assets/CouchSwipe-macOS-arm64.zip assets/CouchSwipe.apk

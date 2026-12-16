@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -61,7 +60,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_PORT = "port";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_CAMERA_ASKED = "camera_perm_asked";
-    // "system", "light" or "dark", mirrored from the page so launch paints the palette the page will use.
+    // "light" or "dark", mirrored from the page so launch paints the palette the page will use.
     private static final String KEY_THEME = "theme_pref";
     private static final String KEY_SCHEME = "scheme";
     private static final String KEY_VOLUME_KEYS = "volume_keys_enabled";
@@ -215,20 +214,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean systemIsDark() {
-        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return night == Configuration.UI_MODE_NIGHT_YES;
-    }
-
+    // Dark unless light was chosen, matching the page, which does not follow the system setting.
     private boolean resolveLaunchDark() {
-        String pref = prefs.getString(KEY_THEME, "system");
-        if ("dark".equals(pref)) {
-            return true;
-        }
-        if ("light".equals(pref)) {
-            return false;
-        }
-        return systemIsDark();
+        return !"light".equals(prefs.getString(KEY_THEME, "dark"));
     }
 
     /** Paints window, WebView and both system bars in the page palette, with bar icons that stay legible on it. */
@@ -258,15 +246,6 @@ public final class MainActivity extends Activity {
             int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             int flags = decor.getSystemUiVisibility();
             decor.setSystemUiVisibility(dark ? (flags & ~lightFlags) : (flags | lightFlags));
-        }
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        // uiMode is handled in place; follow the system only while the page has no explicit theme.
-        if ("system".equals(prefs.getString(KEY_THEME, "system"))) {
-            applySystemBarStyle(systemIsDark());
         }
     }
 
@@ -1160,7 +1139,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setThemePreference(String pref) {
-            if ("system".equals(pref) || "light".equals(pref) || "dark".equals(pref)) {
+            if ("light".equals(pref) || "dark".equals(pref)) {
                 prefs.edit().putString(KEY_THEME, pref).apply();
             }
         }

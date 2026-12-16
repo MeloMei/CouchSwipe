@@ -11,6 +11,12 @@ final class HttpServer {
     private var listener: NWListener?
     private(set) var boundPort: Int = 0
     private var isRunning = false
+    // Only touched on serverQueue, oldest first.
+    private var heldRequests: [HeldRequest] = []
+
+    /// Longest a status request may be held, and how many may be held at once.
+    static let maxHoldSeconds: TimeInterval = 25
+    static let maxHeldRequests = 8
 
     private static let maxBodyBytes = 65_536
     private static let maxHeaderBytes = 16_384
@@ -67,6 +73,9 @@ final class HttpServer {
             self?.handleConnection(connection)
         }
 
+        controller.onStatusRevisionAdvance = { [weak self] in
+            self?.serverQueue.async { self?.releaseAdvancedRequests() }
+        }
         self.listener = nwListener
         nwListener.start(queue: serverQueue)
 
@@ -82,10 +91,16 @@ final class HttpServer {
     }
 
     func stop() {
+        controller.onStatusRevisionAdvance = nil
         listener?.cancel()
         listener = nil
         isRunning = false
+        serverQueue.async { [self] in
+            for request in heldRequests { drop(request) }
+        }
     }
+
+    var heldRequestCount: Int { serverQueue.sync { heldRequests.count } }
 
     // MARK: - Connection Framing
 
@@ -282,6 +297,10 @@ final class HttpServer {
 
             switch (method, path) {
             case ("GET", "/api/status"):
+                if let hold = StatusHold(queryItems: urlComponents?.queryItems) {
+                    holdStatusRequest(hold, on: connection)
+                    return
+                }
                 let status = controller.statusDictionary(boundPort: boundPort)
                 sendJSON(status: 200, reason: "OK", object: status, on: connection)
 
@@ -304,11 +323,7 @@ final class HttpServer {
                 }
                 let outcome = controller.handleAction(payload: payload)
                 let panelAction = outcome.commentsSnapshot != nil || outcome.seriesSnapshot != nil
-                let status = controller.statusDictionary(
-                    boundPort: boundPort,
-                    pendingFeed: outcome.pendingFeed,
-                    preferCachedAudio: panelAction
-                )
+                let status = controller.statusDictionary(boundPort: boundPort, pendingFeed: outcome.pendingFeed)
                 var response: [String: Any] = [
                     "ok": outcome.ok,
                     "status": status
@@ -360,6 +375,95 @@ final class HttpServer {
         }
 
         serveStatic(path: path, headOnly: method == "HEAD", on: connection)
+    }
+
+    // MARK: - Held Status Requests (long polling)
+
+    /// `GET /api/status?wait=<s>&rev=<n>`: answer once the status revision passes `rev`, or after `wait`.
+    /// A request without both parameters is an ordinary one and answers at once.
+    struct StatusHold {
+        let afterRevision: UInt64
+        let wait: TimeInterval
+
+        init?(queryItems: [URLQueryItem]?) {
+            func value(_ name: String) -> String? { queryItems?.first { $0.name == name }?.value }
+            guard let rawWait = value("wait").flatMap(Double.init), rawWait.isFinite, rawWait > 0,
+                  let revision = value("rev").flatMap(UInt64.init) else { return nil }
+            afterRevision = revision
+            wait = min(rawWait, HttpServer.maxHoldSeconds)
+        }
+    }
+
+    private final class HeldRequest {
+        let connection: NWConnection
+        let afterRevision: UInt64
+        let timer: DispatchSourceTimer
+
+        init(connection: NWConnection, afterRevision: UInt64, timer: DispatchSourceTimer) {
+            self.connection = connection
+            self.afterRevision = afterRevision
+            self.timer = timer
+        }
+    }
+
+    /// A held request owns no thread: it is a connection, a timer and an entry in `heldRequests`.
+    /// Every way out (revision passed, timeout, peer gone, server stopped) goes through `finish`,
+    /// so each request is answered or dropped exactly once and the controller's count never leaks.
+    private func holdStatusRequest(_ hold: StatusHold, on connection: NWConnection) {
+        serverQueue.async { [self] in
+            // A half-dead socket must never lock a live phone out, so the oldest wait is answered to make room.
+            while heldRequests.count >= HttpServer.maxHeldRequests, let oldest = heldRequests.first { release(oldest) }
+
+            let timer = DispatchSource.makeTimerSource(queue: serverQueue)
+            timer.schedule(deadline: .now() + hold.wait)
+            let request = HeldRequest(connection: connection, afterRevision: hold.afterRevision, timer: timer)
+            timer.setEventHandler { [weak self, weak request] in
+                if let self, let request { self.release(request) }
+            }
+            heldRequests.append(request)
+            controller.beginHeldClientRequest()
+            connection.stateUpdateHandler = { [weak self, weak request] state in
+                switch state {
+                case .failed, .cancelled:
+                    if let self, let request { self.drop(request) }
+                default:
+                    break
+                }
+            }
+            // Nothing is read after the request, so a closed socket is only noticed by asking for one more byte.
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self, weak request] _, _, _, _ in
+                if let self, let request { self.serverQueue.async { self.drop(request) } }
+            }
+            timer.resume()
+            // Registered before the check, so a change landing in between is never missed.
+            if controller.currentStatusRevision > hold.afterRevision { release(request) }
+        }
+    }
+
+    private func releaseAdvancedRequests() {
+        let revision = controller.currentStatusRevision
+        for request in heldRequests where request.afterRevision < revision { release(request) }
+    }
+
+    private func finish(_ request: HeldRequest) -> Bool {
+        guard let index = heldRequests.firstIndex(where: { $0 === request }) else { return false }
+        heldRequests.remove(at: index)
+        request.timer.cancel()
+        controller.endHeldClientRequest()
+        return true
+    }
+
+    private func release(_ request: HeldRequest) {
+        guard finish(request) else { return }
+        requestQueue.async {
+            let status = self.controller.statusDictionary(boundPort: self.boundPort)
+            self.sendJSON(status: 200, reason: "OK", object: status, on: request.connection)
+        }
+    }
+
+    private func drop(_ request: HeldRequest) {
+        guard finish(request) else { return }
+        request.connection.cancel()
     }
 
     // MARK: - Action Receipts
