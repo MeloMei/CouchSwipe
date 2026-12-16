@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Security
 
 struct ReleaseUpdateInfo: Equatable { let version: String; let downloadURL: URL; let htmlURL: URL }
 
@@ -17,6 +18,36 @@ enum UpdateState: Equatable {
         case .available(let info), .installFailed(let info, _): return info
         default: return nil
         }
+    }
+}
+
+/// How the running app is signed, which decides what an update package must prove.
+enum RunningSignature: Equatable {
+    case adhoc
+    case signed(designatedRequirement: String)
+    case unreadable
+
+    static func classify(signatureFlags: UInt32?, designatedRequirement: String?) -> RunningSignature {
+        guard let signatureFlags else { return .unreadable }
+        if signatureFlags & SecCodeSignatureFlags.adhoc.rawValue != 0 { return .adhoc }
+        guard let designatedRequirement, !designatedRequirement.isEmpty else { return .unreadable }
+        return .signed(designatedRequirement: designatedRequirement)
+    }
+
+    static func ofRunningApp() -> RunningSignature {
+        var running: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCopyStaticCode(running, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let flags = (info as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 else { return .unreadable }
+        var requirement: SecRequirement?
+        var requirementText: CFString?
+        if SecCodeCopyDesignatedRequirement(staticCode, [], &requirement) == errSecSuccess, let requirement {
+            SecRequirementCopyString(requirement, [], &requirementText)
+        }
+        return classify(signatureFlags: flags, designatedRequirement: requirementText as String?)
     }
 }
 
@@ -103,6 +134,34 @@ final class UpdateManager: ObservableObject {
             isTrustedGitHubAssetURL($0) ? $0 : nil
         } ?? releasesPageURL
         return .available(ReleaseUpdateInfo(version: version, downloadURL: downloadURL, htmlURL: htmlURL))
+    }
+
+    typealias SignatureCheck = (_ app: URL, _ requirement: String?) -> Bool
+
+    /// Signature gate for a downloaded app. A build signed with a fixed identity only accepts packages
+    /// that satisfy its own designated requirement (same bundle ID, same certificate). An ad-hoc build's
+    /// requirement is a cdhash that no later version can satisfy, so it gets the integrity check only;
+    /// refusing there would permanently lock source builders out of updates.
+    static func validateUpdateSignature(of app: URL, running: RunningSignature,
+                                        check: SignatureCheck = checkStaticCodeSignature) -> NSError? {
+        switch running {
+        case .unreadable: return makeError("无法读取当前应用的签名，请打开发布页手动更新")
+        case .adhoc: return check(app, nil) ? nil : makeError("更新包代码签名校验失败")
+        case .signed(let requirement):
+            return check(app, requirement) ? nil : makeError("更新包签名校验未通过：签名者与当前应用不一致，或更新包已损坏")
+        }
+    }
+
+    static func checkStaticCodeSignature(of app: URL, requirementText: String?) -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        var requirement: SecRequirement?
+        if let requirementText {
+            guard SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess,
+                  requirement != nil else { return false }
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 
     static func verifyWritableAppBundle(bundleURL: URL = Bundle.main.bundleURL) -> Result<URL, NSError> {
@@ -281,8 +340,8 @@ final class UpdateManager: ObservableObject {
                   Self.matchesRelease(newVer, target: info.version, current: currentVersion) else {
                 throw Self.makeError("更新包版本校验失败")
             }
-            guard Self.runTool("/usr/bin/codesign", arguments: ["--verify", "--strict", "--deep", newAppURL.path], timeoutSec: 15) == 0 else {
-                throw Self.makeError("更新包代码签名校验失败")
+            if let signatureError = Self.validateUpdateSignature(of: newAppURL, running: RunningSignature.ofRunningApp()) {
+                throw signatureError
             }
             if case .failure(let writeErr) = Self.verifyWritableAppBundle(bundleURL: targetAppURL) { throw writeErr }
 

@@ -119,8 +119,17 @@ else
 fi
 
 echo "正在签名..."
-codesign --force --deep --sign - "$APP_DIR"
+# "-" is ad-hoc signing for source builders without a certificate. A real identity
+# (name or SHA-1) makes the designated requirement "bundle id + certificate", so the
+# Accessibility grant survives updates and the updater can pin the signer.
+# No --deep: the bundle has a single executable and plain resources, nothing nested to sign.
+codesign_args=(--force --sign "${COUCHSWIPE_CODESIGN_IDENTITY:--}")
+if [ -n "${COUCHSWIPE_CODESIGN_KEYCHAIN:-}" ]; then
+  codesign_args+=(--keychain "$COUCHSWIPE_CODESIGN_KEYCHAIN")
+fi
+codesign "${codesign_args[@]}" "$APP_DIR"
 codesign --verify --strict --verbose=2 "$APP_DIR"
+codesign --display --requirements - "$APP_DIR"
 
 # Refresh Finder/Dock icon metadata after the bundle changes.
 touch "$APP_DIR"
