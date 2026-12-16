@@ -66,8 +66,6 @@ final class MainWindowViewModel: ObservableObject {
     private var sleepNowResetWorkItem: DispatchWorkItem?
     private var receiptResetWorkItem: DispatchWorkItem?
     private var volumeDragging = false
-    // System audio applies asynchronously; keep the optimistic value until the controller has caught up.
-    private var audioSettleDeadline = Date.distantPast
     private var lastQRURL = ""
 
     init(
@@ -86,7 +84,7 @@ final class MainWindowViewModel: ObservableObject {
             self?.updateState = next
         }
         if loadsLiveState {
-            refreshSnapshot(refreshAudioInBackground: true)
+            refreshSnapshot()
         }
     }
 
@@ -150,7 +148,7 @@ final class MainWindowViewModel: ObservableObject {
     func startLivePolling() {
         updateManager.checkForUpdates(manual: false)
         guard pollTimer == nil else { return }
-        refreshSnapshot(refreshAudioInBackground: true)
+        refreshSnapshot()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.refreshSnapshot()
         }
@@ -163,9 +161,9 @@ final class MainWindowViewModel: ObservableObject {
         sleepNowResetWorkItem?.cancel()
     }
 
-    func refreshSnapshot(refreshAudioInBackground: Bool = false) {
+    func refreshSnapshot() {
         let now = Date()
-        let audio = controller.cachedAudioStateNonBlocking()
+        let audio = controller.currentAudioState()
 
         accessibilityTrusted = controller.isAccessibilityTrusted()
         let pid = controller.douyinRunningApp()?.processIdentifier
@@ -179,9 +177,9 @@ final class MainWindowViewModel: ObservableObject {
         localHost = controller.currentLocalHost()
         audioDevice = audio.audioDevice
         volumeAdjustable = audio.volumeAdjustable
-        if !volumeDragging && now >= audioSettleDeadline {
+        muted = audio.muted
+        if !volumeDragging {
             volume = audio.volume
-            muted = audio.muted
         }
         let sleep = controller.sleepTimerSnapshot()
         sleepRemainingSec = sleep.remainingSec
@@ -192,11 +190,6 @@ final class MainWindowViewModel: ObservableObject {
 
         updateRemoteActivity(now: now)
         updateQRCodeIfNeeded()
-
-        if !volumeDragging, now >= audioSettleDeadline,
-           refreshAudioInBackground || (pollTimer != nil && now.timeIntervalSince(audio.updatedAt) >= 3) {
-            controller.refreshAudioAsync()
-        }
     }
 
     private func updateRemoteActivity(now: Date) {
@@ -241,23 +234,19 @@ final class MainWindowViewModel: ObservableObject {
 
     func setVolume(_ percent: Int) {
         guard volumeAdjustable, percent != volume else { return }
-        volume = percent
-        if percent > 0 {
-            muted = false
-        }
         controller.setVolumeFromUI(percent: percent)
+        volume = percent
+        muted = controller.currentAudioState().muted
     }
 
     func endVolumeDrag() {
         volumeDragging = false
-        audioSettleDeadline = Date().addingTimeInterval(0.8)
     }
 
     func toggleMute() {
         guard volumeAdjustable else { return }
-        muted.toggle()
-        audioSettleDeadline = Date().addingTimeInterval(0.8)
         controller.toggleMuteFromUI()
+        muted = controller.currentAudioState().muted
     }
 
     // MARK: Pairing
@@ -310,12 +299,12 @@ final class MainWindowViewModel: ObservableObject {
 
     func startSleepTimer(minutes: Int) {
         controller.startSleepTimer(minutes: minutes)
-        refreshSnapshot(refreshAudioInBackground: false)
+        refreshSnapshot()
     }
 
     func cancelSleepTimer() {
         controller.cancelSleepTimer()
-        refreshSnapshot(refreshAudioInBackground: false)
+        refreshSnapshot()
     }
 
     /// Requires a second click within 3 seconds so a stray click never blanks the screen.
@@ -333,7 +322,7 @@ final class MainWindowViewModel: ObservableObject {
         confirmingSleepNow = false
         sleepNowResetWorkItem?.cancel()
         controller.triggerSleepNowFromUI()
-        refreshSnapshot(refreshAudioInBackground: false)
+        refreshSnapshot()
     }
 
     private func copyToPasteboard(_ text: String, feedback: PairingFeedback) {

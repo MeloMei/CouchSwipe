@@ -787,14 +787,16 @@ private func runSmokeTestMode() -> Never {
         try checkRecommendMediaCardDetection()
         try checkOTAUpdateEngine()
         try checkGlassOpacityConfig()
-        let muted = AudioState(volume: 100, muted: true, volumeAdjustable: true,
-                               audioDevice: "Test", audioDeviceID: 0, updatedAt: .distantPast)
-        for change in [AudioState.VolumeChange.step(6), .set(100)] {
-            let update = muted.applying(change)
-            try assertCondition(update.state.volume == 100 && !update.state.muted &&
-                                update.script == "set volume output volume 100 without output muted",
-                                "静音且音量已到顶时，加音量或设为 100% 应解除系统静音并同步状态")
+        let state = { (volume: Int, muted: Bool) in
+            AudioState(volume: volume, muted: muted, volumeAdjustable: true, audioDevice: "Test")
         }
+        for change in [AudioState.VolumeChange.step(6), .set(100)] {
+            let plan = state(100, true).applying(change)
+            try assertCondition(plan.level == 100 && plan.unmutes,
+                                "静音且音量已到顶时，加音量或设为 100% 应解除系统静音")
+        }
+        try assertCondition(!state(100, false).applying(.step(6)).unmutes && !state(40, true).applying(.set(0)).unmutes,
+                            "未静音或设为 0% 时不应改动静音状态")
         let port = try server.start(port: 0, timeoutSec: 5.0)
         defer {
             controller.cancelSleepTimer(notify: false)
@@ -1228,9 +1230,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             guard let self else { return }
             self.updateDockBadge()
             if self.isWindowVisible {
-                self.viewModel.refreshSnapshot(refreshAudioInBackground: false)
+                self.viewModel.refreshSnapshot()
             }
         }
+        controller.startAudioMonitoring()
 
         do {
             let bound = try server.start(port: configStore.port)
