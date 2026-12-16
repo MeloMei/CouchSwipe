@@ -310,14 +310,20 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 
 /* ── series: a two-part glass capsule that exists only while the video belongs to a 合集; the right edge stays free for volume ── */
 .sbar{position:absolute;left:14px;right:calc(11% + 6px);bottom:14px;z-index:3;height:52px;padding:0 4px;border-radius:26px;display:flex;align-items:center;overflow:hidden;--ra:172deg;
-  opacity:0;visibility:hidden;transform:translate3d(0,10px,0);transition:opacity .18s,transform .26s var(--ease),visibility 0s .26s}
-.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .2s .04s,transform .28s var(--ease),visibility 0s}
+  opacity:0;visibility:hidden;transform:translate3d(0,10px,0);transition:opacity .16s,transform .22s var(--ease),visibility .22s}
+.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .2s,transform .26s var(--ease),visibility 0s}
 #zone > .sbar.on{pointer-events:auto}
 .sbar > button{position:relative;z-index:3;height:44px;border-radius:22px;display:flex;align-items:center;transition:transform .14s var(--ease),color .15s}
 .sbar > button.press{transform:scale(.96)}
 .sb-open{flex:1;min-width:0;gap:9px;padding:0 10px 0 13px;font-size:15px;font-weight:500;text-align:left}
 .sb-open svg{font-size:19px;color:var(--i2)}
-#seriesName{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#seriesName{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:opacity .16s}
+/* A title that changes under a visible capsule leaves first and returns as the new one, so old and new text never overlap. */
+#seriesName.swap{opacity:0;transition-duration:.09s}
+/* The counter yields at once when the capsule arrives, but drops back into its place only after the capsule has mostly faded. */
+body:not(.has-series) .quiet{transition-delay:0s,.14s}
+/* While the capsule stands, a toast rides above it and the counter instead of covering the button that was just pressed. */
+body.has-series #toast{bottom:calc(var(--sa-b) + 26px + var(--dock-h) + 112px)}
 .sb-rule{position:relative;z-index:3;flex:none;width:.5px;height:22px;background:var(--fill2)}
 .sb-next{flex:none;gap:3px;padding:0 10px 0 15px;font-size:15px;font-weight:600;white-space:nowrap}
 .sb-next svg,.sb-next .spin{font-size:15px}
@@ -641,20 +647,26 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .sr-sub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #serScroll{padding:4px 12px 20px}
 #serList{display:flex;flex-direction:column;gap:4px}
-.ep{width:100%;display:flex;align-items:center;gap:14px;padding:10px;border-radius:20px;text-align:left;transition:transform .15s var(--ease),background-color .18s,box-shadow .18s}
+.ep{position:relative;isolation:isolate;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:20px;text-align:left;transition:transform .15s var(--ease)}
 .ep.press{transform:scale(.985)}
 .ep.enter{animation:rowIn .26s var(--ease) both}
-.ep.playing{background:var(--fillc);box-shadow:inset 0 0 0 1.5px var(--ink)}
-.ep-cover{position:relative;flex:none;width:118px;aspect-ratio:16/10;border-radius:12px;overflow:hidden;background:var(--fill2);display:grid;place-items:center;color:var(--mu);font:600 24px/1 var(--font)}
+/* The playing mark is two fixed layers that fade in place, so a row changes state without being rebuilt: a fill behind, a ring above. */
+.ep::before,.ep::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .18s}
+.ep::before{z-index:-1;background:var(--fillc)}
+.ep::after{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ep.busy::before,.ep.playing::before,.ep.playing::after{opacity:1}
+.ep.busy::after{opacity:.4}
+/* Cover radius is the card's 20 minus the 12 of padding, so the corners stay concentric. */
+.ep-cover{position:relative;flex:none;width:120px;aspect-ratio:16/10;border-radius:8px;overflow:hidden;background:var(--fill2);display:grid;place-items:center;color:var(--mu);font:600 24px/1 var(--font)}
 .ep-cover::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--ru);pointer-events:none}
 .ep-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
 .ep-cover.loaded img{opacity:1}
 .ep-main{flex:1;min-width:0}
-.ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.ep-meta{margin-top:6px;display:flex;align-items:center;gap:8px;min-height:22px;font-size:14px;line-height:1.2;color:var(--mu);white-space:nowrap}
+.ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
+.ep-meta{margin-top:8px;display:flex;align-items:center;gap:8px;min-height:22px;font-size:14px;line-height:1.2;color:var(--mu);white-space:nowrap}
 .ep-tag{flex:none;height:22px;padding:0 9px;border-radius:11px;background:var(--ink);color:var(--inv);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center}
 .ep.busy .ep-meta{color:var(--ink);font-weight:500}
-.ep-sk{display:flex;align-items:center;gap:14px;padding:10px}
+.ep-sk{display:flex;align-items:center;gap:12px;padding:12px}
 .ep-sk .ep-cover{background:var(--fillc)}
 .ep-sk .ep-cover::after{display:none}
 
@@ -3328,16 +3340,29 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     loading: false,
     loadingMore: false,
     selecting: '',       // key of the episode being switched to
+    landed: false,       // a pick has landed and the drawer is about to close; further picks would be dropped with it
     nexting: false,
     stalls: 0,
     exhausted: false,
     lastMoreAt: 0,
     footVisible: false,
     problem: null,       // { title, text } when nothing readable is on screen
-    revealed: false,     // the playing episode has been brought into view since the drawer opened
+    revealedKey: '',     // the playing episode the drawer last scrolled to
+    revealedTop: 0,      // scrollTop that scroll left behind; a different value later means the reader took over
+    touched: false,      // the reader has scrolled the list themselves since it opened
   };
 
+  // Hold before a capsule appears, counted from the last moment the video had none: a quick run of swipes then never flashes one per video.
+  const SERIES_BAR_DWELL_MS = 320;
+  const SERIES_TITLE_SWAP_MS = 90;
+  // After a pick lands the row shows its playing mark for a beat before the drawer lets go.
+  const SERIES_PICK_HOLD_MS = 420;
+  const bar = { shown: false, wanted: false, title: '', absentAt: -Infinity, hiddenAt: -Infinity, showTimer: 0, swapTimer: 0 };
+
   const episodeKey = (ep) => ep.id || `#${ep.index}`;
+  const seriesTotal = () => Number((series.totalText.match(/\d+/) || [])[0]) || 0;
+  // Nothing more to fetch once the Mac's own count has been reached, so the foot has nothing to say.
+  const seriesComplete = () => seriesTotal() > 0 && series.items.length >= seriesTotal();
   const seriesNote = (message) => drawerNote(els.serNote, els.serLive, message);
 
   function readEpisode(raw) {
@@ -3360,10 +3385,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
 
   function markPlaying(episodes, key) {
-    for (const ep of episodes) {
-      const playing = episodeKey(ep) === key;
-      if (ep.playing !== playing) { ep.playing = playing; ep.rev++; }
-    }
+    for (const ep of episodes) ep.playing = episodeKey(ep) === key;
   }
 
   // A later page adds episodes and refreshes known ones in place; a field the big screen left out this time keeps its last value.
@@ -3372,9 +3394,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     let added = 0;
     for (const ep of incoming) {
       const known = byKey.get(episodeKey(ep));
-      if (!known) { byKey.set(episodeKey(ep), { ...ep, rev: 0 }); added++; continue; }
+      if (!known) { byKey.set(episodeKey(ep), { ...ep }); added++; continue; }
       const next = { ...ep, title: ep.title || known.title, duration: ep.duration || known.duration, coverUrl: ep.coverUrl || known.coverUrl };
-      if (Object.keys(next).some((field) => next[field] !== known[field])) Object.assign(known, next, { rev: known.rev + 1 });
+      if (Object.keys(next).some((field) => next[field] !== known[field])) Object.assign(known, next);
     }
     const playing = incoming.find((ep) => ep.playing);
     if (playing) markPlaying(byKey.values(), episodeKey(playing));
@@ -3397,7 +3419,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     series.items = [];
     series.nodes.forEach((node) => node.el.remove());
     series.nodes.clear();
-    Object.assign(series, { stalls: 0, exhausted: false, problem: null });
+    Object.assign(series, { stalls: 0, exhausted: false, problem: null, revealedTop: 0 });
     els.serScroll.scrollTop = 0;
   }
 
@@ -3411,36 +3433,48 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   /* rendering */
 
-  function buildEpisode(ep, busy) {
+  // A row is built once per episode; playing and busy repaint it in place so the mark fades instead of the row being swapped.
+  function buildEpisode(ep) {
     const row = createEl('button', 'ep');
     row.type = 'button';
     row.dataset.cmd = 'series-select';
     row.dataset.key = episodeKey(ep);
-    row.classList.toggle('playing', ep.playing);
-    row.classList.toggle('busy', busy);
-    row.setAttribute('aria-busy', String(busy));
-    if (ep.playing) row.setAttribute('aria-current', 'true');
     // Without a cover the episode number stands in its place.
     const cover = createEl('span', 'ep-cover', ep.index ? String(ep.index) : '·');
     cover.setAttribute('aria-hidden', 'true');
     const main = createEl('span', 'ep-main');
     main.appendChild(createEl('span', 'ep-title', ep.title || (ep.index ? `第 ${ep.index} 集` : '未命名分集')));
-    const meta = createEl('span', 'ep-meta');
-    if (busy) {
-      meta.append(createEl('i', 'spin'), document.createTextNode('正在切换…'));
-    } else {
-      if (ep.playing) meta.appendChild(createEl('span', 'ep-tag', '播放中'));
-      const facts = [ep.index ? `第 ${ep.index} 集` : '', ep.duration].filter(Boolean).join(' · ');
-      if (facts) meta.appendChild(document.createTextNode(facts));
-    }
-    main.appendChild(meta);
+    main.appendChild(createEl('span', 'ep-meta'));
     row.append(attachPicture(cover, ep.coverUrl), main);
     return row;
   }
 
+  function paintEpisode(row, ep, busy) {
+    const face = `${ep.playing ? 'p' : ''}${busy ? 'b' : ''}`;
+    if (row.dataset.face === face) return;
+    row.dataset.face = face;
+    row.classList.toggle('playing', ep.playing);
+    row.classList.toggle('busy', busy);
+    row.setAttribute('aria-busy', String(busy));
+    if (ep.playing) row.setAttribute('aria-current', 'true');
+    else row.removeAttribute('aria-current');
+    const meta = row.querySelector('.ep-meta');
+    meta.replaceChildren();
+    if (busy) {
+      meta.append(createEl('i', 'spin'), document.createTextNode('正在切换…'));
+      return;
+    }
+    if (ep.playing) meta.appendChild(createEl('span', 'ep-tag', '播放中'));
+    const facts = [ep.index ? `第 ${ep.index} 集` : '', ep.duration].filter(Boolean).join(' · ');
+    if (facts) meta.appendChild(document.createTextNode(facts));
+  }
+
   function renderSeries(animateNew = false) {
     const hasItems = series.items.length > 0;
+    const listWasHidden = els.serList.hidden;
     const view = renderDrawerView(SERIES_VIEW, hasItems, series.loading);
+    if (listWasHidden && hasItems) restartFadeIn(els.serList);
+    els.serFoot.hidden = !hasItems || seriesComplete();
     if (view === 'problem') {
       const problem = series.problem || describeSeriesProblem({});
       els.serStateTitle.textContent = problem.title;
@@ -3451,20 +3485,32 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     els.serRefresh.classList.toggle('busy', series.loading);
     els.serList.setAttribute('aria-busy', String(series.loading || series.loadingMore));
     renderMoreButton(els.serMore, series.loadingMore, series.exhausted, SERIES_MORE_COPY);
-    reconcileRows(els.serList, series.nodes, series.items.map((ep) => {
-      const busy = series.selecting === episodeKey(ep);
-      return { key: episodeKey(ep), version: `${ep.rev}${busy ? '·busy' : ''}`, build: () => buildEpisode(ep, busy) };
-    }), animateNew);
+    reconcileRows(els.serList, series.nodes, series.items.map((ep) => ({
+      key: episodeKey(ep),
+      version: `${ep.index}|${ep.title}|${ep.duration}|${ep.coverUrl}`,
+      build: () => buildEpisode(ep),
+    })), animateNew);
+    for (const ep of series.items) paintEpisode(series.nodes.get(episodeKey(ep)).el, ep, series.selecting === episodeKey(ep));
   }
 
-  // Opening lands with the playing episode just under the header, so the next one is already in view.
+  // Opening lands with the episode before the playing one flush under the header: where you are, and what is next.
   function revealPlaying() {
-    if (series.revealed) return;
     const playing = series.items.find((ep) => ep.playing);
-    const node = playing && series.nodes.get(episodeKey(playing));
+    if (!playing || series.touched) return;
+    const key = episodeKey(playing);
+    if (series.revealedKey === key) return;
+    const node = series.nodes.get(key);
     if (!node) return;
-    series.revealed = true;
-    els.serScroll.scrollTop = Math.max(0, node.el.offsetTop - els.serScroll.clientHeight * 0.22);
+    const before = series.nodes.get(episodeKey(series.items[Math.max(0, series.items.indexOf(playing) - 1)]));
+    series.revealedKey = key;
+    els.serScroll.scrollTop = before.el.offsetTop - 4;
+    series.revealedTop = els.serScroll.scrollTop;
+  }
+
+  function restartFadeIn(node) {
+    node.classList.remove('rd-in');
+    void node.offsetWidth;
+    node.classList.add('rd-in');
   }
 
   function renderSeriesNext() {
@@ -3473,10 +3519,46 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
 
   // Absent for an ordinary video, so the pad stays exactly as clean as before.
-  function renderSeriesBar(shown) {
-    if (shown) els.seriesName.textContent = cleanText(state.status.seriesTitle) || '合集';
+  // It leaves the moment the video does, but arrives only after a short dwell, and a changed title swaps in place.
+  function renderSeriesBar(wanted) {
+    bar.wanted = wanted;
     renderSeriesNext();
-    if (els.seriesBar.classList.contains('on') === shown) return;
+    if (!wanted) {
+      bar.absentAt = performance.now();
+      clearTimeout(bar.showTimer);
+      showSeriesBar(false);
+      return;
+    }
+    const title = cleanText(state.status.seriesTitle) || '合集';
+    if (bar.shown) { paintSeriesTitle(title, true); return; }
+    const wait = SERIES_BAR_DWELL_MS - (performance.now() - bar.absentAt);
+    clearTimeout(bar.showTimer);
+    if (wait > 0) { bar.showTimer = setTimeout(() => renderSeriesBar(bar.wanted), wait); return; }
+    // A title that arrives while the last capsule is still fading out replaces it as it goes.
+    paintSeriesTitle(title, performance.now() - bar.hiddenAt < 260);
+    showSeriesBar(true);
+  }
+
+  function paintSeriesTitle(title, animate) {
+    if (title === bar.title) return;
+    bar.title = title;
+    clearTimeout(bar.swapTimer);
+    if (!animate) {
+      els.seriesName.classList.remove('swap');
+      els.seriesName.textContent = title;
+      return;
+    }
+    els.seriesName.classList.add('swap');
+    bar.swapTimer = setTimeout(() => {
+      els.seriesName.textContent = title;
+      els.seriesName.classList.remove('swap');
+    }, SERIES_TITLE_SWAP_MS);
+  }
+
+  function showSeriesBar(shown) {
+    if (bar.shown === shown) return;
+    bar.shown = shown;
+    if (!shown) bar.hiddenAt = performance.now();
     els.seriesBar.classList.toggle('on', shown);
     els.seriesBar.setAttribute('aria-hidden', String(!shown));
     els.seriesBar.inert = !shown;
@@ -3510,7 +3592,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
 
   async function loadMoreEpisodes(manual) {
-    if (!series.open || series.loading || series.loadingMore || !series.items.length) return;
+    if (!series.open || series.loading || series.loadingMore || !series.items.length || seriesComplete()) return;
     if (!manual && (series.exhausted || performance.now() - series.lastMoreAt < MORE_GAP_MS)) return;
     if (manual) { series.exhausted = false; series.stalls = 0; }
     const session = series.session;
@@ -3530,8 +3612,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   async function selectEpisode(key) {
     const ep = series.items.find((entry) => episodeKey(entry) === key);
-    if (!ep || series.selecting) return;
-    if (ep.playing) { haptic('tick'); seriesNote('正在播放这一集'); return; }
+    if (!ep || series.selecting || series.landed) return;
+    if (ep.playing) { haptic('tick'); closeSheets(); return; }
     const session = series.session;
     series.selecting = key;
     haptic('tick');
@@ -3543,14 +3625,20 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (result.offline || result.error) {
       haptic('warn');
       seriesNote(result.offline ? '连不上 Mac' : result.error);
-    } else {
-      // The Mac's own playing mark wins; without one the episode the Mac just accepted is the one playing.
-      if (!result.snapshot?.episodes.some((entry) => entry.playing)) markPlaying(series.items, key);
-      forgetComments();
-      haptic('confirm');
-      seriesNote(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
+      renderSeries();
+      return;
     }
+    // The Mac's own playing mark wins; without one the episode the Mac just accepted is the one playing.
+    if (!result.snapshot?.episodes.some((entry) => entry.playing)) markPlaying(series.items, key);
+    forgetComments();
+    haptic('confirm');
+    series.landed = true;
     renderSeries();
+    setTimeout(() => {
+      if (session !== series.session) return;
+      closeSheets();
+      toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
+    }, SERIES_PICK_HOLD_MS);
   }
 
   async function nextEpisode() {
@@ -3576,7 +3664,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const title = cleanText(state.status?.seriesTitle);
     if (title !== series.forTitle) forgetSeries(title);
     series.open = true;
-    series.revealed = false;
+    series.revealedKey = '';
+    series.touched = false;
     haptic('tick');
     openSheet(els.seriesSheet);
     renderSeries();
@@ -3590,11 +3679,16 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     series.loading = false;
     series.loadingMore = false;
     series.selecting = '';
+    series.landed = false;
     dismissDrawerNote(els.serNote);
     renderSeries();
     // An open request may still land on the Mac after a client-side timeout, so close unless we know it is unreachable.
     if (state.link !== 'off') seriesRequest('series_close');
   }
+
+  els.serScroll.addEventListener('scroll', () => {
+    if (Math.abs(els.serScroll.scrollTop - series.revealedTop) > 1) series.touched = true;
+  }, { passive: true });
 
   if ('IntersectionObserver' in window) {
     new IntersectionObserver((entries) => {
