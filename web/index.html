@@ -2474,7 +2474,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   els.zone.addEventListener('pointermove', onPointerMove);
   els.zone.addEventListener('pointerup', (e) => onPointerEnd(e, false));
   els.zone.addEventListener('pointercancel', (e) => onPointerEnd(e, true));
-  els.zone.addEventListener('lostpointercapture', (e) => onPointerEnd(e, true));
+  // Only the pad's own capture counts: a capsule inside the pad that loses the finger to a handoff fires this too,
+  // and it bubbles here.
+  els.zone.addEventListener('lostpointercapture', (e) => { if (e.target === els.zone) onPointerEnd(e, true); });
 
   /* ── sheets ── */
 
