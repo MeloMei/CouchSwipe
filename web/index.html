@@ -268,14 +268,14 @@ body.mode-comment #ticks{opacity:1}
 body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
 
 /* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
-#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 32px),360px);min-height:66px;padding:10px 10px 10px 20px;border-radius:24px;display:flex;align-items:center;gap:12px;
+#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 32px),380px);min-height:72px;padding:10px 10px 10px 22px;border-radius:36px;display:flex;align-items:center;gap:12px;
   opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
 #prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s,transform .24s var(--ease),visibility 0s}
 #prompt > *{position:relative;z-index:3}
 .pt-copy{flex:1;min-width:0}
-#promptTitle{display:block;font-size:15.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#promptSub{display:block;margin-top:2px;font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pt-btn{flex:none;min-width:96px;height:46px;padding:0 18px;display:grid;place-items:center;border-radius:23px;background:var(--ink);color:var(--inv);font-size:15px;font-weight:600;white-space:nowrap;transition:transform .14s var(--ease),opacity .2s}
+#promptTitle{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#promptSub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-btn{flex:none;min-width:100px;height:52px;padding:0 18px;display:grid;place-items:center;border-radius:26px;background:var(--ink);color:var(--inv);font-size:15px;font-weight:600;white-space:nowrap;transition:transform .14s var(--ease),opacity .2s}
 .pt-btn.press{transform:scale(.96)}
 .pt-btn .spin{display:none;font-size:20px}
 .pt-btn[aria-busy="true"]{background:var(--fillc);color:var(--ink);cursor:default}
@@ -349,7 +349,7 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .fx-heart svg{width:100%;height:100%;display:block}
 @keyframes heart{0%{transform:translate3d(0,10px,0) scale(.62);opacity:0}24%{transform:translate3d(0,0,0) scale(1);opacity:1}55%{opacity:1}100%{transform:translate3d(0,-70px,0) scale(1);opacity:0}}
 
-#toast{position:fixed;left:50%;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px);padding:10px 16px;border-radius:16px;background:var(--card2);color:var(--ink);font-size:13.5px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+#toast{position:fixed;left:50%;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px);padding:11px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:15px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
   opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0)}
 /* Over the finish-up layer the toast sits in its empty middle, clear of the slide and the quit button. */
@@ -994,16 +994,18 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   const TONIGHT_KEY = 'couchswipe_tonight';
   const OFFLINE_MESSAGE = '正在寻找你的 Mac（请确认 Mac 已打开「躺刷」）';
 
-  const HOLD_MS = 350;
+  const HOLD_MS = 400;
   const CHARGE_MS = 120;
   const DOUBLE_TAP_MS = 210;
   const DOUBLE_TAP_RADIUS = 64;
   const TAP_SLOP = 8;
+  const AXIS_LOCK_PX = 14;           // the axis is read after this much travel: the first few pixels of a thumb arc say little
   const HORIZONTAL_BIAS = 1.5;       // sideways wins only when clearly sideways; a thumb arc lying down drifts diagonal
   const SWIPE_V_PX = 56;
   const SWIPE_V_RELEASE_PX = 44;     // hysteresis: a swipe armed at 56px stays armed until the finger is back inside 44px
   const SWIPE_H_PX = 44;
   const FLICK_MIN_PX = 24;
+  const SEEK_FLICK_MIN_PX = 36;      // seeking is rare, so a sideways flick has to be clearly deliberate
   const FLICK_SPEED = 0.45;          // px/ms
   const EDGE_RATIO = 0.89;           // only the outermost 11% drives volume, so thumbs resting near the edge still swipe
   const VOLUME_TRAVEL_RATIO = 0.72;  // a drag over 72% of the pad spans 0→100
@@ -1647,9 +1649,20 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     return '';
   }
 
+  // Eyes are on the big screen, so the pad says by touch when something needs attention and when it is fixed.
+  let shownPromptKind = '';
+  let wasOnline = false;
+  function announcePrompt(kind) {
+    const previous = shownPromptKind;
+    shownPromptKind = kind;
+    if (kind && !previous && wasOnline) haptic('warn');
+    else if (!kind && previous && previous !== 'opening') haptic('confirm');
+  }
+
   function renderPrompt(kind) {
     const copy = PROMPTS[kind];
     const shown = Boolean(copy);
+    announcePrompt(kind);
     if (shown) {
       els.promptTitle.textContent = copy.title;
       els.promptSub.textContent = copy.sub;
@@ -1680,6 +1693,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     els.muteBtn.setAttribute('aria-label', state.muted ? '已静音，点按取消' : '静音');
     const prompt = promptKind(s, online);
     renderPrompt(prompt);
+    if (online) wasOnline = true;
     renderSeriesBar(online && !prompt && s.hasSeries === true);
     if (!gesture.volume) renderRailIdle();
     renderVolumeHud();
@@ -1859,8 +1873,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   }
   function doLike(point) {
     haptic('heart');
+    // Like is a toggle on the Mac and the status carries no liked state, so the heart is a receipt for the press only.
     spawnFx('fx-heart', point.x, point.y, HEART_FX);
-    say('已赞');
     act('like');
   }
   function doSeek(forward) {
@@ -1970,7 +1984,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   const gesture = {
     id: null, x0: 0, y0: 0, t0: 0, x: 0, y: 0,
-    axis: null, edge: false, holding: false, holdTimer: 0, chargeTimer: 0,
+    axis: null, moved: false, edge: false, holding: false, holdTimer: 0, chargeTimer: 0,
     volume: null, scrolling: false, swiping: false, lastY: 0, samples: [],
   };
   // A single tap waits out the double-tap window; it is sent unless the next touch turns it into a like.
@@ -2178,6 +2192,10 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (gesture.id !== null || !e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.target.closest('button, .sbar')) return;
+    beginGesture(e);
+  }
+
+  function beginGesture(e) {
     stopMomentum();
     landSwipeFlight();
     gesture.id = e.pointerId;
@@ -2185,7 +2203,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     const p = zonePoint(e.clientX, e.clientY);
     Object.assign(gesture, {
       x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: e.timeStamp,
-      axis: null, holding: false, scrolling: false, swiping: false, volume: null, lastY: e.clientY, samples: [],
+      axis: null, moved: false, holding: false, scrolling: false, swiping: false, volume: null, lastY: e.clientY, samples: [],
       edge: p.x > els.zone.clientWidth * EDGE_RATIO,
     });
     pushSample(e.clientX, e.clientY, e.timeStamp);
@@ -2196,12 +2214,39 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       if (dist(e.clientX, e.clientY, pendingTap.x, pendingTap.y) < DOUBLE_TAP_RADIUS) secondTap = true;
       else flushPendingTap();
     }
-    // The rail edge belongs to volume: pausing there before a drag must not start 2× and swallow the drag.
-    if (!gesture.edge) {
+    // The rail edge belongs to volume: the finger is told it grabbed the rail, and pausing there before a drag must
+    // not start 2× and swallow the drag.
+    if (gesture.edge) {
+      haptic('tick');
+    } else {
       gesture.chargeTimer = setTimeout(() => { if (gesture.id !== null && !gesture.axis) document.body.classList.add('charging'); }, CHARGE_MS);
       gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
     }
   }
+
+  // The thumb rests on the dock when lying down, so a swipe often starts there. A touch that starts on a button and
+  // travels vertically is handed to the pad instead of dying on the button; one that stays put is still a button tap.
+  const HANDOFF_FROM = '#dock, .sbar, .pt-btn';
+  let handoff = null;
+  document.addEventListener('pointerdown', (e) => {
+    handoff = e.isPrimary && gesture.id === null && e.target.closest(HANDOFF_FROM)
+      ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, pointerType: e.pointerType }
+      : null;
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!handoff || e.pointerId !== handoff.id) return;
+    const dx = e.clientX - handoff.x, dy = e.clientY - handoff.y;
+    // Wait for the same travel the pad needs to read an axis, so a rolling thumb on a button is still that button's tap.
+    if (Math.hypot(dx, dy) < AXIS_LOCK_PX) return;
+    const start = handoff;
+    handoff = null;
+    if (Math.abs(dx) >= Math.abs(dy) * HORIZONTAL_BIAS) return;
+    release(); // the button's pressed look ends with the handoff
+    beginGesture({ pointerId: start.id, clientX: start.x, clientY: start.y, timeStamp: start.t });
+    onPointerMove(e);
+  }, true);
+  document.addEventListener('pointerup', () => { handoff = null; }, true);
+  document.addEventListener('pointercancel', () => { handoff = null; }, true);
 
   function onPointerMove(e) {
     if (e.pointerId !== gesture.id) return;
@@ -2212,10 +2257,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
     if (!gesture.axis) {
       const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
-      if (Math.hypot(dx, dy) < TAP_SLOP) return;
+      const travel = Math.hypot(dx, dy);
+      if (travel < TAP_SLOP) return;
+      // Past the slop it is no longer a tap or a hold, even while the direction is still being read.
+      gesture.moved = true;
       clearTimeout(gesture.holdTimer);
       dropCharge();
       hideIntro();
+      if (travel < AXIS_LOCK_PX) return;
       gesture.axis = Math.abs(dx) >= Math.abs(dy) * HORIZONTAL_BIAS ? 'h' : 'v';
       releaseSecondTap();
       if (gesture.axis === 'v' && gesture.edge) beginVolume();
@@ -2253,7 +2302,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (gesture.axis) {
       const { vx, vy } = velocity();
       // A flick only counts when it keeps moving the way the finger travelled overall.
-      const flicked = (travel, speed, delta) => Math.abs(travel) >= FLICK_MIN_PX && Math.abs(speed) >= FLICK_SPEED && Math.sign(speed) === Math.sign(delta);
+      const flicked = (travel, speed, delta, minTravel = FLICK_MIN_PX) => Math.abs(travel) >= minTravel && Math.abs(speed) >= FLICK_SPEED && Math.sign(speed) === Math.sign(delta);
       if (gesture.swiping) {
         const direction = swipeArmed || (flicked(dy, vy, dy) ? Math.sign(dy) : 0);
         if (direction) {
@@ -2262,12 +2311,13 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
         } else {
           settleSwipe();
         }
-      } else if (gesture.axis === 'h' && state.mode !== 'comment' && (Math.abs(dx) >= SWIPE_H_PX || flicked(dx, vx, dx))) {
+      } else if (gesture.axis === 'h' && state.mode !== 'comment' && (Math.abs(dx) >= SWIPE_H_PX || flicked(dx, vx, dx, SEEK_FLICK_MIN_PX))) {
         doSeek(dx > 0);
       }
       return;
     }
 
+    if (gesture.moved) { releaseSecondTap(); return; }
     releaseHeldTouch(e);
   }
 
