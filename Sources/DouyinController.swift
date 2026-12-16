@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Combine
 import CoreGraphics
 import Darwin
 import Foundation
@@ -377,6 +378,7 @@ final class DouyinController {
     var onStateDidChange: (() -> Void)?
     /// Called on every status revision advance, from whichever thread caused the change.
     var onStatusRevisionAdvance: (() -> Void)?
+    private var configSubscription: AnyCancellable?
 
     init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil,
          dryRunFeed: DryRunFeed? = nil) {
@@ -385,6 +387,11 @@ final class DouyinController {
         self.dryRunSeries = dryRunSeries
         self.dryRunFeed = dryRunFeed
         if !isDryRunSmokeTest { observeHostNotifications() }
+        // Sleep action and custom minutes are part of the status, and the Mac window edits them
+        // directly; any persisted config change therefore counts as a phone-visible change.
+        configSubscription = configStore.$config.dropFirst().sink { [weak self] _ in
+            self?.notifyStateChanged()
+        }
     }
 
     var currentStatusRevision: UInt64 { stateLock.withLock { statusRevision } }
