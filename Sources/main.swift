@@ -821,6 +821,8 @@ private func runSmokeTestMode() -> Never {
         try checkRecommendMediaCardDetection()
         try checkOTAUpdateEngine()
         try checkGlassOpacityConfig()
+        try checkFeedSettling()
+        try checkStatusRevisionRules()
         let state = { (volume: Int, muted: Bool) in
             AudioState(volume: volume, muted: muted, volumeAdjustable: true, audioDevice: "Test")
         }
@@ -908,6 +910,7 @@ private func runSmokeTestMode() -> Never {
             try assertCondition(DouyinController.classifyFeedState(urlString: url, hasSlideList: hasSlideList) == expected,
                                 "页面分类错误：\(url ?? "nil")，应为 \(expected.rawValue)")
         }
+        try checkDouyinVersionFields(statusJSON, report: controller.checkReportDictionary())
         try assertCondition(statusJSON["volumeAdjustable"] is Bool, "/api/status 缺少 volumeAdjustable")
         try assertCondition((statusJSON["sleepTimerRemainingSec"] as? Int) == 0, "初始 sleepTimerRemainingSec 应为 0")
         try assertCondition((statusJSON["sleepTimerTotalSec"] as? Int) == 0, "初始 sleepTimerTotalSec 应为 0")
@@ -980,6 +983,8 @@ private func runSmokeTestMode() -> Never {
         let activeGeneration = controller.startSleepTimer(seconds: 300)
         try assertCondition(controller.sleepTimerDidFire(generation: activeGeneration, at: expiredAt), "当前代际到期应触发休眠")
         try assertCondition(!controller.sleepTimerDidFire(generation: activeGeneration, at: expiredAt), "同一代际只能触发一次")
+
+        try checkStatusLongPolling(server: server, controller: controller, port: port, token: token)
 
         // 6. Static web routes (index.html, manifest.webmanifest, icon.svg)
         let indexResp = try performSyncHTTP(url: URL(string: "\(base)/")!)
@@ -1136,7 +1141,11 @@ private func runSmokeTestMode() -> Never {
                 "otaUpdateUnitTests": true,
                 "glassOpacityConfigUnitTests": true,
                 "volumeUnmutesAtMaximum": true,
-                "statusReportsAppVersion": true
+                "statusReportsAppVersion": true,
+                "feedSettlingAfterSwipe": true,
+                "statusRevisionRules": true,
+                "douyinVersionFields": true,
+                "statusLongPolling": true
             ]
         ])
         exit(0)
@@ -1144,6 +1153,323 @@ private func runSmokeTestMode() -> Never {
         fputs("Smoke test failed: \(error.localizedDescription)\n", stderr)
         exit(1)
     }
+}
+
+// MARK: - Status Revision & Long Polling Checks
+
+private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if condition() { return true }
+        Thread.sleep(forTimeInterval: 0.005)
+    }
+    return condition()
+}
+
+private func checkDouyinVersionFields(_ status: [String: Any], report: [String: Any]) throws {
+    try assertCondition(DouyinController.verifiedDouyinVersions == ["8.8.1"], "已验证的抖音版本目前只有 8.8.1")
+    try assertCondition(DouyinController.isVerifiedDouyinVersion("8.8.1") &&
+                        !DouyinController.isVerifiedDouyinVersion("8.8.2") && !DouyinController.isVerifiedDouyinVersion(nil),
+                        "抖音版本核验应只认已验证列表")
+    for (label, source) in [("/api/status", status), ("--check", report)] {
+        let version = source["douyinVersion"] as? String
+        try assertCondition(version != nil || source["douyinVersion"] is NSNull, "\(label) 的 douyinVersion 应为字符串或 null")
+        try assertCondition(source["douyinVersionVerified"] as? Bool == DouyinController.isVerifiedDouyinVersion(version),
+                            "\(label) 的 douyinVersionVerified 应与版本是否在已验证列表一致")
+        if !FileManager.default.fileExists(atPath: DouyinController.douyinAppPath) {
+            try assertCondition(version == nil, "\(label) 在抖音未安装时 douyinVersion 应为 null")
+        }
+    }
+}
+
+private final class ScriptedFeed {
+    private let lock = NSLock()
+    private var script: [DouyinFeedReading]
+    private var last: DouyinFeedReading
+    private var count = 0
+
+    init(_ initial: DouyinFeedReading) { script = []; last = initial }
+
+    var probes: Int { lock.withLock { count } }
+
+    func play(_ readings: [DouyinFeedReading]) { lock.withLock { script = readings } }
+
+    func read(_ pid: pid_t?, _ trusted: Bool) -> DouyinFeedReading {
+        lock.withLock {
+            count += 1
+            if !script.isEmpty { last = script.removeFirst() }
+            return last
+        }
+    }
+}
+
+private func checkFeedSettling() throws {
+    let timing = FeedSettler.Timing(firstDelay: 0.05, recheckInterval: 0.03, maxReadings: 4)
+    let a = DouyinFeedReading(state: .recommend, seriesTitle: "合集甲")
+    let b = DouyinFeedReading(state: .recommend, seriesTitle: "合集乙")
+    let bare = DouyinFeedReading(state: .recommend, seriesTitle: nil)
+
+    // Pure verdicts: two equal readings in a row settle, a moving page is re-read, and it gives up at the cap.
+    var settler = FeedSettler(timing: timing)
+    try assertCondition(settler.accept(a) == .recheck(after: 0.03), "第一次读数不能直接当作稳定")
+    try assertCondition(settler.accept(b) == .recheck(after: 0.03), "读数变化说明还在过渡")
+    try assertCondition(settler.accept(b) == .settled(b), "连续两次一致应视为稳定")
+    var flapping = FeedSettler(timing: timing)
+    let verdicts = [a, b, a, b].map { flapping.accept($0) }
+    try assertCondition(verdicts.last == .gaveUp(b) && verdicts.dropLast().allSatisfy { $0 == .recheck(after: 0.03) },
+                        "一直不稳定时应在上限处放弃并交出最后一次读数")
+
+    // Through the controller: a swipe hides the capsule at once, transitional readings are never shown or
+    // cached as fresh, and a newer swipe or launch ends the run in flight.
+    let pid: pid_t = 4242
+    let feed = ScriptedFeed(a)
+    let controller = DouyinController(
+        configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true,
+        dryRunFeed: DryRunFeed(pid: pid, probe: feed.read, timing: timing)
+    )
+    func title() -> String? { controller.cachedFeedStateNonBlocking(for: pid, trusted: true).seriesTitle }
+
+    controller.refreshFeedStateAsync(for: pid, trusted: true)
+    try assertCondition(waitUntil(1) { title() == "合集甲" }, "基线探测应读到合集")
+    let beforeFresh = feed.probes
+    controller.refreshFeedStateAsync(for: pid, trusted: true)
+    Thread.sleep(forTimeInterval: 0.05)
+    try assertCondition(feed.probes == beforeFresh, "刚读到的稳定读数应被当作新鲜值，不重复探测")
+
+    feed.play([a, b, b])
+    let beforeSwipe = feed.probes
+    let revisionBeforeSwipe = controller.currentStatusRevision
+    let swipe = controller.handleAction(payload: ["action": "next"])
+    try assertCondition(swipe.ok && title() == nil, "划走的瞬间应先清掉旧合集")
+    let revisionAfterClear = controller.currentStatusRevision
+    try assertCondition(revisionAfterClear > revisionBeforeSwipe, "清掉合集是可见变化，修订号应前进")
+    for _ in 0..<5 { controller.refreshFeedStateAsync(for: pid, trusted: true) }
+    Thread.sleep(forTimeInterval: 0.01)
+    try assertCondition(feed.probes == beforeSwipe, "画面过渡期间不应探测并缓存过渡中的读数")
+    var seen = Set<String>()
+    let settled = waitUntil(2) {
+        if let t = title() { seen.insert(t) }
+        return title() == "合集乙"
+    }
+    try assertCondition(settled && !seen.contains("合集甲"), "稳定后应只出现新视频的合集，不闪回旧合集")
+    try assertCondition(feed.probes - beforeSwipe == 3, "应读到旧、新、新三次后停止，实际 \(feed.probes - beforeSwipe) 次")
+    try assertCondition(controller.currentStatusRevision > revisionAfterClear, "新合集出现应让修订号前进")
+
+    feed.play([bare, bare])
+    let beforeDouble = feed.probes
+    _ = controller.handleAction(payload: ["action": "next"])
+    _ = controller.handleAction(payload: ["action": "prev"])
+    try assertCondition(waitUntil(2) { feed.probes - beforeDouble == 2 && title() == nil }, "连续划动只应让最后一次稳定探测")
+    Thread.sleep(forTimeInterval: 0.15)
+    try assertCondition(feed.probes - beforeDouble == 2, "被新划动取代的探测不应再读取，实际读了 \(feed.probes - beforeDouble) 次")
+
+    feed.play([a, a])
+    let beforeLaunch = feed.probes
+    _ = controller.handleAction(payload: ["action": "next"])
+    _ = controller.handleAction(payload: ["action": "launch_douyin"])
+    Thread.sleep(forTimeInterval: 0.3)
+    try assertCondition(feed.probes == beforeLaunch, "新的开刷应取代进行中的稳定探测")
+
+    // Switching episode moves the page without a swipe and settles the same way; opening the drawer does not.
+    let seriesFeed = ScriptedFeed(b)
+    let seriesController = DouyinController(
+        configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true, dryRunSeries: SmokeSeriesPanel(),
+        dryRunFeed: DryRunFeed(pid: pid, probe: seriesFeed.read, timing: timing)
+    )
+    seriesFeed.play([a, a])
+    let opened = seriesController.handleAction(payload: ["action": "series_open"])
+    Thread.sleep(forTimeInterval: 0.2)
+    try assertCondition(opened.ok && seriesFeed.probes == 0, "打开选集不是切换，不应触发稳定探测")
+    let advanced = seriesController.handleAction(payload: ["action": "series_next"])
+    seriesController.refreshFeedStateAsync(for: pid, trusted: true)
+    Thread.sleep(forTimeInterval: 0.01)
+    try assertCondition(advanced.ok && seriesFeed.probes == 0, "合集切集后的过渡期不应探测")
+    try assertCondition(waitUntil(2) { seriesFeed.probes == 2 &&
+                                       seriesController.cachedFeedStateNonBlocking(for: pid, trusted: true).seriesTitle == "合集甲" },
+                        "合集切集后应等画面稳定再读取")
+
+    // A reading that never held still is published as the best guess but not trusted as fresh.
+    let churn = DouyinController(
+        configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true,
+        dryRunFeed: DryRunFeed(pid: pid, probe: feed.read, timing: timing)
+    )
+    feed.play([a, b, a, b])
+    let beforeChurn = feed.probes
+    _ = churn.handleAction(payload: ["action": "prev"])
+    try assertCondition(waitUntil(2) { feed.probes - beforeChurn == 4 }, "不稳定的画面应读满上限")
+    Thread.sleep(forTimeInterval: 0.05)
+    let published = churn.cachedFeedStateNonBlocking(for: pid, trusted: true).seriesTitle
+    try assertCondition(published == "合集乙", "放弃时应交出最后一次读数")
+    let beforeRetry = feed.probes
+    churn.refreshFeedStateAsync(for: pid, trusted: true)
+    try assertCondition(waitUntil(1) { feed.probes > beforeRetry }, "未稳定的读数不应被缓存为新鲜值，下一次应立即重新探测")
+}
+
+private func checkStatusRevisionRules() throws {
+    let controller = DouyinController(configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true)
+    func revision() -> UInt64 { controller.currentStatusRevision }
+
+    var wakeCount = 0
+    controller.onStatusRevisionAdvance = { wakeCount += 1 }
+    let start = revision()
+    try assertCondition(start > 1_600_000_000_000, "修订号应以启动时刻为起点，重启后不会比手机手里的旧")
+
+    controller.observeHost(app: nil, trusted: true)
+    let afterFirstSight = revision()
+    controller.observeHost(app: nil, trusted: true)
+    try assertCondition(revision() == afterFirstSight, "进程与授权没变时修订号不应前进")
+    controller.observeHost(app: nil, trusted: false)
+    try assertCondition(revision() > afterFirstSight, "辅助功能授权变化应让修订号前进")
+
+    let before = revision()
+    let generation = controller.startSleepTimer(seconds: 300)
+    try assertCondition(revision() > before, "定时开始应让修订号前进")
+    let afterStart = revision()
+    for _ in 0..<3 { _ = controller.sleepTimerDidFire(generation: generation, at: Date()) }
+    try assertCondition(revision() == afterStart, "剩余秒数自然流逝不应让修订号前进")
+    controller.cancelSleepTimer()
+    try assertCondition(revision() > afterStart, "定时取消应让修订号前进")
+    let afterCancel = revision()
+    let second = controller.startSleepTimer(seconds: 300)
+    let afterSecond = revision()
+    _ = controller.sleepTimerDidFire(generation: second, at: Date().addingTimeInterval(900))
+    try assertCondition(revision() > afterSecond && afterSecond > afterCancel, "定时触发应让修订号前进")
+    try assertCondition(wakeCount > 0, "每次修订号前进都应通知等待者")
+
+    controller.recordClientHeartbeat()
+    controller.recordRemoteAction("点赞")
+    let afterActivity = revision()
+    controller.recordClientHeartbeat()
+    controller.recordRemoteAction("点赞")
+    try assertCondition(revision() == afterActivity, "手机心跳与动作回执只刷新 Mac 窗口，不属于状态变化")
+
+    try assertCondition(!controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "没有挂起请求时应按心跳窗口判断在线")
+    controller.beginHeldClientRequest()
+    try assertCondition(controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "挂着请求的手机应一直算在线")
+    controller.endHeldClientRequest()
+    try assertCondition(!controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "请求结束后应回到心跳窗口判断")
+}
+
+private final class RawHTTPConnection {
+    private let fd: Int32
+
+    init(port: Int) throws {
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard fd >= 0, connected == 0 else {
+            throw NSError(domain: "SmokeTest", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法连接自检服务"])
+        }
+    }
+
+    func send(_ text: String) {
+        let bytes = Array(text.utf8)
+        _ = Darwin.send(fd, bytes, bytes.count, 0)
+    }
+
+    /// Everything the server wrote until it closed the connection, or nil if it stayed silent for `timeout`.
+    func readResponse(timeout: TimeInterval) -> String? {
+        var interval = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &interval, socklen_t(MemoryLayout<timeval>.size))
+        var received = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = recv(fd, &buffer, buffer.count, 0)
+            if count <= 0 { break }
+            received.append(contentsOf: buffer[0..<count])
+        }
+        return received.isEmpty ? nil : String(data: received, encoding: .utf8)
+    }
+
+    func close() { Darwin.close(fd) }
+}
+
+private func checkStatusLongPolling(server: HttpServer, controller: DouyinController, port: Int, token: String) throws {
+    let base = "http://127.0.0.1:\(port)"
+    let headers = ["X-Auth-Token": token]
+    func status(_ query: String, token: [String: String]? = nil) throws -> (response: HTTPResponseSnapshot, elapsed: TimeInterval) {
+        let started = Date()
+        let response = try performSyncHTTP(url: URL(string: "\(base)/api/status\(query)")!, headers: token ?? headers)
+        return (response, Date().timeIntervalSince(started))
+    }
+    func revision(of response: HTTPResponseSnapshot) -> UInt64? { (response.json?["rev"] as? NSNumber)?.uint64Value }
+
+    // Requests without wait and rev behave exactly as before, only with the revision added.
+    let plain = try status("")
+    guard let current = revision(of: plain.response) else {
+        throw NSError(domain: "SmokeTest", code: 4, userInfo: [NSLocalizedDescriptionKey: "/api/status 缺少 rev"])
+    }
+    try assertCondition(plain.response.statusCode == 200 && plain.elapsed < 0.5 && server.heldRequestCount == 0, "不带 wait 的请求应立即返回")
+    for query in ["?wait=5", "?rev=1", "?wait=abc&rev=1", "?wait=0&rev=\(current)", "?wait=-3&rev=\(current)", "?wait=5&rev=x"] {
+        let result = try status(query)
+        try assertCondition(result.response.statusCode == 200 && result.elapsed < 0.5 && server.heldRequestCount == 0,
+                            "参数不完整或无效的 \\(query) 应按普通请求立即返回")
+    }
+
+    // A phone that is behind is answered at once.
+    let behind = try status("?wait=10&rev=\(current - 1)")
+    try assertCondition(behind.elapsed < 0.5 && revision(of: behind.response) == current && server.heldRequestCount == 0,
+                        "rev 落后时应立即返回当前状态")
+
+    // Unauthorized never reaches the waiting room.
+    let denied = try status("?wait=10&rev=\(current)", token: [:])
+    try assertCondition(denied.response.statusCode == 401 && denied.elapsed < 0.5 && server.heldRequestCount == 0, "未授权的长轮询应立即 401")
+
+    // Up to date: held until something visible changes.
+    var held: (response: HTTPResponseSnapshot, elapsed: TimeInterval)?
+    let answered = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        held = try? status("?wait=10&rev=\(current)")
+        answered.signal()
+    }
+    try assertCondition(waitUntil(2) { server.heldRequestCount == 1 }, "rev 最新的请求应被挂起")
+    try assertCondition(answered.wait(timeout: .now() + 0.3) == .timedOut, "没有变化时挂起的请求不应返回")
+    try assertCondition(controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "挂起期间手机应一直算在线")
+    controller.startSleepTimer(seconds: 600)
+    try assertCondition(answered.wait(timeout: .now() + 2) == .success, "状态变化后挂起的请求应返回")
+    let woken = held?.response.json
+    try assertCondition((held?.response.statusCode ?? 0) == 200 && (woken?["rev"] as? NSNumber)?.uint64Value ?? 0 > current &&
+                        woken?["sleepTimerTotalSec"] as? Int == 600 && (held?.elapsed ?? 9) < 1.5,
+                        "被唤醒的响应应带更大的 rev 和新的定时状态")
+    try assertCondition(waitUntil(1) { server.heldRequestCount == 0 }, "返回后不应残留等待者")
+    try assertCondition(!controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "请求结束后应回到心跳窗口判断")
+    controller.cancelSleepTimer()
+
+    // Nothing changes: the request is answered when its wait runs out, with the same revision.
+    let latest = revision(of: try status("").response) ?? current
+    let timedOut = try status("?wait=1&rev=\(latest)")
+    try assertCondition(timedOut.elapsed >= 0.9 && timedOut.elapsed < 2.5 && revision(of: timedOut.response) == latest &&
+                        waitUntil(1) { server.heldRequestCount == 0 }, "没有变化时应在 wait 到点后返回且 rev 不变")
+
+    // A peer that disappears mid-wait is cleaned up, not left to the timeout.
+    let leaver = try RawHTTPConnection(port: port)
+    leaver.send("GET /api/status?wait=20&rev=\(latest) HTTP/1.1\r\nHost: x\r\nX-Auth-Token: \(token)\r\n\r\n")
+    try assertCondition(waitUntil(2) { server.heldRequestCount == 1 }, "原始连接的长轮询应被挂起")
+    leaver.close()
+    try assertCondition(waitUntil(2) { server.heldRequestCount == 0 }, "连接中途断开应立即清理等待者")
+    try assertCondition(!controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "断开后不应继续算在线")
+
+    // Over the cap the oldest wait is answered so a live phone is never locked out by dead sockets.
+    var crowd: [RawHTTPConnection] = []
+    for index in 0...HttpServer.maxHeldRequests {
+        let connection = try RawHTTPConnection(port: port)
+        connection.send("GET /api/status?wait=20&rev=\(latest) HTTP/1.1\r\nHost: x\r\nX-Auth-Token: \(token)\r\n\r\n")
+        crowd.append(connection)
+        let expected = min(index + 1, HttpServer.maxHeldRequests)
+        try assertCondition(waitUntil(2) { server.heldRequestCount == expected }, "等待者数应不超过上限 \(HttpServer.maxHeldRequests)")
+    }
+    let evicted = crowd[0].readResponse(timeout: 1)
+    try assertCondition(evicted?.hasPrefix("HTTP/1.1 200") == true && evicted?.contains("\"rev\":\(latest)") == true,
+                        "超过上限时最老的等待者应立即得到当前状态")
+    try assertCondition(crowd[1].readResponse(timeout: 0.2) == nil, "其余等待者应继续挂起")
+    try assertCondition(server.heldRequestCount == HttpServer.maxHeldRequests, "挤掉最老的之后应保持在上限")
+    crowd.forEach { $0.close() }
+    try assertCondition(waitUntil(2) { server.heldRequestCount == 0 }, "全部断开后不应残留等待者")
 }
 
 // MARK: - Offscreen Window Previews

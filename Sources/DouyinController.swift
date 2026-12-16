@@ -33,6 +33,48 @@ enum DouyinFeedState: String {
     case recommend, discover, other, unknown
 }
 
+/// What one probe of Douyin's window saw: the feed on screen and the series of the playing video.
+struct DouyinFeedReading: Equatable {
+    var state: DouyinFeedState
+    var seriesTitle: String?
+}
+
+/// Re-reads Douyin after a swipe until two consecutive readings agree, so the page's transition
+/// animation is never mistaken for the new video.
+struct FeedSettler {
+    struct Timing {
+        var firstDelay: TimeInterval = 0.4
+        var recheckInterval: TimeInterval = 0.25
+        var maxReadings = 6
+    }
+
+    enum Verdict: Equatable {
+        case recheck(after: TimeInterval)
+        case settled(DouyinFeedReading)
+        case gaveUp(DouyinFeedReading)
+    }
+
+    let timing: Timing
+    private var previous: DouyinFeedReading?
+    private var readings = 0
+
+    init(timing: Timing) { self.timing = timing }
+
+    mutating func accept(_ reading: DouyinFeedReading) -> Verdict {
+        readings += 1
+        defer { previous = reading }
+        if previous == reading { return .settled(reading) }
+        return readings >= timing.maxReadings ? .gaveUp(reading) : .recheck(after: timing.recheckInterval)
+    }
+}
+
+/// Test seam: stands in for the Douyin window so settling can be exercised without the app.
+struct DryRunFeed {
+    var pid: pid_t?
+    var probe: (pid_t?, Bool) -> DouyinFeedReading
+    var timing = FeedSettler.Timing()
+}
+
 enum RecommendMediaCardKind: Equatable { case video, livePreview, unknown }
 
 private extension DispatchTime {
@@ -59,6 +101,8 @@ struct DouyinFeedSnapshot {
     var opening = false
     var error: String?
     var seriesTitle: String?
+    // Set on a launch receipt: the status revision at the instant the request was accepted.
+    var revision: UInt64?
 
     var fields: [String: Any] {
         ["douyinFeedState": state.rawValue, "douyinOpening": opening, "douyinFeedError": error as Any? ?? NSNull()]
@@ -229,10 +273,13 @@ struct RemoteActivity {
     let clientSeenAt: Date?
     let actionLabel: String?
     let actionAt: Date?
+    // A held status request is a phone that is waiting right now, however old its last heartbeat is.
+    var holdingRequest = false
 
     static let connectionWindow: TimeInterval = 12
 
     func clientConnected(at now: Date = Date()) -> Bool {
+        if holdingRequest { return true }
         guard let clientSeenAt else { return false }
         return now.timeIntervalSince(clientSeenAt) < RemoteActivity.connectionWindow
     }
@@ -241,6 +288,11 @@ struct RemoteActivity {
 final class DouyinController {
     static let douyinBundleID = "com.bytedance.douyin.desktop"
     static let douyinAppPath = "/Applications/抖音.app"
+    // Douyin builds whose accessibility tree the readers were written against.
+    static let verifiedDouyinVersions: Set<String> = ["8.8.1"]
+    // How long a probed feed reading counts as current, and how often held phones trigger a re-probe.
+    static let feedFreshness: TimeInterval = 1.5
+    static let hostWatchInterval: TimeInterval = 2
 
     // install.sh links Info.plist into the binary, so this is also set outside the .app.
     static var currentAppVersion: String {
@@ -250,9 +302,25 @@ final class DouyinController {
 
     var appVersion: String { Self.currentAppVersion }
 
+    static func douyinVersion() -> String? {
+        let raw = Bundle(path: douyinAppPath)?.infoDictionary?["CFBundleShortVersionString"] as? String
+        let version = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return version?.isEmpty == false ? version : nil
+    }
+
+    static func isVerifiedDouyinVersion(_ version: String?) -> Bool {
+        version.map(verifiedDouyinVersions.contains) ?? false
+    }
+
+    private static var douyinVersionFields: [String: Any] {
+        let version = douyinVersion()
+        return ["douyinVersion": version as Any? ?? NSNull(), "douyinVersionVerified": isVerifiedDouyinVersion(version)]
+    }
+
     private let configStore: ConfigStore
     let isDryRunSmokeTest: Bool
     private let dryRunSeries: SeriesControls?
+    private let dryRunFeed: DryRunFeed?
 
     // Serial queue for input synthesis, focus orchestration, and watchdog timing.
     private let actionQueue = DispatchQueue(label: "com.melomei.couchswipe.action")
@@ -283,14 +351,43 @@ final class DouyinController {
     private var launchGeneration: UInt64 = 0
     private var manualNavigationGeneration: UInt64 = 0
     private typealias WatchGeneration = (launch: UInt64, manual: UInt64)
+    // While set and still current, Douyin is mid-transition and no probe result may be taken as fresh.
+    private var feedSettling: FeedSettling?
+    private var feedSettleCount: UInt64 = 0
+
+    private struct FeedSettling {
+        let launch: UInt64
+        let manual: UInt64
+        let token: UInt64
+        var scheduled = false
+    }
+
+    // Seeded from the launch time so a restarted Mac never reports a revision older than one a phone holds.
+    private var statusRevision = UInt64(Date().timeIntervalSince1970 * 1000)
+    private var heldClientRequests = 0
+    private var hostWatchTimer: DispatchSourceTimer?
+    private var observedHost: HostSnapshot?
+
+    private struct HostSnapshot: Equatable {
+        var accessibility: Bool
+        var pid: pid_t?
+        var frontmost: Bool
+    }
 
     var onStateDidChange: (() -> Void)?
+    /// Called on every status revision advance, from whichever thread caused the change.
+    var onStatusRevisionAdvance: (() -> Void)?
 
-    init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil) {
+    init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil,
+         dryRunFeed: DryRunFeed? = nil) {
         self.configStore = configStore
         self.isDryRunSmokeTest = isDryRunSmokeTest
         self.dryRunSeries = dryRunSeries
+        self.dryRunFeed = dryRunFeed
+        if !isDryRunSmokeTest { observeHostNotifications() }
     }
+
+    var currentStatusRevision: UInt64 { stateLock.withLock { statusRevision } }
 
     // MARK: - Permissions & Host Info
 
@@ -438,7 +535,7 @@ final class DouyinController {
         lastClientSeenAt = now
         stateLock.unlock()
         if !wasConnected {
-            notifyStateChanged()
+            notifyDisplayChanged()
         }
     }
 
@@ -449,13 +546,97 @@ final class DouyinController {
         lastActionLabel = label
         lastActionAt = now
         stateLock.unlock()
-        notifyStateChanged()
+        notifyDisplayChanged()
     }
 
     func remoteActivity() -> RemoteActivity {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return RemoteActivity(clientSeenAt: lastClientSeenAt, actionLabel: lastActionLabel, actionAt: lastActionAt)
+        return RemoteActivity(clientSeenAt: lastClientSeenAt, actionLabel: lastActionLabel, actionAt: lastActionAt,
+                              holdingRequest: heldClientRequests > 0)
+    }
+
+    /// A phone holding a status request open is connected for as long as the request lives, and while any
+    /// phone is, Douyin's window is watched so changes made on the Mac reach it without waiting for a timeout.
+    func beginHeldClientRequest() {
+        let isFirst = stateLock.withLock { () -> Bool in
+            heldClientRequests += 1
+            return heldClientRequests == 1
+        }
+        if isFirst { startHostWatch() }
+    }
+
+    func endHeldClientRequest() {
+        let isLast = stateLock.withLock { () -> Bool in
+            heldClientRequests -= 1
+            lastClientSeenAt = Date()
+            return heldClientRequests == 0
+        }
+        if isLast { stopHostWatch() }
+    }
+
+    private func startHostWatch() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + Self.hostWatchInterval, repeating: Self.hostWatchInterval)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let app = self.douyinRunningApp()
+            let trusted = self.isAccessibilityTrusted()
+            self.observeHost(app: app, trusted: trusted)
+            self.refreshFeedStateAsync(for: app?.processIdentifier, trusted: trusted)
+        }
+        let replaced = stateLock.withLock { () -> DispatchSourceTimer? in
+            defer { hostWatchTimer = timer }
+            return hostWatchTimer
+        }
+        replaced?.cancel()
+        timer.resume()
+    }
+
+    private func stopHostWatch() {
+        stateLock.withLock { () -> DispatchSourceTimer? in
+            defer { hostWatchTimer = nil }
+            return hostWatchTimer
+        }?.cancel()
+    }
+
+    // MARK: - Host Lifecycle
+
+    /// Launch, quit, foreground and the accessibility grant are read on demand everywhere else,
+    /// so they only reach a waiting phone if something announces them.
+    private func observeHostNotifications() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let lifecycle: [Notification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification
+        ]
+        for name in lifecycle {
+            workspace.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.bundleIdentifier == Self.douyinBundleID else { return }
+                self?.observeHost(app: self?.douyinRunningApp(), trusted: self?.isAccessibilityTrusted() ?? false)
+            }
+        }
+        // System Settings posts this when any accessibility grant changes; the new trust value lands a moment later.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil
+        ) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                guard let self else { return }
+                self.observeHost(app: self.douyinRunningApp(), trusted: self.isAccessibilityTrusted())
+            }
+        }
+    }
+
+    /// Advances the revision when what the phone shows about Douyin's process or the accessibility grant moved.
+    func observeHost(app: NSRunningApplication?, trusted: Bool) {
+        let host = HostSnapshot(accessibility: trusted, pid: app?.processIdentifier, frontmost: app?.isActive ?? false)
+        let changed = stateLock.withLock { () -> Bool in
+            defer { observedHost = host }
+            return observedHost != host
+        }
+        if changed { notifyStateChanged() }
     }
 
     // MARK: - Status & Diagnostics
@@ -482,8 +663,12 @@ final class DouyinController {
         pendingFeed: DouyinFeedSnapshot? = nil
     ) -> [String: Any] {
         let app = douyinRunningApp()
-        let audio = currentAudioState()
         let trusted = isAccessibilityTrusted()
+        observeHost(app: app, trusted: trusted)
+        // Read before anything else: a change that lands while this status is built then makes the phone's
+        // next held request return at once, never the other way round.
+        let revision = pendingFeed?.revision ?? currentStatusRevision
+        let audio = currentAudioState()
         let pid = app?.processIdentifier
         refreshFeedStateAsync(for: pid, trusted: trusted)
         let snapshot = pendingFeed ?? cachedFeedStateNonBlocking(for: pid, trusted: trusted)
@@ -494,6 +679,7 @@ final class DouyinController {
 
         var dict: [String: Any] = [
             "ok": true,
+            "rev": revision,
             "appVersion": appVersion,
             "accessibility": trusted,
             "douyinRunning": app != nil,
@@ -516,6 +702,7 @@ final class DouyinController {
         } else {
             dict["volume"] = NSNull()
         }
+        dict.merge(Self.douyinVersionFields) { _, new in new }
         dict.merge(snapshot.fields) { _, new in new }
         return dict
     }
@@ -547,6 +734,7 @@ final class DouyinController {
         } else {
             dict["volume"] = NSNull()
         }
+        dict.merge(Self.douyinVersionFields) { _, new in new }
         dict.merge(snapshot.fields) { _, new in new }
         return dict
     }
@@ -565,19 +753,25 @@ final class DouyinController {
         }
         if let command = SeriesAction(rawValue: action) {
             let snapshot = seriesSnapshot(command, payload: payload)
+            if snapshot.error == nil && (command == .next || command == .select) { settleFeedAfterNavigation() }
             return ActionOutcome(ok: snapshot.error == nil, error: snapshot.error, seriesSnapshot: snapshot)
         }
         // Cancel pending automatic input as soon as the request arrives, even if actionQueue is busy.
-        if action == "next" || action == "prev" {
-            stateLock.withLock {
+        let isSwipe = action == "next" || action == "prev"
+        if isSwipe {
+            let hadSeries = stateLock.withLock { () -> Bool in
                 manualNavigationGeneration &+= 1
+                let hadSeries = feed.seriesTitle != nil
                 feed.seriesTitle = nil
                 feedUpdatedAt = .distantPast
+                beginFeedSettlingLocked()
+                return hadSeries
             }
+            if hadSeries { notifyStateChanged() }
         }
         // actionQueue serialises keyboard events only; system audio never waits behind it.
         if let outcome = handleAudioAction(action, payload: payload) { return outcome }
-        return actionQueue.sync {
+        let outcome = actionQueue.sync { () -> ActionOutcome in
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
             switch action {
@@ -618,6 +812,8 @@ final class DouyinController {
                 return ActionOutcome(ok: false, error: "不支持的操作: \(action)")
             }
         }
+        if isSwipe { scheduleFeedSettle() }
+        return outcome
     }
 
     // MARK: - Sleep Handling
@@ -737,7 +933,8 @@ final class DouyinController {
         if expired { clearSleepTimerLocked() }
         stateLock.unlock()
 
-        notifyStateChanged()
+        // The countdown ticking down is not a status change; its start, cancellation and expiry are.
+        if expired { notifyStateChanged() } else { notifyDisplayChanged() }
         if expired {
             executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation)
         }
@@ -951,11 +1148,13 @@ final class DouyinController {
         }
     }
 
+    private var feedProbingEnabled: Bool { !isDryRunSmokeTest || dryRunFeed != nil }
+
     func refreshFeedStateAsync(for pid: pid_t?, trusted: Bool) {
-        guard !isDryRunSmokeTest else { return }
+        guard feedProbingEnabled else { return }
         let generation: WatchGeneration? = stateLock.withLock {
-            guard !feed.opening, !feedRefreshPending,
-                  feedPID != pid || Date().timeIntervalSince(feedUpdatedAt) >= 2 else { return nil }
+            guard !feed.opening, !feedRefreshPending, !isFeedSettlingLocked(),
+                  feedPID != pid || Date().timeIntervalSince(feedUpdatedAt) >= Self.feedFreshness else { return nil }
             feedRefreshPending = true
             return (launchGeneration, manualNavigationGeneration)
         }
@@ -963,19 +1162,89 @@ final class DouyinController {
         feedQueue.async {
             defer { self.stateLock.withLock { self.feedRefreshPending = false } }
             guard self.stateLock.withLock({ self.launchGeneration == generation.launch }) else { return }
-            let state = self.probeFeedState(pid: pid, trusted: trusted)
-            let title = trusted ? pid.flatMap { self.probeSeriesTitle(pid: $0) } : nil
-            let changed = self.stateLock.withLock {
-                guard self.launchGeneration == generation.launch, self.manualNavigationGeneration == generation.manual else { return false }
-                let changed = self.feed.state != state || self.feedPID != pid
-                if self.feedPID != pid || (state == .recommend && self.feed.state != .recommend) { self.feed.error = nil }
-                self.feed.state = state
-                self.feed.seriesTitle = title
-                self.feedPID = pid
-                self.feedUpdatedAt = Date()
-                return changed
-            }
-            if changed { self.notifyStateChanged() }
+            self.commitFeedReading(self.readFeed(pid: pid, trusted: trusted), pid: pid, generation: generation, fresh: true)
+        }
+    }
+
+    // Runs only on feedQueue.
+    private func readFeed(pid: pid_t?, trusted: Bool) -> DouyinFeedReading {
+        if let dryRunFeed { return dryRunFeed.probe(pid, trusted) }
+        let state = probeFeedState(pid: pid, trusted: trusted)
+        let title = trusted ? pid.flatMap { probeSeriesTitle(pid: $0) } : nil
+        return DouyinFeedReading(state: state, seriesTitle: title)
+    }
+
+    /// The only writer of probed feed state. A reading from before a newer launch or swipe is dropped,
+    /// and only a reading that held still counts as fresh, so the next probe is never held back by a guess.
+    private func commitFeedReading(_ reading: DouyinFeedReading, pid: pid_t?, generation: WatchGeneration, fresh: Bool) {
+        let changed = stateLock.withLock { () -> Bool in
+            guard launchGeneration == generation.launch, manualNavigationGeneration == generation.manual else { return false }
+            let changed = feed.state != reading.state || feed.seriesTitle != reading.seriesTitle || feedPID != pid
+            if feedPID != pid || (reading.state == .recommend && feed.state != .recommend) { feed.error = nil }
+            feed.state = reading.state
+            feed.seriesTitle = reading.seriesTitle
+            feedPID = pid
+            feedUpdatedAt = fresh ? Date() : .distantPast
+            return changed
+        }
+        if changed { notifyStateChanged() }
+    }
+
+    // MARK: - Settling After Navigation
+
+    // A launch or swipe makes the marker stale by itself, so nothing has to clear it on those paths.
+    private func isFeedSettlingLocked() -> Bool {
+        guard let settling = feedSettling else { return false }
+        return settling.launch == launchGeneration && settling.manual == manualNavigationGeneration
+    }
+
+    private func beginFeedSettlingLocked() {
+        guard feedProbingEnabled else { feedSettling = nil; return }
+        feedSettleCount &+= 1
+        feedSettling = FeedSettling(launch: launchGeneration, manual: manualNavigationGeneration, token: feedSettleCount)
+    }
+
+    /// Series and launch changes move the page without a swipe; they settle the same way.
+    private func settleFeedAfterNavigation() {
+        stateLock.withLock { beginFeedSettlingLocked() }
+        scheduleFeedSettle()
+    }
+
+    /// Douyin animates between videos, so reading at once sees the old one or nothing. Wait out the
+    /// animation, then read until two readings in a row agree. A newer swipe, launch or settle ends this run.
+    private func scheduleFeedSettle() {
+        let claimed: FeedSettling? = stateLock.withLock {
+            guard var settling = feedSettling, !settling.scheduled, isFeedSettlingLocked() else { return nil }
+            settling.scheduled = true
+            feedSettling = settling
+            return settling
+        }
+        guard let settling = claimed else { return }
+        let timing = dryRunFeed?.timing ?? FeedSettler.Timing()
+        feedQueue.asyncAfter(deadline: .now() + timing.firstDelay) {
+            self.settleFeed(settling, settler: FeedSettler(timing: timing))
+        }
+    }
+
+    // Runs only on feedQueue; each step re-arms the next one instead of sleeping, so launches are never blocked.
+    private func settleFeed(_ settling: FeedSettling, settler: FeedSettler) {
+        let proceed = stateLock.withLock { () -> Bool in
+            // A newer settle owns the marker now; a launch in progress will start its own.
+            guard feedSettling?.token == settling.token else { return false }
+            guard isFeedSettlingLocked(), !feed.opening else { feedSettling = nil; return false }
+            return true
+        }
+        guard proceed else { return }
+        let generation: WatchGeneration = (settling.launch, settling.manual)
+        let pid = dryRunFeed != nil ? dryRunFeed?.pid : douyinRunningApp()?.processIdentifier
+        var settler = settler
+        let verdict = settler.accept(readFeed(pid: pid, trusted: isAccessibilityTrusted()))
+        switch verdict {
+        case .recheck(let delay):
+            feedQueue.asyncAfter(deadline: .now() + delay) { self.settleFeed(settling, settler: settler) }
+        case .settled(let reading), .gaveUp(let reading):
+            commitFeedReading(reading, pid: pid, generation: generation, fresh: verdict == .settled(reading))
+            stateLock.withLock { if feedSettling?.token == settling.token { feedSettling = nil } }
         }
     }
 
@@ -989,7 +1258,9 @@ final class DouyinController {
             let app = douyinRunningApp()
             let pid = app?.processIdentifier
             let (accepted, generation): (DouyinFeedSnapshot, WatchGeneration?) = stateLock.withLock {
-                guard !feed.opening else { return (feed, nil) }
+                var receipt = feed
+                receipt.revision = statusRevision
+                guard !feed.opening else { return (receipt, nil) }
                 launchGeneration &+= 1
                 if pid == nil { feed.state = .notRunning }
                 else if pid != feedPID { feed.state = .unknown }
@@ -997,7 +1268,9 @@ final class DouyinController {
                 feed.opening = true
                 feed.error = nil
                 feed.seriesTitle = nil
-                return (feed, (launchGeneration, manual))
+                receipt = feed
+                receipt.revision = statusRevision
+                return (receipt, (launchGeneration, manual))
             }
             let pending = ActionOutcome(ok: true, error: nil, pendingFeed: accepted)
             guard let generation else { return pending }
@@ -1049,9 +1322,11 @@ final class DouyinController {
             guard generation.launch == launchGeneration else { return }
             feed = DouyinFeedSnapshot(state: state, opening: false, error: error)
             feedPID = pid
-            feedUpdatedAt = Date()
+            // The series of the first video is unknown until it has been read after the page settled.
+            feedUpdatedAt = .distantPast
         }
         notifyStateChanged()
+        if state == .recommend { settleFeedAfterNavigation() }
         return ActionOutcome(ok: error == nil, error: error)
     }
 
@@ -1873,7 +2148,15 @@ final class DouyinController {
         return nil
     }
 
+    /// The one entry for every change a phone can see: advances the status revision, which wakes held
+    /// status requests, and refreshes the Mac window. Changes only the Mac shows use `notifyDisplayChanged`.
     private func notifyStateChanged() {
+        stateLock.withLock { statusRevision &+= 1 }
+        onStatusRevisionAdvance?()
+        notifyDisplayChanged()
+    }
+
+    private func notifyDisplayChanged() {
         let callback = onStateDidChange
         DispatchQueue.main.async {
             callback?()

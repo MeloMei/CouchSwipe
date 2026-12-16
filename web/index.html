@@ -1005,6 +1005,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   const VOLUME_STREAM_MS = 70;
   const POLL_MS = 3000;
   const REQUEST_TIMEOUT_MS = 3000;
+  // A held status request answers the moment the Mac changes, or after STATUS_HOLD_S with nothing new. The
+  // request may outlive its hold by the grace before it counts as a dead link, so that is also how long a
+  // silently vanished Mac can go unnoticed. The Mac holds for at most ~25s; a shorter hold keeps this bounded.
+  const STATUS_HOLD_S = 8;
+  const STATUS_HOLD_GRACE_MS = 3000;
+  // Held requests that come back unchanged sooner than this are never re-issued faster than this.
+  const STATUS_MIN_GAP_MS = 1000;
+  const RECONNECT_BACKOFF_MS = [800, 1600, 3200, 5000];
   // Finishing up can wait for an in-flight cold launch, graceful quit, and display sleep.
   const POWER_TIMEOUT_MS = 35000;
   const FAILURE_TOAST_GAP_MS = 2500;
@@ -1361,6 +1369,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   function invalidateConnection() {
     connectionGen++;
     stopPolling();
+    resetStatusStream();
     if (pairAttempt) clearTimeout(pairAttempt.discoveryTimeout);
     pairAttempt = null;
     statusController = null;
@@ -1396,7 +1405,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       if (stale()) throw new ApiError('cancelled');
       if (controller.signal.aborted) throw new ApiError('network');
       if (!res.ok) throw new ApiError('http', data);
-      if (path === '/api/status' && !(data && data.ok === true
+      if (path.startsWith('/api/status') && !(data && data.ok === true
           && typeof data.port === 'number' && typeof data.host === 'string')) {
         throw new ApiError('protocol');
       }
@@ -1548,12 +1557,28 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     renderStatus();
   }
 
+  // The Mac stamps every status with a revision that moves on each visible change. It orders snapshots
+  // (a response older than one already shown is dropped, whatever order the network delivered them in) and
+  // is what a held request waits on. Statuses without one come from a Mac that predates holding.
+  let statusRev = null;
+  let holdUnsupported = false;
+  function resetStatusStream() {
+    statusRev = null;
+    holdUnsupported = false;
+    pollFailures = 0;
+  }
+
   let lastStatusSequence = 0;
   function mergeStatus(data, sequence, audioResponseSequence = sequence) {
     if (!data || typeof data !== 'object') return;
     const src = data.status && typeof data.status === 'object' ? data.status : data;
-    if (pendingVolume === null && audioResponseSequence >= lastAudioSequence) {
-      lastAudioSequence = audioResponseSequence;
+    const rev = typeof src.rev === 'number' ? src.rev : null;
+    if (rev !== null && statusRev !== null && rev < statusRev) return;
+    // Equal revisions describe the same state, so request order still decides between them.
+    const newerRevision = rev !== null && (statusRev === null || rev > statusRev);
+    if (rev !== null) statusRev = rev;
+    if (pendingVolume === null && (newerRevision || audioResponseSequence >= lastAudioSequence)) {
+      lastAudioSequence = Math.max(lastAudioSequence, audioResponseSequence);
       if (typeof src.volume === 'number') state.volume = Math.round(src.volume);
       else if (src.volume === null) state.volume = null;
       if (typeof src.muted === 'boolean') state.muted = src.muted;
@@ -1561,8 +1586,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       if ('volume' in src) state.audioFresh = true;
     }
     // A slower heartbeat must not restore the page or opening flag from before the action receipt.
-    if (sequence >= lastStatusSequence) {
-      lastStatusSequence = sequence;
+    if (newerRevision || sequence >= lastStatusSequence) {
+      lastStatusSequence = Math.max(lastStatusSequence, sequence);
       state.status = Object.assign(state.status || {}, src);
       if (typeof src.sleepTimerRemainingSec === 'number') state.statusAt = Date.now();
     }
@@ -1570,36 +1595,103 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   }
 
   let statusController = null;
-  async function refreshStatus(force) {
-    if (pairAttempt || !state.token || state.link === 'auth') return;
+  function supersedeStatusRequest() {
+    if (!statusController) return;
+    requests.delete(statusController);
+    statusController.abort();
+    statusController = null;
+  }
+
+  // One status request at a time. `hold` asks the Mac to keep it until its status changes; a forced
+  // request replaces whatever is in flight. Settles as 'ok', 'failed', or 'superseded' (replaced, or the
+  // connection moved on) and says whether the revision moved and how long the Mac took.
+  async function fetchStatus(force, hold) {
+    const superseded = { outcome: 'superseded' };
+    if (pairAttempt || !state.token || state.link === 'auth') return superseded;
     if (statusController) {
-      if (!force) return;
-      requests.delete(statusController);
-      statusController.abort();
-      statusController = null;
+      if (!force) return superseded;
+      supersedeStatusRequest();
     }
     const controller = new AbortController();
     statusController = controller;
     const sequence = ++audioSequence;
+    const sentRev = statusRev;
+    const path = hold ? `/api/status?wait=${STATUS_HOLD_S}&rev=${sentRev}` : '/api/status';
+    const timeout = hold ? STATUS_HOLD_S * 1000 + STATUS_HOLD_GRACE_MS : REQUEST_TIMEOUT_MS;
+    const startedAt = performance.now();
     try {
-      const data = await api('/api/status', undefined, controller);
-      if (statusController === controller) {
-        mergeStatus(data, sequence);
-      }
-    } catch { /* reflected by link state */ } finally {
+      const data = await api(path, undefined, controller, timeout);
+      if (statusController !== controller) return superseded;
+      // A Mac that does not know `wait` answers at once and without a revision: fall back to the timer.
+      holdUnsupported = typeof data.rev !== 'number';
+      mergeStatus(data, sequence);
+      return { outcome: 'ok', advanced: data.rev !== sentRev, elapsed: performance.now() - startedAt };
+    } catch (err) {
+      if (statusController !== controller || err.kind === 'cancelled') return superseded;
+      return { outcome: 'failed' };
+    } finally {
       if (statusController === controller) statusController = null;
     }
   }
 
+  async function refreshStatus(force) {
+    const result = await fetchStatus(force, false);
+    if (result.outcome !== 'superseded') schedulePoll(result);
+  }
+
+  // One live polling session at a time; a new id retires every timer and reply of the one before.
+  let pollRun = 0;
   let pollTimer = 0;
-  function startPolling({ force = false, immediate = true } = {}) {
+  let pollFailures = 0;
+  const pollDue = (delay) => {
+    clearTimeout(pollTimer);
+    const run = pollRun;
+    pollTimer = setTimeout(async () => {
+      pollTimer = 0;
+      const hold = !holdUnsupported && statusRev !== null;
+      const result = await fetchStatus(false, hold);
+      if (run === pollRun && result.outcome !== 'superseded') schedulePoll(result, hold);
+    }, delay);
+  };
+
+  // Decides when the next status request goes out. A held request is re-issued at once, since the Mac is
+  // the one that waits; without holding it is the old fixed beat; after a failure it backs off and reconnects.
+  function schedulePoll(result, held = false) {
+    if (!pollRun || pollTimer) return;
+    if (result.outcome === 'failed') {
+      // The next attempt starts from a plain read, and may meet a Mac that has been updated meanwhile.
+      statusRev = null;
+      holdUnsupported = false;
+      pollDue(RECONNECT_BACKOFF_MS[Math.min(pollFailures++, RECONNECT_BACKOFF_MS.length - 1)]);
+      return;
+    }
+    pollFailures = 0;
+    if (holdUnsupported || statusRev === null) { pollDue(POLL_MS); return; }
+    // A Mac that returns unchanged and early is not holding; never re-ask faster than STATUS_MIN_GAP_MS.
+    const early = held && !result.advanced && result.elapsed < STATUS_MIN_GAP_MS;
+    pollDue(early ? STATUS_MIN_GAP_MS - result.elapsed : 0);
+  }
+
+  function startPolling({ immediate = true } = {}) {
     stopPolling();
     syncRediscovery();
     if (pairAttempt || !state.token || state.link === 'auth' || document.visibilityState !== 'visible') return;
-    if (immediate) refreshStatus(force);
-    pollTimer = setInterval(() => refreshStatus(false), POLL_MS);
+    pollRun++;
+    if (immediate) {
+      // What was read before the page went away says nothing about the Mac now: ask plainly, then hold.
+      statusRev = null;
+      pollDue(0);
+    } else {
+      pollDue(holdUnsupported || statusRev === null ? POLL_MS : 0);
+    }
   }
-  function stopPolling() { clearInterval(pollTimer); pollTimer = 0; }
+  function stopPolling() {
+    pollRun = 0;
+    clearTimeout(pollTimer);
+    pollTimer = 0;
+    supersedeStatusRequest();
+  }
+  window.addEventListener('online', () => { if (state.link === 'off') startPolling(); });
 
   function sleepRemaining() {
     const s = state.status;
@@ -3795,7 +3887,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (state.token) {
       setLink('connecting');
       toast('正在刷新连接…');
-      startPolling({ force: true });
+      startPolling();
     } else {
       showPair('missing');
     }
@@ -3953,7 +4045,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       requestWakeLock();
       if (rollTonight()) bumpTonight(0);
       // Audio may have changed on the Mac while away: read it afresh before anything leans on the old reading.
-      if (state.token && state.link !== 'auth') startPolling({ force: true });
+      if (state.token && state.link !== 'auth') startPolling();
     } else {
       state.audioFresh = false;
       dropQueuedVolumeKeys(false);
