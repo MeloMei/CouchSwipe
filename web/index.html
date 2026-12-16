@@ -243,11 +243,12 @@ body.intro #intro{opacity:1}
 /* The ring closes in on the lens while the press charges, so the wait to 2.0× reads as progress. */
 .lens .ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--mu);opacity:0;transform:scale(1.5);transition:opacity .15s,transform 0s .15s}
 body.charging .lens .ring{opacity:.7;transform:scale(1.04);transition:opacity var(--charge-span) linear,transform var(--charge-span) linear}
-.lens svg{font-size:42px}
+.lens svg{font-size:42px;opacity:0}
 .lens b{font-size:30px;font-weight:500;letter-spacing:-.02em;opacity:0}
 body.charging .lens{opacity:.55;transform:scale(.97);transition:opacity .3s .05s,transform .3s var(--ease) .05s}
-body.charging .lens svg{opacity:0}
 body.holding .lens,.lens.blip{opacity:1;transform:none}
+/* One glyph at a time inside the lens: the tap flash shows play / pause, a hold shows the speed, never both. */
+.lens.blip svg{opacity:1}
 body.holding .lens b{opacity:1}
 body.holding .lens svg{opacity:0}
 
@@ -666,7 +667,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   .sbar{transform:none!important}
   #modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
-  .lens,.rail-cap,.lb-stage img,.press,.sheen,.rs.drag .kb{transform:none!important}
+  .lens,.lens .ring,.rail-cap,.lb-stage img,.press,.sheen,.rs.drag .kb{transform:none!important}
   .cmt.enter,.c-replies.enter,.rd-in,.ep.enter{animation:fadeIn .15s ease both!important}
   .rd-skeleton,.icon-btn.busy svg,.spin,.rs.snap .kb{animation:none!important}
   .panel,.mr{transform:none!important;opacity:0}
@@ -2046,6 +2047,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     if (gesture.id === null || gesture.axis) return;
     gesture.holding = true;
     releaseSecondTap();
+    els.lens.classList.remove('blip');
     dropCharge();
     hideIntro();
     quietSay();
@@ -2194,8 +2196,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       if (dist(e.clientX, e.clientY, pendingTap.x, pendingTap.y) < DOUBLE_TAP_RADIUS) secondTap = true;
       else flushPendingTap();
     }
-    if (!gesture.edge) gesture.chargeTimer = setTimeout(() => { if (gesture.id !== null && !gesture.axis) document.body.classList.add('charging'); }, CHARGE_MS);
-    gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
+    // The rail edge belongs to volume: pausing there before a drag must not start 2× and swallow the drag.
+    if (!gesture.edge) {
+      gesture.chargeTimer = setTimeout(() => { if (gesture.id !== null && !gesture.axis) document.body.classList.add('charging'); }, CHARGE_MS);
+      gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
+    }
   }
 
   function onPointerMove(e) {
