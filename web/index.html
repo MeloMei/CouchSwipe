@@ -15,11 +15,12 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <script>
-  // Resolve an explicit theme before first paint so the page never flashes the other palette.
+  // Resolve the theme before first paint so the page never flashes the other palette. The remote is used in bed with
+  // the lights off, so it is dark unless light was chosen; it does not follow the phone's system setting.
   (function () {
     var saved = null;
     try { saved = localStorage.getItem('couchswipe_theme'); } catch (e) { /* storage unavailable */ }
-    if (saved === 'light' || saved === 'dark') document.documentElement.setAttribute('data-theme', saved);
+    document.documentElement.setAttribute('data-theme', saved === 'light' ? 'light' : 'dark');
   })();
 </script>
 <style>
@@ -74,39 +75,6 @@
     radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.6),transparent 74%),
     radial-gradient(74% 9% at 50% 90%,rgb(0 0 0/.08),transparent 78%),
     linear-gradient(180deg,#F2F2F4,#EDEDF0 40%,#E9E9EC 78%,#F2F2F4);
-}
-@media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]){
-    color-scheme:dark;
-    --cv:#0F0F11;
-    --card:#1B1B1E;
-    --card2:#26262A;
-    --fillc:rgb(255 255 255/.09);
-    --fill2:rgb(255 255 255/.15);
-    --ru:rgb(255 255 255/.08);
-    --ink:#F2F2F4;
-    --i2:rgb(242 242 244/.72);
-    --mu:rgb(242 242 244/.58);
-    --inv:#111113;
-    --gt:52 52 57;
-    --gbr:calc(1.26 - .2 * var(--n));
-    --grim:calc(.55 - .33 * var(--n));
-    --edge:rgb(0 0 0/.55);
-    --drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);
-    --kb:#F5F5F7;
-    --kbsh:0 0 0 .5px rgb(0 0 0/.4),0 1px 4px rgb(0 0 0/.45);
-    --shadow:0 16px 40px rgb(0 0 0/.5);
-    --scrim:rgb(6 6 8/.55);
-    --sheen:radial-gradient(closest-side,rgb(255 255 255/.22),rgb(255 255 255/.06) 60%,transparent);
-    --grain:.05;
-    --grain-blend:overlay;
-    --dark-only:block;
-    --light-only:none;
-    --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.07),transparent 74%),
-      radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.045),transparent 74%),
-      radial-gradient(74% 9% at 50% 90%,rgb(255 255 255/.17),transparent 78%),
-      linear-gradient(180deg,#0F0F11,#141416 40%,#0E0E10 78%,#0F0F11);
-  }
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
@@ -447,9 +415,6 @@ body.has-series #toast{bottom:calc(var(--sa-b) + 26px + var(--dock-h) + 112px)}
    in the dark the lit parts are dimmed glass, so the last screen of the night never glares. */
 #nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;
   background:var(--cv);transform:translate3d(0,-100%,0);transition:transform .24s var(--ease),visibility 0s .24s}
-@media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]) #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
-}
 :root[data-theme="dark"] #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
 #nightSheet.open{transform:none;transition:transform .3s var(--ease),visibility 0s}
 #nightSheet .air{top:0;bottom:0}
@@ -1212,32 +1177,22 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   // Must stay equal to the page canvas --cv and to MainActivity BG_DARK / BG_LIGHT.
   const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' };
-  const systemDark = matchMedia('(prefers-color-scheme: dark)');
-  const explicitTheme = () => document.documentElement.getAttribute('data-theme');
-  const effectiveDark = () => (explicitTheme() ? explicitTheme() === 'dark' : systemDark.matches);
+  const effectiveDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
   function syncTheme() {
     const dark = effectiveDark();
     els.themeColor.setAttribute('content', dark ? CANVAS.dark : CANVAS.light);
     callBridge('setSystemBarStyle', dark);
-    callBridge('setThemePreference', explicitTheme() || 'system');
+    callBridge('setThemePreference', dark ? 'dark' : 'light');
   }
 
-  // Toggling back to what the system already shows returns to following the system.
   function toggleTheme() {
     const next = effectiveDark() ? 'light' : 'dark';
-    const systemValue = systemDark.matches ? 'dark' : 'light';
-    if (next === systemValue) {
-      document.documentElement.removeAttribute('data-theme');
-      storage.remove(THEME_KEY);
-    } else {
-      document.documentElement.setAttribute('data-theme', next);
-      storage.set(THEME_KEY, next);
-    }
+    document.documentElement.setAttribute('data-theme', next);
+    storage.set(THEME_KEY, next);
     haptic('tick');
     syncTheme();
   }
-  systemDark.addEventListener('change', syncTheme);
 
   /* ── liquid glass ── */
 
