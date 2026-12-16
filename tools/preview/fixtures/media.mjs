@@ -87,7 +87,7 @@ function picture(width, height, seed) {
   const random = rng(seed);
   const palette = PALETTES[seed % PALETTES.length];
   const [deep, mid, light] = palette;
-  const draw = SCENES[(seed >> 3) % SCENES.length];
+  const draw = SCENES[Math.floor(rng(seed * 31 + 11)() * SCENES.length)];
   const sky = `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${deep}"/><stop offset="1" stop-color="${mid}"/></linearGradient></defs>`;
   return svg(width, height, `${sky}<rect width="${width}" height="${height}" fill="url(#g)"/>${draw(random, width, height, palette)}`);
 }

@@ -61,6 +61,16 @@ class Cdp {
   close() { try { this.socket.close(); } catch { /* already closed */ } }
 }
 
+// Every live browser is killed however this process ends, including Ctrl-C and uncaught errors.
+const liveBrowsers = new Set();
+let exitHooksInstalled = false;
+function installExitHooks() {
+  if (exitHooksInstalled) return;
+  exitHooksInstalled = true;
+  process.on('exit', () => { for (const cleanup of liveBrowsers) cleanup(); });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
+}
+
 export async function launchBrowser() {
   if (!fs.existsSync(CHROME)) throw new Error(`找不到无头浏览器: ${CHROME}（可用 COUCHSWIPE_CHROME 指定）`);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'couchswipe-shoot-'));
@@ -75,11 +85,12 @@ export async function launchBrowser() {
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    liveBrowsers.delete(cleanup);
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
     try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
   };
-  process.once('exit', cleanup);
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { cleanup(); process.exit(130); });
+  installExitHooks();
+  liveBrowsers.add(cleanup);
 
   try {
     const endpoint = await new Promise((resolve, reject) => {
@@ -447,9 +458,11 @@ export function parseStepText(text) {
     case 'release': return { release: true };
     case 'hold': return { hold: { at: args.length >= 2 && /^-?[\d.]+$/.test(args[0]) ? [num(args[0]), num(args[1])] : args[0], ms: num(args.at(-1)) || 600 } };
     case 'hold-down': return { hold: { at: args.length >= 2 ? [num(args[0]), num(args[1])] : args[0], ms: 200, release: false } };
-    case 'wait': return { wait: /^[\d.]+$/.test(rest) ? num(rest) : { for: rest } };
+    case 'wait': return { wait: /^[\d.]+$/.test(rest) ? num(rest) : { for: /^[#.[]/.test(rest) ? `!!document.querySelector(${JSON.stringify(rest)})` : rest } };
     case 'shot': return { shot: rest };
     case 'scene': return { scene: rest };
+    case 'set': return { set: JSON.parse(rest) };
+    case 'reload': return { reload: true };
     case 'eval': return { eval: rest };
     case 'frames': return { frames: { name: args[0], do: parseStepText(args.slice(1).join(' ')) } };
     case 'burst': return { burst: { name: args[0], fps: num(args[1]) || 20, ms: num(args[2]) || 600 } };
@@ -462,8 +475,9 @@ export function normalizeSteps(steps) {
 }
 
 export class Runner {
-  constructor({ browser, phone, mock, outDir }) {
-    Object.assign(this, { browser, phone, mock, outDir });
+  // `baseline` is the mock state a reload returns to, so each state in a run starts from the same Mac.
+  constructor({ browser, phone, mock, outDir, baseline = { scene: 'default' } }) {
+    Object.assign(this, { browser, phone, mock, outDir, baseline });
     this.log = [];
   }
 
@@ -499,7 +513,10 @@ export class Runner {
       case 'scene': return this.control('scene', { scene: value });
       case 'set': return this.control('set', value);
       case 'eval': return phone.evalAsync(`(async () => { ${value} })()`);
-      case 'reload': return phone.goto(this.url);
+      case 'reload':
+        await this.control('scene', { scene: this.baseline.scene });
+        await this.control('set', { video: this.baseline.video ?? 0 });
+        return phone.goto(this.url);
       case 'frames': {
         const result = await phone.frames(() => this.step(normalizeSteps([value.do])[0]), { ...value, dir: this.outDir });
         this.log.push(...result.files);
@@ -597,7 +614,7 @@ async function main() {
     latency: Number(options.latency || 0),
   }, async (context) => {
     const phone = await openPhone(context, { path: options.path || '/', signedIn: !options.noToken });
-    const runner = new Runner({ browser: context.browser, phone, mock: context.mock, outDir: out });
+    const runner = new Runner({ browser: context.browser, phone, mock: context.mock, outDir: out, baseline: { scene: options.scene || 'default', video: options.video === undefined ? 0 : Number(options.video) } });
     runner.url = phone.url;
     if (!steps.length) steps.push({ shot: positional[0] || 'home' });
     await runner.run(steps);
