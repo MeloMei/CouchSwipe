@@ -352,8 +352,6 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 #toast{position:fixed;left:50%;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px);padding:11px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:15px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
   opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0)}
-/* Over the finish-up layer the toast sits in its empty middle, clear of the slide and the quit button. */
-body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 #toast.warn{font-weight:600}
 
 /* ── dock: six actions share one glass body ── */
@@ -370,19 +368,22 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 .sheet.open .scrim{opacity:1}
 /* Reading surfaces are matte cards, never glass. */
 .panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
-  transform:translate3d(0,110%,0);transition:transform .26s var(--ease)}
-.sheet.open .panel{transform:none}
+  transform:translate3d(0,110%,0);transition:transform .2s var(--ease)}
+.sheet.open .panel{transform:none;transition-duration:.26s}
+/* Hand-off between two sheets: the one leaving clears the stage in the first third, the one arriving starts once it is mostly gone. */
+.sheet.yield .panel,.sheet.yield .mr{transition-duration:.08s}
+.sheet.late .panel,.sheet.late .mr{transition-delay:.07s}
 .grip{width:36px;height:4px;border-radius:2px;background:var(--fill2);margin:0 auto 14px}
-.head{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px 12px}
+.head{padding:0 2px 12px}
 .head h3{font-size:17px;font-weight:600;color:var(--ink)}
-.head .sub{font-size:13px;color:var(--mu)}
 .icon-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--i2);font-size:20px;flex:none}
 .opt{width:100%;height:52px;margin-bottom:8px;border-radius:18px;background:var(--fillc);color:var(--ink);font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:9px;position:relative;overflow:hidden;transition:transform .15s var(--ease)}
 .opt svg{font-size:19px}
 .opt.primary{background:var(--ink);color:var(--inv);font-weight:600}
 .opt.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--ru);color:var(--i2)}
 .opt.press{transform:scale(.97)}
-.cancel{width:100%;height:46px;color:var(--i2);font-size:14px;font-weight:500;letter-spacing:.1em}
+.cancel{width:100%;height:46px;color:var(--i2);font-size:14px;font-weight:500;letter-spacing:.1em;transition:transform .15s var(--ease)}
+.cancel.press{transform:scale(.97)}
 .gestures{list-style:none;margin:0 2px 8px}
 .gestures li{display:flex;align-items:center;justify-content:space-between;height:46px;border-bottom:1px solid var(--ru);font-size:15px}
 .gestures li:last-child{border-bottom:0}
@@ -392,7 +393,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 /* More: a glass menu drawn out of the More key and folded back into it. */
 #moreSheet .scrim{background:transparent}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
-  opacity:0;transform:scale(.95);transform-origin:calc(100% - 26px) 100%;transition:opacity .16s,transform .22s var(--ease);--ra:160deg}
+  opacity:0;transform:scale(.95);transform-origin:calc(100% - 33px) 100%;transition:opacity .16s,transform .22s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
@@ -420,24 +421,30 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 #updateRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 6px 0 14px;font-size:14px;color:var(--i2)}
 
 /* Liquid range (RangeSlider): a solid pill at rest, a clear refracting lens while dragged. */
-.rs{position:relative;height:28px;touch-action:none;cursor:pointer;--p:.5}
-.rs .tr{position:absolute;left:0;right:0;top:12px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
+.rs{position:relative;height:40px;touch-action:none;cursor:pointer;--p:.5}
+.rs .tr{position:absolute;left:0;right:0;top:18px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
 .rs .fl{position:absolute;inset:0;background:var(--ink);transform:scaleX(var(--p));transform-origin:0 50%}
-.rs .dt{position:absolute;top:11px;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--fill2)}
+.rs .dt{position:absolute;top:17px;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--fill2)}
 .rs .nw{position:absolute;inset:0;transform:translate3d(calc(var(--p) * 100%),0,0);pointer-events:none}
-.rs .kb{position:absolute;left:-13px;top:5px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform .22s var(--ease),background-color .22s,box-shadow .22s}
+.rs .kb{position:absolute;left:-13px;top:11px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform .22s var(--ease),background-color .22s,box-shadow .22s}
 .rs.drag .kb{transform:scale(1.5,1.35);background:rgb(255 255 255/.1);
   box-shadow:inset 0 1px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.4),inset 0 0 8px rgb(255 255 255/.45),0 0 0 .5px rgb(0 0 0/.18),0 3px 10px rgb(0 0 0/.22);
   -webkit-backdrop-filter:blur(.6px) brightness(1.15);backdrop-filter:var(--rf,) blur(.6px) brightness(1.15)}
 /* Snapping onto a named level is a hitstop: one small swell, no positional overshoot. */
 .rs.snap .kb{animation:snap .16s ease-out}
 @keyframes snap{50%{transform:scale(1.62,1.24)}}
-.gpre{position:relative;height:30px}
-.gpre button{position:absolute;top:0;height:30px;padding:0 6px;transform:translateX(-50%);font-size:13px;color:var(--mu);white-space:nowrap;transition:color .15s}
+.gpre{position:relative;height:36px}
+.gpre button{position:absolute;top:0;height:36px;padding:0 10px;transform:translateX(-50%);font-size:13px;color:var(--mu);white-space:nowrap;transition:color .15s}
 .gpre button[aria-pressed="true"]{color:var(--ink);font-weight:500}
 
-/* Finish up: the remote slides away under a full-height layer of plain air and glass controls. */
-#nightSheet{background:var(--cv);transform:translate3d(0,-100%,0);transition:transform .3s var(--ease),visibility 0s .3s}
+/* Finish up: the remote slides away under a full-height layer of plain air. Every control sits in the lower half, where a lying thumb reaches;
+   in the dark the lit parts are dimmed glass, so the last screen of the night never glares. */
+#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;
+  background:var(--cv);transform:translate3d(0,-100%,0);transition:transform .24s var(--ease),visibility 0s .24s}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
+}
+:root[data-theme="dark"] #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
 #nightSheet.open{transform:none;transition:transform .3s var(--ease),visibility 0s}
 #nightSheet .air{top:0;bottom:0}
 .nt-body{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;gap:12px;padding:calc(var(--sa-t) + 10px) 18px calc(var(--sa-b) + 22px)}
@@ -446,37 +453,44 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 .nt-x{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px;transition:transform .14s var(--ease)}
 .nt-x > *{position:relative;z-index:3}
 .nt-x.press{transform:scale(.92)}
-.ntm{flex:none;margin-top:18px}
-.ntm-h{display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 4px;font-size:15px;color:var(--i2)}
+.nt-fill{flex:1}
+/* Over the finish-up layer the toast sits in the empty air under the title, clear of every control. */
+body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
+.ntm{flex:none}
+.ntm-h{display:flex;justify-content:space-between;align-items:center;height:44px;padding:0 4px;font-size:15px;color:var(--i2)}
 #sleepCancel{height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
 #nightSheet.timing #sleepCancel{visibility:visible}
-#nightValue{margin:8px 4px 4px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:1}
-#nightSheet:not(.timing) #nightValue{margin:18px 4px 12px;font-size:34px;color:var(--mu)}
-#nightSub{margin:0 4px 20px;font-size:14px;color:var(--mu)}
+/* One fixed box for both states: starting or cancelling the timer rescales the digits in place and nothing below them moves. */
+.ntm-r{height:104px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
+#nightValue{height:72px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:72px;white-space:nowrap;transform-origin:0 100%;transition:transform .26s var(--ease),color .26s}
+#nightSheet:not(.timing) #nightValue{transform:scale(.4722);color:var(--mu)}
+#nightSheet:not(.open) #nightValue{transition:none}
+#nightSub{height:24px;margin-top:8px;font-size:14px;line-height:24px;color:var(--mu)}
 .ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
-.ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--ink);opacity:0;transform:translate3d(calc(var(--ti) * 100%),0,0);transition:transform .26s var(--ease),opacity .15s}
+.ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;transform:translate3d(calc(var(--ti) * 100%),0,0);transition:transform .26s var(--ease),opacity .15s}
 .ntm-c.lit .ln{opacity:1}
-.ntm-c button{position:relative;z-index:3;display:flex;align-items:baseline;justify-content:center;gap:2px;padding-top:16px;font-size:20px;transition:color .2s}
+.ntm-c button{position:relative;z-index:3;display:flex;align-items:baseline;justify-content:center;gap:2px;padding-top:16px;font-size:20px;transition:color .2s,transform .14s var(--ease)}
+.ntm-c button.press{transform:scale(.94)}
 .ntm-c button small{font-size:12px;color:var(--i2)}
-.ntm-c button[aria-pressed="true"]{color:var(--inv)}
+.ntm-c button[aria-pressed="true"]{color:var(--lit-ink)}
 .ntm-c button[aria-pressed="true"] small{color:inherit;opacity:.7}
-.rowsw{flex:none;height:60px;padding:0 18px 0 22px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;font-size:16px;text-align:left}
+.rowsw{flex:none;height:60px;padding:0 18px 0 22px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;font-size:16px;text-align:left;transition:transform .14s var(--ease)}
+.rowsw.press{transform:scale(.98)}
 .rowsw > *{position:relative;z-index:3}
 .switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;transition:background-color .2s}
 .switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);transition:transform .22s var(--ease),background-color .2s}
 [aria-checked="true"] > .switch{background:var(--ink)}
 [aria-checked="true"] > .switch::after{transform:translate3d(20px,0,0);background:var(--inv)}
-.nt-fill{flex:1}
 .sec{flex:none;height:58px;border-radius:29px;font-size:16px;font-weight:500;transition:transform .14s var(--ease)}
 .sec > *{position:relative;z-index:3}
 .sec.press{transform:scale(.97)}
-/* Slide to confirm (GlassSlideToConfirm): pass 90% or flick past half to run; let go early and it settles back critically damped. */
+/* Slide to confirm (GlassSlideToConfirm): pass 90% or flick past 70% to run; let go early and it settles back critically damped. */
 .sld{flex:none;position:relative;height:74px;border-radius:37px;touch-action:none;cursor:grab}
 .sld-well{position:absolute;inset:5px;z-index:1;border-radius:32px;overflow:hidden}
-.sld-fill{position:absolute;inset:0;border-radius:32px;background:var(--ink);opacity:.92;transform:translate3d(-100%,0,0)}
+.sld-fill{position:absolute;inset:0;border-radius:32px;background:var(--lit);opacity:.92;transform:translate3d(-100%,0,0)}
 .sld-label{position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding-left:60px;font-size:16.5px;font-weight:500;pointer-events:none}
-.sld-knob{position:absolute;left:5px;top:5px;z-index:4;width:64px;height:64px;border-radius:32px;display:grid;place-items:center;font-size:24px;color:#111113;background:#FFFFFF;box-shadow:0 2px 10px rgb(0 0 0/.25),inset 0 1px 0 #FFFFFF;transition:background-color .2s,box-shadow .2s,color .2s;will-change:transform}
-.sld.drag .sld-knob{background:rgb(255 255 255/.12);color:var(--inv);
+.sld-knob{position:absolute;left:5px;top:5px;z-index:4;width:64px;height:64px;border-radius:32px;display:grid;place-items:center;font-size:24px;color:var(--knob-ink);background:var(--knob);box-shadow:0 2px 10px rgb(0 0 0/.25),inset 0 1px 0 var(--knob-rim);transition:background-color .2s,box-shadow .2s,color .2s;will-change:transform}
+.sld.drag .sld-knob{background:rgb(255 255 255/.12);color:var(--lit-ink);
   box-shadow:inset 0 1.5px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.45),inset 0 0 14px rgb(255 255 255/.45),0 4px 14px rgb(0 0 0/.2);
   -webkit-backdrop-filter:blur(1px) brightness(1.1);backdrop-filter:var(--rf,) blur(1px) brightness(1.1)}
 
@@ -674,7 +688,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 @media (prefers-reduced-motion:reduce){
   /* Keep a soft 150ms fade, drop every movement and scale. */
   *,*::before,*::after{transition-duration:.15s!important;transition-delay:0s!important}
-  .air,.panel,.mr,#nightSheet,#toast,#modeChip,#prompt,.lens,.rail-cap,.gb,.cap button,.cap.conn,.pt-btn,.opt,.sec,.nt-x,.switch::after,.ntm-c .ln,.roll .strip,.pill,.rd-more,.update-btn,.rd-note,.c-img-btn,.lb-btn,.lb-stage img,.sheen,.rs .kb,.sbar,.sbar > button,.quiet,.vhud,.vhud-bar i,.ep{transition-property:opacity,visibility,background-color,color!important}
+  .air,.panel,.mr,#nightSheet,#nightValue,#toast,#modeChip,#prompt,.lens,.rail-cap,.gb,.cap button,.cap.conn,.pt-btn,.opt,.sec,.nt-x,.switch::after,.ntm-c .ln,.roll .strip,.pill,.rd-more,.update-btn,.rd-note,.c-img-btn,.lb-btn,.lb-stage img,.sheen,.rs .kb,.sbar,.sbar > button,.quiet,.vhud,.vhud-bar i,.ep{transition-property:opacity,visibility,background-color,color!important}
   #toast,.rd-note,.vhud{transform:translate3d(-50%,0,0)!important}
   .sbar{transform:none!important}
   #modeChip{transform:translate3d(-50%,0,0)!important}
@@ -812,6 +826,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       <button class="mi" data-cmd="reconnect"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>刷新连接</button>
       <button class="mi" data-cmd="pair"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>重新配对</button>
       <button class="mi" data-cmd="help-sheet"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>手势说明</button>
+      <button class="mi" data-cmd="night-sheet"><svg class="i" aria-hidden="true"><use href="#i-power"/></svg>收工</button>
       <hr>
       <button id="volKeysSwitch" class="mi mi-sw" role="switch" aria-checked="true" data-cmd="toggle-vol-keys" hidden><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg><span>实体音量键控 Mac</span><i class="switch"></i></button>
       <div class="ga">
@@ -836,9 +851,9 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
 <section id="helpSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel" data-sheet-grab="down">
     <div class="grip"></div>
-    <div class="head"><h3 id="helpTitle">手势</h3><span class="sub">在触控板上操作</span></div>
+    <div class="head"><h3 id="helpTitle">手势</h3></div>
     <ul class="gestures">
       <li><b>上滑</b><span>下一条</span></li>
       <li><b>下滑</b><span>上一条</span></li>
@@ -856,11 +871,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 <section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
   <i class="air"></i><i class="grain"></i>
   <div class="nt-body">
-    <div class="nt-h"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-rf="circle" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-rf="circle" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="nt-fill" data-sheet-grab="up"></div>
     <div class="ntm">
       <div class="ntm-h"><span>定时息屏</span><button id="sleepCancel" data-cmd="sleep-cancel">取消</button></div>
-      <div id="nightValue" role="timer" aria-live="off"></div>
-      <div id="nightSub"></div>
+      <div class="ntm-r">
+        <div id="nightValue" role="timer" aria-live="off"></div>
+        <div id="nightSub"></div>
+      </div>
       <div class="ntm-c lg" id="timerChips" data-rf="chips" role="group" aria-label="定时时长">
         <i class="ln"></i>
         <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
@@ -870,13 +888,12 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
       </div>
     </div>
     <button id="quitSwitch" class="rowsw lg" data-rf="row" role="switch" aria-checked="true" data-cmd="toggle-quit"><span>息屏时退出抖音</span><i class="switch"></i></button>
-    <div class="nt-fill"></div>
     <div id="slide" class="sld lg" data-rf="row" role="slider" aria-label="滑动确认：退出抖音并关屏" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
       <div class="sld-well"><i class="sld-fill" id="slideFill"></i></div>
-      <span class="sld-label" id="slideLabel">滑动 · 退出抖音并关屏</span>
+      <span class="sld-label" id="slideLabel">退出抖音并关屏</span>
       <i class="sld-knob" id="slideKnob" data-rf="knob"><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></i>
     </div>
-    <button class="sec lg" data-rf="row" data-cmd="quit-douyin"><span>仅退出抖音</span></button>
+    <button id="quitOnly" class="sec lg" data-rf="row" data-cmd="quit-douyin"><span>仅退出抖音</span></button>
   </div>
 </section>
 
@@ -1055,7 +1072,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     cmtBtn: $('cmtBtn'), muteBtn: $('muteBtn'),
     moreSheet: $('moreSheet'), volKeysSwitch: $('volKeysSwitch'), helpSheet: $('helpSheet'), nightSheet: $('nightSheet'),
     glassRange: $('glassRange'), glassKnob: $('glassKnob'), glassOut: $('glassOut'), glassPresets: $('glassPresets'), moreTailRule: $('moreTailRule'),
-    nightValue: $('nightValue'), nightSub: $('nightSub'), timerChips: $('timerChips'), quitSwitch: $('quitSwitch'),
+    nightValue: $('nightValue'), nightSub: $('nightSub'), timerChips: $('timerChips'), quitSwitch: $('quitSwitch'), quitOnly: $('quitOnly'),
     slide: $('slide'), slideFill: $('slideFill'), slideLabel: $('slideLabel'), slideKnob: $('slideKnob'),
     commentSheet: $('commentSheet'), cmtCount: $('cmtCount'), cmtSmaller: $('cmtSmaller'), cmtLarger: $('cmtLarger'), cmtRefresh: $('cmtRefresh'),
     cmtScroll: $('cmtScroll'), cmtSkeleton: $('cmtSkeleton'), cmtState: $('cmtState'), cmtStateTitle: $('cmtStateTitle'), cmtStateText: $('cmtStateText'),
@@ -2450,19 +2467,38 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   /* ── sheets ── */
 
   const openSheetEl = () => document.querySelector('.sheet.open');
+  let handoffTimer = 0;
+  let sheetOpenedAt = 0;
 
   function openSheet(sheet) {
+    const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet);
     if (!openSheetEl() && !nativeBridge()) history.pushState({ sheet: true }, '');
-    hideSheets();
+    hideSheets(sheet);
+    if (leaving.length) {
+      // One sheet replacing another: the old one yields first, so the two never share the screen.
+      leaving.forEach((s) => s.classList.add('yield'));
+      sheet.classList.add('late');
+      handoffTimer = setTimeout(clearHandoff, 400);
+    }
+    sheetOpenedAt = performance.now();
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
   }
-  // Every close path (button, scrim, dock, Android back, popstate) funnels through here.
-  function hideSheets() {
-    const readerWasOpen = els.commentSheet.classList.contains('open');
-    const seriesWasOpen = els.seriesSheet.classList.contains('open');
+  function clearHandoff() {
+    clearTimeout(handoffTimer);
+    document.querySelectorAll('.sheet.yield,.sheet.late').forEach((s) => s.classList.remove('yield', 'late'));
+  }
+  // Every close path (button, scrim, dock, Android back, popstate) funnels through here; `keep` is the sheet about to open.
+  function hideSheets(keep) {
+    const readerWasOpen = keep !== els.commentSheet && els.commentSheet.classList.contains('open');
+    const seriesWasOpen = keep !== els.seriesSheet && els.seriesSheet.classList.contains('open');
+    clearHandoff();
     hidePhoto();
-    document.querySelectorAll('.sheet.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); });
+    document.querySelectorAll('.sheet.open').forEach((s) => {
+      if (s === keep) return;
+      s.classList.remove('open');
+      s.setAttribute('aria-hidden', 'true');
+    });
     if (readerWasOpen) onReaderHidden();
     if (seriesWasOpen) onSeriesHidden();
   }
@@ -2474,6 +2510,65 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     hideSheets();
     if (depth) history.go(-depth);
   }
+  // A tap on the scrim right after opening is the second half of a double tap on the opener, not a decision to leave.
+  const SCRIM_GRACE_MS = 200;
+  const scrimClose = (target) => !(target.classList.contains('scrim') && performance.now() - sheetOpenedAt < SCRIM_GRACE_MS);
+
+  // A sheet area marked data-sheet-grab follows the finger toward the edge it came from ("down" for bottom panels, "up" for the
+  // finish-up layer) and goes the rest of the way past a third of its size or on a flick; shorter and it settles back.
+  const GRAB = { slop: 8, share: 0.3, flickSpeed: 0.5, flickWindow: 90 };
+  let grab = null;
+
+  const swallowClick = (e) => e.stopPropagation();
+  function grabOffset(mover, toward) {
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(mover).transform);
+    return Math.max(0, matrix.m42 * toward);
+  }
+  function endGrab(e) {
+    if (!grab || e.pointerId !== grab.pointer) return;
+    const g = grab;
+    grab = null;
+    if (!g.moved) return;
+    const first = g.trail[0];
+    const elapsed = e.timeStamp - first.t;
+    const speed = elapsed > 0 ? ((e.clientY - first.y) * g.toward) / elapsed : 0;
+    const leave = e.type === 'pointerup' && (g.shown > g.size * GRAB.share || speed > GRAB.flickSpeed);
+    g.mover.style.transition = '';
+    g.mover.style.transform = '';
+    if (g.scrim) g.scrim.style.opacity = '';
+    // The click that ends a drag which began on a button must not press it.
+    addEventListener('click', swallowClick, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', swallowClick, true), 60);
+    if (leave) { haptic('tick'); closeSheets(); }
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const zone = e.target.closest('[data-sheet-grab]');
+    if (!zone || grab || !e.isPrimary || reduceMotion.matches) return;
+    const sheet = zone.closest('.sheet');
+    if (!sheet.classList.contains('open')) return;
+    const toward = zone.dataset.sheetGrab === 'up' ? -1 : 1;
+    const mover = toward < 0 ? sheet : sheet.querySelector('.panel');
+    grab = { pointer: e.pointerId, toward, mover, scrim: sheet.querySelector('.scrim'), x: e.clientX, y: e.clientY, size: mover.offsetHeight, base: 0, shown: 0, moved: false, trail: [{ y: e.clientY, t: e.timeStamp }] };
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!grab || e.pointerId !== grab.pointer) return;
+    const g = grab;
+    const along = (e.clientY - g.y) * g.toward;
+    if (!g.moved) {
+      if (Math.abs(e.clientX - g.x) > Math.abs(e.clientY - g.y) || along < GRAB.slop) return;
+      g.moved = true;
+      g.base = grabOffset(g.mover, g.toward) - GRAB.slop;
+      g.mover.style.transition = 'none';
+    }
+    g.shown = Math.max(0, g.base + along);
+    g.mover.style.transform = `translate3d(0,${(g.shown * g.toward).toFixed(1)}px,0)`;
+    if (g.scrim) g.scrim.style.opacity = String(Math.max(0, 1 - g.shown / g.size).toFixed(3));
+    g.trail.push({ y: e.clientY, t: e.timeStamp });
+    while (g.trail.length > 2 && e.timeStamp - g.trail[0].t > GRAB.flickWindow) g.trail.shift();
+  });
+  document.addEventListener('pointerup', endGrab);
+  document.addEventListener('pointercancel', endGrab);
+
   // Android back gesture peels one layer at a time: the photo first, then the sheet, never the remote itself.
   window.addEventListener('popstate', () => {
     if (lightbox.open) { closePhoto(true); return; }
@@ -3516,13 +3611,14 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     const index = SLEEP_PRESETS.indexOf(active);
     els.nightSheet.classList.toggle('timing', Boolean(remaining));
     els.nightValue.textContent = remaining ? formatDuration(remaining) : '未开启';
-    els.nightSub.textContent = remaining ? `预计 ${clockAfter(remaining / 60)} 关屏` : '选个时长，到点停播并关屏';
+    els.nightSub.textContent = remaining ? `预计 ${clockAfter(remaining / 60)} 关屏` : '';
     els.timerChips.classList.toggle('lit', index >= 0);
     if (index >= 0) els.timerChips.style.setProperty('--ti', String(index));
     els.timerChips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
   }
 
   function openNight() {
+    armQuitOnly(false);
     resetSlide();
     renderQuitSwitch();
     renderNight();
@@ -3560,19 +3656,36 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     sleepCommand({ mode: 'now', quitDouyin });
   }
 
+  // Quitting Douyin alone costs a cold start, so the first tap only arms the button; a second tap within three seconds does it.
+  const QUIT_ARM_MS = 3000;
+  let quitArmTimer = 0;
+  function armQuitOnly(armed) {
+    clearTimeout(quitArmTimer);
+    els.quitOnly.classList.toggle('armed', armed);
+    els.quitOnly.firstElementChild.textContent = armed ? '再点一次，退出抖音' : '仅退出抖音';
+    if (armed) quitArmTimer = setTimeout(() => armQuitOnly(false), QUIT_ARM_MS);
+  }
+
   async function quitDouyin() {
+    if (!els.quitOnly.classList.contains('armed')) { haptic('tick'); armQuitOnly(true); return; }
+    armQuitOnly(false);
     closeSheets();
     haptic('confirm');
     if (await act('quit_douyin')) toast('已退出抖音');
   }
 
+  // The slide obeys the switch above it, so the two can never disagree about what the screen-off does.
   function renderQuitSwitch() {
     els.quitSwitch.setAttribute('aria-checked', String(prefs.quitDouyin));
+    const label = prefs.quitDouyin ? '退出抖音并关屏' : '停播并关屏';
+    els.slideLabel.textContent = label;
+    els.slide.setAttribute('aria-label', `滑动确认：${label}`);
   }
 
   // Slide-to-confirm thresholds from GlassSlideToConfirm: 90% of the track, or a forward flick
-  // of ≥0.6 px/ms over the last 80ms once past half; reaching the end confirms without letting go.
-  const SLIDE = { threshold: 0.9, flickFrom: 0.5, flickSpeed: 0.6, flickWindow: 80, omega: 17, holdMs: 140 };
+  // of ≥0.6 px/ms over the last 80ms once past 70%; reaching the end confirms without letting go.
+  // The flick shortcut starts later than the library's 50%: this one turns the screen off, so a casual swipe must not trigger it.
+  const SLIDE = { threshold: 0.9, flickFrom: 0.7, flickSpeed: 0.6, flickWindow: 80, omega: 17, holdMs: 140 };
   const slide = { pointer: null, x: 0, max: 0, half: 0, grab: 0, trail: [], raf: 0, confirming: false };
 
   function placeSlide(x) {
@@ -3612,7 +3725,8 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     slide.pointer = null;
     placeSlide(slide.max);
     hitstop(els.slideKnob);
-    setTimeout(() => lockAndSleepDisplay(true), SLIDE.holdMs);
+    const quit = prefs.quitDouyin;
+    setTimeout(() => lockAndSleepDisplay(quit), SLIDE.holdMs);
   }
 
   function resetSlide() {
@@ -4136,7 +4250,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     'update-release': () => { haptic('tick'); callBridge('openReleasePage', updateReleaseUrl); },
     'help-sheet': () => { haptic('tick'); openSheet(els.helpSheet); },
     launch: startWatching,
-    close: closeSheets,
+    close: (target) => { if (scrimClose(target)) closeSheets(); },
     reconnect,
     pair: () => showPair('manual'),
     'pair-scan': () => {
@@ -4189,7 +4303,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
 
   // Explicit pressed state: :active is unreliable on Android when touch-action is none.
   // Inside a shared glass body the press also slides the highlight under the pressed icon.
-  const PRESSABLE = '.gb,.cap.duo button,.cap.conn,.pt-btn:enabled,.mi,.opt,.sec,.nt-x,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled,.sbar > button:enabled,.ep:enabled';
+  const PRESSABLE = '.gb,.cap.duo button,.cap.conn,.pt-btn:enabled,.mi,.opt,.cancel,.ntm-c button,.rowsw,.sec,.nt-x,.pill,.rd-more,.update-btn:enabled,.pair-actions button,#pairToggleManual,.c-img-btn:enabled,.lb-btn:enabled,.sbar > button:enabled,.ep:enabled';
   let pressed = null, pressedGlass = null;
   const release = () => {
     if (pressed) pressed.classList.remove('press');
