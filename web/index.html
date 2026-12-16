@@ -1182,6 +1182,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
   // reference shader, -dir · strength · ratio⁸, baked into an feDisplacementMap image so backdrop-filter
   // bends the live page behind each control. Strength is a share of a 390-unit basis (one phone width).
   const RF_BASIS = 390;
+  const RF_TEXELS = 16;
   const RF_STRENGTH = { dock: 0.045, cap: 0.04, circle: 0.05, lens: 0.07, rail: 0.035, num: 0.05, prompt: 0.035, menu: 0.028, chips: 0.035, row: 0.032, knob: 0.06 };
   const RF_OK = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#rf) blur(1px)');
   const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -1190,8 +1191,11 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
   };
 
+  // The displacement field is smooth, and the browser re-samples the feImage once per map pixel on every frame the
+  // glass is drawn, so the map is baked on a coarse grid (RF_TEXELS across the short side) and stretched to the element.
   function createRefractionMap(width, height, radius, strength) {
-    const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height));
+    const texel = Math.min(1, RF_TEXELS / Math.min(width, height));
+    const w = Math.max(2, Math.round(width * texel)), h = Math.max(2, Math.round(height * texel));
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -1202,7 +1206,7 @@ body:has(#nightSheet.open) #toast{bottom:calc(var(--sa-b) + 190px)}
     let max = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const px = x + 0.5 - hx, py = y + 0.5 - hy;
+        const px = (x + 0.5) * (width / w) - hx, py = (y + 0.5) * (height / h) - hy;
         const d = sdBox(px, py, hx - r, hy - r) - r;
         const ratio = clamp(1 - Math.abs(d) / minHalf, 0, 1);
         const len = Math.max(Math.hypot(px, py), 0.0001);
