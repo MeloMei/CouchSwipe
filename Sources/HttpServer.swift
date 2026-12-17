@@ -111,6 +111,7 @@ final class HttpServer {
         var expectedBodyLength: Int?
         var finished = false
         let timeoutTimer: DispatchSourceTimer
+        let trace = RequestTrace()
 
         init(connection: NWConnection, queue: DispatchQueue, onTimeout: @escaping () -> Void) {
             self.connection = connection
@@ -203,8 +204,10 @@ final class HttpServer {
                     context.cancelTimer()
                     let rawRequest = context.buffer.subdata(in: 0..<totalNeeded)
                     let connection = context.connection
+                    let trace = context.trace
+                    trace.mark("received")
                     self.requestQueue.async {
-                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection)
+                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection, trace: trace)
                     }
                     return
                 }
@@ -216,8 +219,10 @@ final class HttpServer {
                 if let headerEnd = context.headerEndIndex, (context.expectedBodyLength ?? 0) == 0 {
                     let rawRequest = context.buffer.subdata(in: 0..<headerEnd)
                     let connection = context.connection
+                    let trace = context.trace
+                    trace.mark("received")
                     self.requestQueue.async {
-                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection)
+                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection, trace: trace)
                     }
                 } else {
                     context.connection.cancel()
@@ -248,23 +253,24 @@ final class HttpServer {
 
     // MARK: - HTTP Parsing & Routing
 
-    private func dispatchRawRequest(_ raw: Data, headerEnd: Int, on connection: NWConnection) {
+    private func dispatchRawRequest(_ raw: Data, headerEnd: Int, on connection: NWConnection, trace: RequestTrace) {
+        trace.mark("dispatched")
         let headerData = raw.subdata(in: 0..<(headerEnd - 4))
         let bodyData = raw.subdata(in: headerEnd..<raw.count)
 
         guard let headerString = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "无法解析请求头"], on: connection)
+            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "无法解析请求头"], on: connection, trace: trace)
             return
         }
 
         let lines = headerString.components(separatedBy: "\r\n")
         guard let requestLine = lines.first else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "空请求"], on: connection)
+            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "空请求"], on: connection, trace: trace)
             return
         }
         let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
         guard parts.count >= 2 else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求行格式错误"], on: connection)
+            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求行格式错误"], on: connection, trace: trace)
             return
         }
 
@@ -279,8 +285,9 @@ final class HttpServer {
             headers[key] = value
         }
 
+        trace.describe(method: method, path: rawTarget.components(separatedBy: "?").first ?? rawTarget)
         if method == "OPTIONS" {
-            sendResponse(status: 204, reason: "No Content", contentType: "text/plain; charset=utf-8", body: Data(), on: connection)
+            sendResponse(status: 204, reason: "No Content", contentType: "text/plain; charset=utf-8", body: Data(), on: connection, trace: trace)
             return
         }
 
@@ -290,40 +297,45 @@ final class HttpServer {
         if path.hasPrefix("/api/") {
             let token = extractToken(headers: headers, queryItems: urlComponents?.queryItems)
             guard configStore.verifyToken(token) else {
-                sendJSON(status: 401, reason: "Unauthorized", object: ["ok": false, "error": "unauthorized"], on: connection)
+                sendJSON(status: 401, reason: "Unauthorized", object: ["ok": false, "error": "unauthorized"], on: connection, trace: trace)
                 return
             }
             controller.recordClientHeartbeat()
+            trace.mark("authorized")
 
             switch (method, path) {
             case ("GET", "/api/status"):
                 if let hold = StatusHold(queryItems: urlComponents?.queryItems) {
-                    holdStatusRequest(hold, on: connection)
+                    trace.describe(method: method, path: path, detail: "hold")
+                    holdStatusRequest(hold, on: connection, trace: trace)
                     return
                 }
                 let status = controller.statusDictionary(boundPort: boundPort)
-                sendJSON(status: 200, reason: "OK", object: status, on: connection)
+                sendJSON(status: 200, reason: "OK", object: status, on: connection, trace: trace)
 
             case ("GET", "/api/comments"):
                 let snapshot = controller.commentsSnapshot()
                 var response = snapshot.toDictionary()
                 response["ok"] = snapshot.error == nil
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, on: connection, trace: trace)
 
             case ("GET", "/api/series"):
                 let snapshot = controller.seriesSnapshot()
                 var response = snapshot.toDictionary()
                 response["ok"] = snapshot.error == nil
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, on: connection, trace: trace)
 
             case ("POST", "/api/action"):
                 guard let payload = parseJSONObject(bodyData) else {
-                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection)
+                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection, trace: trace)
                     return
                 }
-                let outcome = controller.handleAction(payload: payload)
+                trace.describe(method: method, path: path, detail: payload["action"] as? String)
+                let outcome = controller.handleAction(payload: payload, trace: trace)
+                trace.mark("handled")
                 let panelAction = outcome.commentsSnapshot != nil || outcome.seriesSnapshot != nil
                 let status = controller.statusDictionary(boundPort: boundPort, pendingFeed: outcome.pendingFeed)
+                trace.mark("status")
                 var response: [String: Any] = [
                     "ok": outcome.ok,
                     "status": status
@@ -342,11 +354,11 @@ final class HttpServer {
                 if let err = outcome.error {
                     response["error"] = err
                 }
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, on: connection, trace: trace)
 
             case ("POST", "/api/sleep"):
                 guard let payload = parseJSONObject(bodyData) else {
-                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection)
+                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection, trace: trace)
                     return
                 }
                 let outcome = controller.handleSleep(payload: payload)
@@ -361,16 +373,16 @@ final class HttpServer {
                 if let err = outcome.error {
                     response["error"] = err
                 }
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, on: connection, trace: trace)
 
             default:
-                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "未知接口"], on: connection)
+                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "未知接口"], on: connection, trace: trace)
             }
             return
         }
 
         guard method == "GET" || method == "HEAD" else {
-            sendJSON(status: 405, reason: "Method Not Allowed", object: ["ok": false, "error": "Method Not Allowed"], on: connection)
+            sendJSON(status: 405, reason: "Method Not Allowed", object: ["ok": false, "error": "Method Not Allowed"], on: connection, trace: trace)
             return
         }
 
@@ -398,25 +410,27 @@ final class HttpServer {
         let connection: NWConnection
         let afterRevision: UInt64
         let timer: DispatchSourceTimer
+        let trace: RequestTrace
 
-        init(connection: NWConnection, afterRevision: UInt64, timer: DispatchSourceTimer) {
+        init(connection: NWConnection, afterRevision: UInt64, timer: DispatchSourceTimer, trace: RequestTrace) {
             self.connection = connection
             self.afterRevision = afterRevision
             self.timer = timer
+            self.trace = trace
         }
     }
 
     /// A held request owns no thread: it is a connection, a timer and an entry in `heldRequests`.
     /// Every way out (revision passed, timeout, peer gone, server stopped) goes through `finish`,
     /// so each request is answered or dropped exactly once and the controller's count never leaks.
-    private func holdStatusRequest(_ hold: StatusHold, on connection: NWConnection) {
+    private func holdStatusRequest(_ hold: StatusHold, on connection: NWConnection, trace: RequestTrace) {
         serverQueue.async { [self] in
             // A half-dead socket must never lock a live phone out, so the oldest wait is answered to make room.
             while heldRequests.count >= HttpServer.maxHeldRequests, let oldest = heldRequests.first { release(oldest) }
 
             let timer = DispatchSource.makeTimerSource(queue: serverQueue)
             timer.schedule(deadline: .now() + hold.wait)
-            let request = HeldRequest(connection: connection, afterRevision: hold.afterRevision, timer: timer)
+            let request = HeldRequest(connection: connection, afterRevision: hold.afterRevision, timer: timer, trace: trace)
             timer.setEventHandler { [weak self, weak request] in
                 if let self, let request { self.release(request) }
             }
@@ -455,9 +469,10 @@ final class HttpServer {
 
     private func release(_ request: HeldRequest) {
         guard finish(request) else { return }
+        request.trace.mark("released")
         requestQueue.async {
             let status = self.controller.statusDictionary(boundPort: self.boundPort)
-            self.sendJSON(status: 200, reason: "OK", object: status, on: request.connection)
+            self.sendJSON(status: 200, reason: "OK", object: status, on: request.connection, trace: request.trace)
         }
     }
 
@@ -612,9 +627,9 @@ final class HttpServer {
 
     // MARK: - Response Writer
 
-    private func sendJSON(status: Int, reason: String, object: [String: Any], on connection: NWConnection) {
+    private func sendJSON(status: Int, reason: String, object: [String: Any], on connection: NWConnection, trace: RequestTrace? = nil) {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{\"ok\":false}".utf8)
-        sendResponse(status: status, reason: reason, contentType: "application/json; charset=utf-8", body: data, on: connection)
+        sendResponse(status: status, reason: reason, contentType: "application/json; charset=utf-8", body: data, on: connection, trace: trace)
     }
 
     private func sendResponse(
@@ -623,7 +638,8 @@ final class HttpServer {
         contentType: String,
         body: Data,
         contentLengthOverride: Int? = nil,
-        on connection: NWConnection
+        on connection: NWConnection,
+        trace: RequestTrace? = nil
     ) {
         let contentLength = contentLengthOverride ?? body.count
         var headerText = "HTTP/1.1 \(status) \(reason)\r\n"
@@ -640,6 +656,7 @@ final class HttpServer {
         payload.append(body)
 
         connection.send(content: payload, completion: .contentProcessed { _ in
+            trace?.finish(status: status)
             connection.cancel()
         })
     }
