@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
@@ -48,6 +49,7 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 
@@ -69,6 +71,8 @@ public final class MainActivity extends Activity {
     private static final long REDISCOVER_MIN_GAP_MS = 1200L;
     private static final long VOLUME_REPEAT_INITIAL_DELAY_MS = 280L;
     private static final long VOLUME_REPEAT_INTERVAL_MS = 110L;
+    // Android honours at most this much system gesture exclusion per screen edge.
+    private static final int GESTURE_EXCLUSION_LIMIT_DP = 200;
 
     private static final String SERVICE_TYPE = "_http._tcp.";
     private static final int BG_LIGHT = 0xFFF2F2F4;
@@ -106,6 +110,7 @@ public final class MainActivity extends Activity {
 
     private NsdManager nsdManager;
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock wifiLock;
     private NsdManager.DiscoveryListener discoveryListener;
     private volatile String discoveredBaseUrl = "";
     private long lastDiscoveryStartAt = 0L;
@@ -186,6 +191,8 @@ public final class MainActivity extends Activity {
         });
 
         webView.addJavascriptInterface(new RemoteBridge(), "AndroidRemote");
+        webView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                updateVolumeEdgeExclusion());
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -300,6 +307,7 @@ public final class MainActivity extends Activity {
             webView.onResume();
         }
         foreground = true;
+        acquireWifiLock();
         updates.onResume();
         startDiscovery();
     }
@@ -308,6 +316,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         foreground = false;
         stopVolumeRepeat();
+        releaseWifiLock();
         updates.onPause();
         stopDiscovery();
         if (webView != null) {
@@ -329,6 +338,7 @@ public final class MainActivity extends Activity {
         mainHandler.removeCallbacks(volumeRepeatRunnable);
         updates.close();
         stopDiscovery();
+        releaseWifiLock();
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
@@ -344,6 +354,71 @@ public final class MainActivity extends Activity {
             webView = null;
         }
         super.onDestroy();
+    }
+
+    /* ── system back gesture vs. the volume edge ── */
+
+    // The page turns vertical drags along its right edge into Mac volume, and that edge is exactly where gesture
+    // navigation starts a back swipe. Within Android's 200dp-per-edge allowance the right edge's back strip is
+    // excluded in a band at the remote's mid-height, clear of the status and navigation bars; the left edge, and the
+    // right edge above and below the band, keep back. With button navigation there is no strip and nothing is excluded.
+    private void updateVolumeEdgeExclusion() {
+        if (Build.VERSION.SDK_INT < 29 || webView == null) return;
+        int width = webView.getWidth();
+        int height = webView.getHeight();
+        int strip = rightBackGestureWidth();
+        if (width == 0 || height == 0 || strip == 0) {
+            webView.setSystemGestureExclusionRects(Collections.emptyList());
+            return;
+        }
+        int band = Math.min(height, (int) (GESTURE_EXCLUSION_LIMIT_DP * getResources().getDisplayMetrics().density));
+        int top = (height - band) / 2;
+        webView.setSystemGestureExclusionRects(
+                Collections.singletonList(new Rect(width - strip, top, width, top + band)));
+    }
+
+    @SuppressWarnings("deprecation")
+    private int rightBackGestureWidth() {
+        WindowInsets insets = webView.getRootWindowInsets();
+        if (insets == null) return 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsets(WindowInsets.Type.systemGestures()).right;
+        }
+        return insets.getSystemGestureInsets().right;
+    }
+
+    /* ── Wi-Fi latency ── */
+
+    // Wi-Fi power save lets the radio doze between beacons, which shows up as 100 ms to 1 s stalls on taps after a
+    // pause. While the remote is on screen the radio stays awake: low-latency mode from Android 10, which the system
+    // itself suspends whenever the app leaves the foreground or the screen goes off, and high-performance mode before.
+    @SuppressWarnings("deprecation")
+    private void acquireWifiLock() {
+        try {
+            if (wifiLock == null) {
+                WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifi == null) return;
+                int mode = Build.VERSION.SDK_INT >= 29
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wifi.createWifiLock(mode, "com.melomei.couchswipe.remote");
+                wifiLock.setReferenceCounted(false);
+            }
+            if (!wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to acquire WifiLock: " + t.getMessage());
+        }
+    }
+
+    private void releaseWifiLock() {
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /* ── hardware volume keys ── */

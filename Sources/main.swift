@@ -985,6 +985,7 @@ private func runSmokeTestMode() -> Never {
         try assertCondition(!controller.sleepTimerDidFire(generation: activeGeneration, at: expiredAt), "同一代际只能触发一次")
 
         try checkStatusLongPolling(server: server, controller: controller, port: port, token: token)
+        try checkHTTPKeepAlive(server: server, controller: controller, port: port, token: token)
 
         // 6. Static web routes (index.html, manifest.webmanifest, icon.svg)
         let indexResp = try performSyncHTTP(url: URL(string: "\(base)/")!)
@@ -1145,7 +1146,8 @@ private func runSmokeTestMode() -> Never {
                 "feedSettlingAfterSwipe": true,
                 "statusRevisionRules": true,
                 "douyinVersionFields": true,
-                "statusLongPolling": true
+                "statusLongPolling": true,
+                "httpKeepAliveSimpleRequests": true
             ]
         ])
         exit(0)
@@ -1350,8 +1352,21 @@ private func checkStatusRevisionRules() throws {
     try assertCondition(!controller.remoteActivity().clientConnected(at: Date().addingTimeInterval(120)), "请求结束后应回到心跳窗口判断")
 }
 
+private struct RawHTTPResponse {
+    let statusCode: Int
+    /// Keys lowercased.
+    let headers: [String: String]
+    let body: Data
+    var json: [String: Any]? {
+        try? JSONSerialization.jsonObject(with: body, options: []) as? [String: Any]
+    }
+}
+
+/// A bare TCP socket speaking HTTP/1.1, so tests can see exactly which connection each request rides on.
 private final class RawHTTPConnection {
     private let fd: Int32
+    private var pending = Data()
+    private var peerClosed = false
 
     init(port: Int) throws {
         fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -1372,21 +1387,60 @@ private final class RawHTTPConnection {
         _ = Darwin.send(fd, bytes, bytes.count, 0)
     }
 
-    /// Everything the server wrote until it closed the connection, or nil if it stayed silent for `timeout`.
-    func readResponse(timeout: TimeInterval) -> String? {
-        var interval = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &interval, socklen_t(MemoryLayout<timeval>.size))
-        var received = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
+    /// The next response, framed by its Content-Length, or nil if none completed within `timeout`.
+    func readResponse(timeout: TimeInterval) -> RawHTTPResponse? {
+        let deadline = Date().addingTimeInterval(timeout)
         while true {
-            let count = recv(fd, &buffer, buffer.count, 0)
-            if count <= 0 { break }
-            received.append(contentsOf: buffer[0..<count])
+            if let response = takeResponse() { return response }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0, receive(timeout: remaining) else { return nil }
         }
-        return received.isEmpty ? nil : String(data: received, encoding: .utf8)
+    }
+
+    /// True when the server hangs up within `timeout` without sending anything more.
+    func closesWithoutMore(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !peerClosed {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0, pending.isEmpty else { return false }
+            if !receive(timeout: remaining) && !peerClosed { return false }
+        }
+        return pending.isEmpty
     }
 
     func close() { Darwin.close(fd) }
+
+    private func receive(timeout: TimeInterval) -> Bool {
+        guard !peerClosed else { return false }
+        var interval = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &interval, socklen_t(MemoryLayout<timeval>.size))
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let count = recv(fd, &buffer, buffer.count, 0)
+        if count == 0 { peerClosed = true }
+        guard count > 0 else { return false }
+        pending.append(contentsOf: buffer[0..<count])
+        return true
+    }
+
+    private func takeResponse() -> RawHTTPResponse? {
+        guard let separator = pending.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let lines = String(decoding: pending[pending.startIndex..<separator.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        let bodyEnd = separator.upperBound + (headers["content-length"].flatMap { Int($0) } ?? 0)
+        guard pending.endIndex >= bodyEnd else { return nil }
+        let statusParts = lines[0].split(separator: " ")
+        let response = RawHTTPResponse(
+            statusCode: statusParts.count > 1 ? Int(statusParts[1]) ?? 0 : 0,
+            headers: headers,
+            body: pending.subdata(in: separator.upperBound..<bodyEnd)
+        )
+        pending = pending.subdata(in: bodyEnd..<pending.endIndex)
+        return response
+    }
 }
 
 private func checkStatusLongPolling(server: HttpServer, controller: DouyinController, port: Int, token: String) throws {
@@ -1464,12 +1518,89 @@ private func checkStatusLongPolling(server: HttpServer, controller: DouyinContro
         try assertCondition(waitUntil(2) { server.heldRequestCount == expected }, "等待者数应不超过上限 \(HttpServer.maxHeldRequests)")
     }
     let evicted = crowd[0].readResponse(timeout: 1)
-    try assertCondition(evicted?.hasPrefix("HTTP/1.1 200") == true && evicted?.contains("\"rev\":\(latest)") == true,
+    try assertCondition(evicted?.statusCode == 200 && (evicted?.json?["rev"] as? NSNumber)?.uint64Value == latest,
                         "超过上限时最老的等待者应立即得到当前状态")
     try assertCondition(crowd[1].readResponse(timeout: 0.2) == nil, "其余等待者应继续挂起")
     try assertCondition(server.heldRequestCount == HttpServer.maxHeldRequests, "挤掉最老的之后应保持在上限")
     crowd.forEach { $0.close() }
     try assertCondition(waitUntil(2) { server.heldRequestCount == 0 }, "全部断开后不应残留等待者")
+}
+
+/// The phone's requests ride one kept-alive TCP connection, in the shape the web client sends them:
+/// a text/plain JSON body and the token in `?t=`, so no CORS preflight is ever needed.
+private func checkHTTPKeepAlive(server: HttpServer, controller: DouyinController, port: Int, token: String) throws {
+    func action(_ name: String, token: String) -> String {
+        let body = "{\"action\":\"\(name)\"}"
+        return "POST /api/action?t=\(token) HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain;charset=UTF-8\r\n" +
+            "Content-Length: \(body.utf8.count)\r\n\r\n\(body)"
+    }
+    func status(_ query: String = "", connection: String? = nil) -> String {
+        "GET /api/status?t=\(token)\(query) HTTP/1.1\r\nHost: x\r\n" + (connection.map { "Connection: \($0)\r\n" } ?? "") + "\r\n"
+    }
+    func revision(_ response: RawHTTPResponse?) -> UInt64? { (response?.json?["rev"] as? NSNumber)?.uint64Value }
+    func keptAlive(_ response: RawHTTPResponse?) -> Bool {
+        response?.headers["connection"] == "keep-alive" && response?.headers["keep-alive"] == "timeout=\(Int(HttpServer.idleTimeout))"
+    }
+
+    let acceptedBefore = server.acceptedConnectionCount
+    let phone = try RawHTTPConnection(port: port)
+    defer { phone.close() }
+
+    for (name, label) in [("next", "上滑 · 下一条"), ("fullscreen", "全屏"), ("next", "上滑 · 下一条")] {
+        phone.send(action(name, token: token))
+        let reply = phone.readResponse(timeout: 2)
+        try assertCondition(reply?.statusCode == 200 && reply?.json?["ok"] as? Bool == true && keptAlive(reply) &&
+                            reply?.headers["access-control-allow-origin"] == "*" && controller.remoteActivity().actionLabel == label,
+                            "text/plain + ?t= 的动作应在同一连接上成功并保持连接")
+        phone.send(status())
+        let polled = phone.readResponse(timeout: 2)
+        try assertCondition(polled?.statusCode == 200 && revision(polled) != nil && keptAlive(polled), "同一连接上的 /api/status 应成功")
+    }
+
+    // Two requests in one write, then one request split mid-body across two writes.
+    phone.send(action("next", token: token) + status())
+    let first = phone.readResponse(timeout: 2), second = phone.readResponse(timeout: 2)
+    try assertCondition(first?.json?["ok"] as? Bool == true && revision(second) != nil, "粘在一起的两个请求应依次各得一个响应")
+    let split = action("fullscreen", token: token)
+    let cut = split.index(split.endIndex, offsetBy: -6)
+    phone.send(String(split[..<cut]))
+    try assertCondition(phone.readResponse(timeout: 0.2) == nil, "请求体未收齐时不应响应")
+    phone.send(String(split[cut...]))
+    try assertCondition(phone.readResponse(timeout: 2)?.json?["ok"] as? Bool == true, "分两次到达的请求应在收齐后响应")
+
+    // A rejected token answers 401 without costing the connection.
+    phone.send(action("next", token: "00000000000000000000000000000000"))
+    let denied = phone.readResponse(timeout: 2)
+    try assertCondition(denied?.statusCode == 401 && keptAlive(denied), "错误 ?t= 应返回 401 且连接继续可用")
+
+    // A long poll is held past nothing but its own wait, then the same connection carries the next action.
+    phone.send(status())
+    let latest = revision(phone.readResponse(timeout: 2)) ?? 0
+    phone.send(status("&wait=10&rev=\(latest)"))
+    try assertCondition(waitUntil(2) { server.heldRequestCount == 1 }, "同一连接上的长轮询应被挂起")
+    try assertCondition(phone.readResponse(timeout: 0.3) == nil, "没有变化时长轮询不应返回")
+    controller.startSleepTimer(seconds: 600)
+    let woken = phone.readResponse(timeout: 2)
+    controller.cancelSleepTimer()
+    try assertCondition(woken?.statusCode == 200 && (revision(woken) ?? 0) > latest && keptAlive(woken), "状态变化后长轮询应返回且保持连接")
+    try assertCondition(waitUntil(1) { server.heldRequestCount == 0 }, "长轮询返回后不应残留等待者")
+    phone.send(action("next", token: token))
+    try assertCondition(phone.readResponse(timeout: 2)?.json?["ok"] as? Bool == true, "长轮询返回后同一连接应能继续发动作")
+    try assertCondition(server.acceptedConnectionCount == acceptedBefore + 1, "以上请求应全部复用同一条 TCP 连接")
+
+    // The client may still end the connection itself.
+    phone.send(status(connection: "close"))
+    let farewell = phone.readResponse(timeout: 2)
+    try assertCondition(farewell?.statusCode == 200 && farewell?.headers["connection"] == "close" && farewell?.headers["keep-alive"] == nil,
+                        "Connection: close 的请求应正常响应并声明关闭")
+    try assertCondition(phone.closesWithoutMore(timeout: 1), "Connection: close 响应后服务端应关闭连接")
+
+    let legacy = try RawHTTPConnection(port: port)
+    defer { legacy.close() }
+    legacy.send("GET /api/status?t=\(token) HTTP/1.0\r\nHost: x\r\n\r\n")
+    let legacyReply = legacy.readResponse(timeout: 2)
+    try assertCondition(legacyReply?.statusCode == 200 && legacyReply?.headers["connection"] == "close" && legacy.closesWithoutMore(timeout: 1),
+                        "未声明 keep-alive 的 HTTP/1.0 请求应在响应后关闭")
 }
 
 // MARK: - Offscreen Window Previews

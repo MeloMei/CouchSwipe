@@ -329,6 +329,8 @@ final class DouyinController {
     private let stateLock = NSLock()
 
     private var speedHolding = false
+    // The request whose input is being synthesised; only touched on actionQueue.
+    private var actionTrace: RequestTrace?
     private var speedWatchdogTimer: DispatchSourceTimer?
 
     private var sleepDeadline: Date?
@@ -748,7 +750,7 @@ final class DouyinController {
 
     // MARK: - Action Execution
 
-    func handleAction(payload: [String: Any]) -> ActionOutcome {
+    func handleAction(payload: [String: Any], trace: RequestTrace? = nil) -> ActionOutcome {
         guard let action = payload["action"] as? String, !action.isEmpty else {
             return ActionOutcome(ok: false, error: "缺少 action 参数")
         }
@@ -778,7 +780,11 @@ final class DouyinController {
         }
         // actionQueue serialises keyboard events only; system audio never waits behind it.
         if let outcome = handleAudioAction(action, payload: payload) { return outcome }
+        trace?.mark("queued")
         let outcome = actionQueue.sync { () -> ActionOutcome in
+            trace?.mark("running")
+            actionTrace = trace
+            defer { actionTrace = nil }
             if action == "quit_douyin" { return quitDouyinLocked() }
             if isDryRunSmokeTest { return ActionOutcome(ok: true, error: nil) }
             switch action {
@@ -1126,9 +1132,11 @@ final class DouyinController {
                 Thread.sleep(forTimeInterval: max(0, min(0.015, focusDeadline.secondsRemaining)))
             }
             guard app.isActive else { return Self.notFrontmostError }
+            actionTrace?.mark("activated")
             // Give Electron's renderer a brief beat to settle focus before posting keystrokes.
             Thread.sleep(forTimeInterval: max(0, min(0.03, end.secondsRemaining)))
         }
+        actionTrace?.mark("focused")
         return nil
     }
 
@@ -1176,8 +1184,14 @@ final class DouyinController {
     // Runs only on feedQueue.
     private func readFeed(pid: pid_t?, trusted: Bool) -> DouyinFeedReading {
         if let dryRunFeed { return dryRunFeed.probe(pid, trusted) }
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         let state = probeFeedState(pid: pid, trusted: trusted)
+        let probedAt = DispatchTime.now().uptimeNanoseconds
         let title = trusted ? pid.flatMap { probeSeriesTitle(pid: $0) } : nil
+        let doneAt = DispatchTime.now().uptimeNanoseconds
+        // Every read walks Douyin's accessibility tree, which Douyin answers on its own main thread.
+        let summary = "feed read | state \(RequestTrace.milliseconds(probedAt - startedAt)) series \(RequestTrace.milliseconds(doneAt - probedAt))"
+        RequestTrace.log.debug("\(summary, privacy: .public)")
         return DouyinFeedReading(state: state, seriesTitle: title)
     }
 
@@ -1841,8 +1855,10 @@ final class DouyinController {
 
     private func postKeyboardTap(keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
         let downOK = postKeyboardEvent(keyCode: keyCode, keyDown: true, flags: flags)
+        actionTrace?.mark("key_down")
         usleep(12_000)
         let upOK = postKeyboardEvent(keyCode: keyCode, keyDown: false, flags: flags)
+        actionTrace?.mark("key_up")
         return downOK && upOK
     }
 

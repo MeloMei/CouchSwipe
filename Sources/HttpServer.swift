@@ -13,6 +13,8 @@ final class HttpServer {
     private var isRunning = false
     // Only touched on serverQueue, oldest first.
     private var heldRequests: [HeldRequest] = []
+    private var connections: [ClientConnection] = []
+    private var acceptedConnections = 0
 
     /// Longest a status request may be held, and how many may be held at once.
     static let maxHoldSeconds: TimeInterval = 25
@@ -20,7 +22,13 @@ final class HttpServer {
 
     private static let maxBodyBytes = 65_536
     private static let maxHeaderBytes = 16_384
-    private static let maxTotalBytes = 73_728
+    /// What one connection may have buffered: a request in flight plus whatever the peer queued behind it.
+    private static let maxBufferedBytes = 73_728
+    /// How long a kept-alive connection may sit between requests, and how long one request may take to arrive.
+    static let idleTimeout: TimeInterval = 60
+    private static let requestTimeout: TimeInterval = 5
+    /// Open connections at most; a phone browser keeps up to six, so this leaves room for several phones.
+    static let maxConnections = 32
 
     init(configStore: ConfigStore, controller: DouyinController, enableBonjour: Bool = true) {
         self.configStore = configStore
@@ -30,7 +38,10 @@ final class HttpServer {
 
     @discardableResult
     func start(port: Int, timeoutSec: TimeInterval = 5.0) throws -> Int {
-        let params = NWParameters.tcp
+        // Every reply is one write, so Nagle would only hold a tap's answer back waiting for the phone's ACK.
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.allowLocalEndpointReuse = true
 
         let nwListener: NWListener
@@ -70,7 +81,7 @@ final class HttpServer {
         }
 
         nwListener.newConnectionHandler = { [weak self] connection in
-            self?.handleConnection(connection)
+            self?.accept(connection)
         }
 
         controller.onStatusRevisionAdvance = { [weak self] in
@@ -97,190 +108,275 @@ final class HttpServer {
         isRunning = false
         serverQueue.async { [self] in
             for request in heldRequests { drop(request) }
+            for client in connections { close(client) }
         }
     }
 
     var heldRequestCount: Int { serverQueue.sync { heldRequests.count } }
+    var acceptedConnectionCount: Int { serverQueue.sync { acceptedConnections } }
 
-    // MARK: - Connection Framing
+    // MARK: - Persistent Connections
 
-    private final class ConnectionContext {
+    /// One TCP connection carrying any number of requests, strictly one at a time (HTTP/1.1 keep-alive).
+    /// Only touched on serverQueue. The connection is read for its whole life, so a peer that hangs up is
+    /// noticed even while its request is being handled or held.
+    private final class ClientConnection {
+        enum Phase {
+            /// Between requests; the idle timeout is running.
+            case idle
+            /// Part of a request has arrived; the request timeout is running.
+            case reading(RequestTrace)
+            /// A complete request is being handled, possibly held for long polling; no timeout runs.
+            case processing
+            case closed
+        }
+
+        let id: Int
         let connection: NWConnection
+        let timer: DispatchSourceTimer
+        var phase = Phase.idle
         var buffer = Data()
-        var headerEndIndex: Int?
-        var expectedBodyLength: Int?
-        var finished = false
-        let timeoutTimer: DispatchSourceTimer
+        var requestCount = 0
+        var peerFinished = false
+        var idleSince = DispatchTime.now()
 
-        init(connection: NWConnection, queue: DispatchQueue, onTimeout: @escaping () -> Void) {
+        init(id: Int, connection: NWConnection, queue: DispatchQueue) {
+            self.id = id
             self.connection = connection
-            self.timeoutTimer = DispatchSource.makeTimerSource(queue: queue)
-            self.timeoutTimer.schedule(deadline: .now() + .seconds(5))
-            self.timeoutTimer.setEventHandler(handler: onTimeout)
-            self.timeoutTimer.resume()
+            self.timer = DispatchSource.makeTimerSource(queue: queue)
         }
 
-        func cancelTimer() {
-            timeoutTimer.cancel()
+        var isIdle: Bool {
+            if case .idle = phase { return true }
+            return false
         }
+
+        var isClosed: Bool {
+            if case .closed = phase { return true }
+            return false
+        }
+
+        func arm(after seconds: TimeInterval) { timer.schedule(deadline: .now() + seconds) }
+        func disarm() { timer.schedule(deadline: .distantFuture) }
     }
 
-    private func handleConnection(_ connection: NWConnection) {
-        let context = ConnectionContext(connection: connection, queue: serverQueue) { [weak self] in
-            self?.closeOnTimeout(connection)
-        }
-
-        connection.stateUpdateHandler = { state in
-            if case .failed = state {
-                context.cancelTimer()
-                context.finished = true
-            } else if case .cancelled = state {
-                context.cancelTimer()
-                context.finished = true
-            }
-        }
-
-        connection.start(queue: serverQueue)
-        receiveNextChunk(context: context)
+    /// One request and where its answer goes. The connection is reused afterwards only when `keepAlive`.
+    private struct Exchange {
+        let client: ClientConnection
+        let trace: RequestTrace
+        let keepAlive: Bool
     }
 
-    private func closeOnTimeout(_ connection: NWConnection) {
-        connection.cancel()
-    }
-
-    private func receiveNextChunk(context: ConnectionContext) {
-        guard !context.finished else { return }
-
-        context.connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, error in
-            guard let self = self, !context.finished else { return }
-
-            if let data = data, !data.isEmpty {
-                context.buffer.append(data)
-                if context.buffer.count > HttpServer.maxTotalBytes {
-                    context.finished = true
-                    context.cancelTimer()
-                    self.sendJSON(status: 413, reason: "Payload Too Large", object: ["ok": false, "error": "请求体超过 64KB 限制"], on: context.connection)
-                    return
-                }
-            }
-
-            if context.headerEndIndex == nil {
-                if let sepRange = context.buffer.range(of: Data("\r\n\r\n".utf8)) {
-                    let headerLen = sepRange.lowerBound
-                    if headerLen > HttpServer.maxHeaderBytes {
-                        context.finished = true
-                        context.cancelTimer()
-                        self.sendJSON(status: 431, reason: "Request Header Fields Too Large", object: ["ok": false, "error": "请求头过长"], on: context.connection)
-                        return
-                    }
-                    context.headerEndIndex = sepRange.upperBound
-                    let headerData = context.buffer.subdata(in: 0..<headerLen)
-                    guard let parsedLen = self.parseContentLength(headerData: headerData) else {
-                        context.finished = true
-                        context.cancelTimer()
-                        self.sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "无效的 Content-Length"], on: context.connection)
-                        return
-                    }
-                    if parsedLen > HttpServer.maxBodyBytes {
-                        context.finished = true
-                        context.cancelTimer()
-                        self.sendJSON(status: 413, reason: "Payload Too Large", object: ["ok": false, "error": "请求体超过 64KB 限制"], on: context.connection)
-                        return
-                    }
-                    context.expectedBodyLength = parsedLen
-                } else if context.buffer.count > HttpServer.maxHeaderBytes {
-                    context.finished = true
-                    context.cancelTimer()
-                    self.sendJSON(status: 431, reason: "Request Header Fields Too Large", object: ["ok": false, "error": "请求头过长"], on: context.connection)
-                    return
-                }
-            }
-
-            if let headerEnd = context.headerEndIndex, let bodyLen = context.expectedBodyLength {
-                let totalNeeded = headerEnd + bodyLen
-                if context.buffer.count >= totalNeeded {
-                    context.finished = true
-                    context.cancelTimer()
-                    let rawRequest = context.buffer.subdata(in: 0..<totalNeeded)
-                    let connection = context.connection
-                    self.requestQueue.async {
-                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection)
-                    }
-                    return
-                }
-            }
-
-            if isComplete || error != nil {
-                context.finished = true
-                context.cancelTimer()
-                if let headerEnd = context.headerEndIndex, (context.expectedBodyLength ?? 0) == 0 {
-                    let rawRequest = context.buffer.subdata(in: 0..<headerEnd)
-                    let connection = context.connection
-                    self.requestQueue.async {
-                        self.dispatchRawRequest(rawRequest, headerEnd: headerEnd, on: connection)
-                    }
-                } else {
-                    context.connection.cancel()
-                }
+    private func accept(_ connection: NWConnection) {
+        if connections.count >= HttpServer.maxConnections {
+            // A connection a browser parked long ago must never lock a phone out, so the stalest idle one makes room.
+            guard let stalest = connections.filter(\.isIdle).min(by: { $0.idleSince < $1.idleSince }) else {
+                connection.cancel()
                 return
             }
-
-            self.receiveNextChunk(context: context)
+            close(stalest)
         }
-    }
-
-    private func parseContentLength(headerData: Data) -> Int? {
-        guard let headerText = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
-            return nil
-        }
-        let lines = headerText.components(separatedBy: "\r\n")
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            if key == "content-length" {
-                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                guard let num = Int(val), num >= 0 else { return nil }
-                return num
+        acceptedConnections += 1
+        let client = ClientConnection(id: acceptedConnections, connection: connection, queue: serverQueue)
+        connections.append(client)
+        client.timer.setEventHandler { [weak self, weak client] in
+            guard let self, let client else { return }
+            switch client.phase {
+            case .idle, .reading: self.close(client)
+            case .processing, .closed: break
             }
         }
-        return 0
+        becomeIdle(client)
+        client.timer.resume()
+        connection.stateUpdateHandler = { [weak self, weak client] state in
+            switch state {
+            case .failed, .cancelled:
+                if let self, let client { self.close(client) }
+            default:
+                break
+            }
+        }
+        connection.start(queue: serverQueue)
+        receive(client)
     }
 
-    // MARK: - HTTP Parsing & Routing
+    private func receive(_ client: ClientConnection) {
+        client.connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if case .closed = client.phase { return }
+            if let data { client.buffer.append(data) }
+            guard error == nil else {
+                self.close(client)
+                return
+            }
+            if isComplete { client.peerFinished = true }
+            self.advance(client)
+            if !isComplete, !client.isClosed { self.receive(client) }
+        }
+    }
 
-    private func dispatchRawRequest(_ raw: Data, headerEnd: Int, on connection: NWConnection) {
-        let headerData = raw.subdata(in: 0..<(headerEnd - 4))
-        let bodyData = raw.subdata(in: headerEnd..<raw.count)
+    /// Moves a connection forward on whatever it has buffered: starts, completes or rejects the next request.
+    private func advance(_ client: ClientConnection) {
+        let trace: RequestTrace
+        switch client.phase {
+        case .closed:
+            return
+        case .processing:
+            // A peer may queue its next request behind this one; one that hangs up abandons a held wait.
+            if client.buffer.count > HttpServer.maxBufferedBytes {
+                close(client)
+            } else if client.peerFinished, let held = heldRequests.first(where: { $0.exchange.client === client }) {
+                drop(held)
+            }
+            return
+        case .idle:
+            // RFC 9112 §2.2: empty lines ahead of a request line are ignored.
+            let start = client.buffer.firstIndex { $0 != 0x0D && $0 != 0x0A } ?? client.buffer.endIndex
+            client.buffer = client.buffer.subdata(in: start..<client.buffer.endIndex)
+            guard !client.buffer.isEmpty else {
+                if client.peerFinished { close(client) }
+                return
+            }
+            client.requestCount += 1
+            trace = RequestTrace(connection: client.id, request: client.requestCount)
+            client.phase = .reading(trace)
+            client.arm(after: HttpServer.requestTimeout)
+        case .reading(let current):
+            trace = current
+        }
 
-        guard let headerString = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "无法解析请求头"], on: connection)
+        switch HttpRequest.frame(client.buffer) {
+        case .incomplete:
+            if client.peerFinished { close(client) }
+        case .rejected(let status, let reason, let message):
+            // The rest of the stream can no longer be framed, so the connection ends with this answer.
+            client.phase = .processing
+            client.disarm()
+            sendJSON(status: status, reason: reason, object: ["ok": false, "error": message],
+                     to: Exchange(client: client, trace: trace, keepAlive: false))
+        case .complete(let request, let consumed):
+            client.buffer = client.buffer.subdata(in: (client.buffer.startIndex + consumed)..<client.buffer.endIndex)
+            client.phase = .processing
+            client.disarm()
+            trace.mark("received")
+            let exchange = Exchange(client: client, trace: trace, keepAlive: request.keepAlive)
+            requestQueue.async { self.route(request, exchange) }
+        }
+    }
+
+    private func becomeIdle(_ client: ClientConnection) {
+        client.phase = .idle
+        client.idleSince = .now()
+        client.arm(after: HttpServer.idleTimeout)
+    }
+
+    private func responseSent(_ exchange: Exchange, error: NWError?) {
+        let client = exchange.client
+        guard case .processing = client.phase else { return }
+        guard error == nil, exchange.keepAlive else {
+            close(client)
             return
         }
+        becomeIdle(client)
+        // A request the peer already queued is served at once.
+        advance(client)
+    }
 
-        let lines = headerString.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "空请求"], on: connection)
-            return
+    /// The single way a connection ends, whoever ends it; a wait held on it ends with it.
+    private func close(_ client: ClientConnection) {
+        if client.isClosed { return }
+        client.phase = .closed
+        client.timer.cancel()
+        connections.removeAll { $0 === client }
+        if let held = heldRequests.first(where: { $0.exchange.client === client }) { _ = finish(held) }
+        client.connection.cancel()
+    }
+
+    // MARK: - HTTP Framing
+
+    struct HttpRequest {
+        let method: String
+        let target: String
+        let headers: [String: String]
+        let body: Data
+        let keepAlive: Bool
+
+        enum Framing {
+            case incomplete
+            case complete(HttpRequest, consumed: Int)
+            case rejected(status: Int, reason: String, message: String)
         }
-        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else {
-            sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求行格式错误"], on: connection)
-            return
+
+        /// The first request at the front of `buffer`, framed by Content-Length as RFC 9112 §6 describes.
+        static func frame(_ buffer: Data) -> Framing {
+            let headerTooLarge = Framing.rejected(status: 431, reason: "Request Header Fields Too Large", message: "请求头过长")
+            guard let separator = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                return buffer.count > HttpServer.maxHeaderBytes ? headerTooLarge : .incomplete
+            }
+            guard separator.lowerBound - buffer.startIndex <= HttpServer.maxHeaderBytes else { return headerTooLarge }
+
+            let headData = buffer.subdata(in: buffer.startIndex..<separator.lowerBound)
+            guard let headText = String(data: headData, encoding: .utf8) ?? String(data: headData, encoding: .isoLatin1) else {
+                return .rejected(status: 400, reason: "Bad Request", message: "无法解析请求头")
+            }
+            let lines = headText.components(separatedBy: "\r\n")
+            let requestLine = lines[0].split(separator: " ", omittingEmptySubsequences: true)
+            guard requestLine.count >= 2 else {
+                return .rejected(status: 400, reason: "Bad Request", message: "请求行格式错误")
+            }
+
+            var headers: [String: String] = [:]
+            var contentLengths = Set<String>()
+            for line in lines.dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if key == "content-length" { contentLengths.insert(value) }
+                headers[key] = value
+            }
+            guard headers["transfer-encoding"] == nil else {
+                return .rejected(status: 501, reason: "Not Implemented", message: "不支持分块传输的请求体")
+            }
+            guard contentLengths.count <= 1, let bodyLength = Int(contentLengths.first ?? "0"), bodyLength >= 0 else {
+                return .rejected(status: 400, reason: "Bad Request", message: "无效的 Content-Length")
+            }
+            guard bodyLength <= HttpServer.maxBodyBytes else {
+                return .rejected(status: 413, reason: "Payload Too Large", message: "请求体超过 64KB 限制")
+            }
+            let bodyEnd = separator.upperBound + bodyLength
+            guard buffer.endIndex >= bodyEnd else { return .incomplete }
+
+            let version = requestLine.count >= 3 ? requestLine[2].uppercased() : "HTTP/1.0"
+            let request = HttpRequest(
+                method: requestLine[0].uppercased(),
+                target: String(requestLine[1]),
+                headers: headers,
+                body: buffer.subdata(in: separator.upperBound..<bodyEnd),
+                keepAlive: wantsKeepAlive(version: version, connection: headers["connection"])
+            )
+            return .complete(request, consumed: bodyEnd - buffer.startIndex)
         }
 
-        let method = String(parts[0]).uppercased()
-        let rawTarget = String(parts[1])
-
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            headers[key] = value
+        /// RFC 9112 §9.3: HTTP/1.1 persists unless either side says `close`; HTTP/1.0 only when it asks for `keep-alive`.
+        static func wantsKeepAlive(version: String, connection: String?) -> Bool {
+            let options = Set((connection ?? "").lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+            if options.contains("close") { return false }
+            return version == "HTTP/1.1" || options.contains("keep-alive")
         }
+    }
 
+    // MARK: - Routing
+
+    private func route(_ request: HttpRequest, _ exchange: Exchange) {
+        let trace = exchange.trace
+        trace.mark("dispatched")
+        let method = request.method
+        let rawTarget = request.target
+        let bodyData = request.body
+
+        trace.describe(method: method, path: rawTarget.components(separatedBy: "?").first ?? rawTarget)
         if method == "OPTIONS" {
-            sendResponse(status: 204, reason: "No Content", contentType: "text/plain; charset=utf-8", body: Data(), on: connection)
+            sendResponse(status: 204, reason: "No Content", contentType: "text/plain; charset=utf-8", body: Data(), to: exchange)
             return
         }
 
@@ -288,42 +384,49 @@ final class HttpServer {
         let path = urlComponents?.path ?? rawTarget.components(separatedBy: "?").first ?? "/"
 
         if path.hasPrefix("/api/") {
-            let token = extractToken(headers: headers, queryItems: urlComponents?.queryItems)
+            let token = extractToken(headers: request.headers, queryItems: urlComponents?.queryItems)
             guard configStore.verifyToken(token) else {
-                sendJSON(status: 401, reason: "Unauthorized", object: ["ok": false, "error": "unauthorized"], on: connection)
+                sendJSON(status: 401, reason: "Unauthorized", object: ["ok": false, "error": "unauthorized"], to: exchange)
                 return
             }
             controller.recordClientHeartbeat()
+            trace.mark("authorized")
 
             switch (method, path) {
             case ("GET", "/api/status"):
                 if let hold = StatusHold(queryItems: urlComponents?.queryItems) {
-                    holdStatusRequest(hold, on: connection)
+                    trace.describe(method: method, path: path, detail: "hold")
+                    holdStatusRequest(hold, exchange)
                     return
                 }
                 let status = controller.statusDictionary(boundPort: boundPort)
-                sendJSON(status: 200, reason: "OK", object: status, on: connection)
+                sendJSON(status: 200, reason: "OK", object: status, to: exchange)
 
             case ("GET", "/api/comments"):
                 let snapshot = controller.commentsSnapshot()
                 var response = snapshot.toDictionary()
                 response["ok"] = snapshot.error == nil
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, to: exchange)
 
             case ("GET", "/api/series"):
                 let snapshot = controller.seriesSnapshot()
                 var response = snapshot.toDictionary()
                 response["ok"] = snapshot.error == nil
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, to: exchange)
 
+            // Bodies are read as JSON whatever Content-Type says: the web client sends text/plain so that
+            // a cross-origin POST stays a simple request and never pays for a CORS preflight.
             case ("POST", "/api/action"):
                 guard let payload = parseJSONObject(bodyData) else {
-                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection)
+                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], to: exchange)
                     return
                 }
-                let outcome = controller.handleAction(payload: payload)
+                trace.describe(method: method, path: path, detail: payload["action"] as? String)
+                let outcome = controller.handleAction(payload: payload, trace: trace)
+                trace.mark("handled")
                 let panelAction = outcome.commentsSnapshot != nil || outcome.seriesSnapshot != nil
                 let status = controller.statusDictionary(boundPort: boundPort, pendingFeed: outcome.pendingFeed)
+                trace.mark("status")
                 var response: [String: Any] = [
                     "ok": outcome.ok,
                     "status": status
@@ -342,11 +445,11 @@ final class HttpServer {
                 if let err = outcome.error {
                     response["error"] = err
                 }
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, to: exchange)
 
             case ("POST", "/api/sleep"):
                 guard let payload = parseJSONObject(bodyData) else {
-                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], on: connection)
+                    sendJSON(status: 400, reason: "Bad Request", object: ["ok": false, "error": "请求体必须是合法 JSON 对象"], to: exchange)
                     return
                 }
                 let outcome = controller.handleSleep(payload: payload)
@@ -361,20 +464,20 @@ final class HttpServer {
                 if let err = outcome.error {
                     response["error"] = err
                 }
-                sendJSON(status: 200, reason: "OK", object: response, on: connection)
+                sendJSON(status: 200, reason: "OK", object: response, to: exchange)
 
             default:
-                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "未知接口"], on: connection)
+                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "未知接口"], to: exchange)
             }
             return
         }
 
         guard method == "GET" || method == "HEAD" else {
-            sendJSON(status: 405, reason: "Method Not Allowed", object: ["ok": false, "error": "Method Not Allowed"], on: connection)
+            sendJSON(status: 405, reason: "Method Not Allowed", object: ["ok": false, "error": "Method Not Allowed"], to: exchange)
             return
         }
 
-        serveStatic(path: path, headOnly: method == "HEAD", on: connection)
+        serveStatic(path: path, headOnly: method == "HEAD", to: exchange)
     }
 
     // MARK: - Held Status Requests (long polling)
@@ -395,12 +498,12 @@ final class HttpServer {
     }
 
     private final class HeldRequest {
-        let connection: NWConnection
+        let exchange: Exchange
         let afterRevision: UInt64
         let timer: DispatchSourceTimer
 
-        init(connection: NWConnection, afterRevision: UInt64, timer: DispatchSourceTimer) {
-            self.connection = connection
+        init(exchange: Exchange, afterRevision: UInt64, timer: DispatchSourceTimer) {
+            self.exchange = exchange
             self.afterRevision = afterRevision
             self.timer = timer
         }
@@ -409,34 +512,29 @@ final class HttpServer {
     /// A held request owns no thread: it is a connection, a timer and an entry in `heldRequests`.
     /// Every way out (revision passed, timeout, peer gone, server stopped) goes through `finish`,
     /// so each request is answered or dropped exactly once and the controller's count never leaks.
-    private func holdStatusRequest(_ hold: StatusHold, on connection: NWConnection) {
+    /// Its connection sits in `.processing`, so the idle timeout never cuts a wait short; it starts
+    /// again once the answer is sent.
+    private func holdStatusRequest(_ hold: StatusHold, _ exchange: Exchange) {
         serverQueue.async { [self] in
             // A half-dead socket must never lock a live phone out, so the oldest wait is answered to make room.
             while heldRequests.count >= HttpServer.maxHeldRequests, let oldest = heldRequests.first { release(oldest) }
 
             let timer = DispatchSource.makeTimerSource(queue: serverQueue)
             timer.schedule(deadline: .now() + hold.wait)
-            let request = HeldRequest(connection: connection, afterRevision: hold.afterRevision, timer: timer)
+            let request = HeldRequest(exchange: exchange, afterRevision: hold.afterRevision, timer: timer)
             timer.setEventHandler { [weak self, weak request] in
                 if let self, let request { self.release(request) }
             }
             heldRequests.append(request)
             controller.beginHeldClientRequest()
-            connection.stateUpdateHandler = { [weak self, weak request] state in
-                switch state {
-                case .failed, .cancelled:
-                    if let self, let request { self.drop(request) }
-                default:
-                    break
-                }
-            }
-            // Nothing is read after the request, so a closed socket is only noticed by asking for one more byte.
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self, weak request] _, _, _, _ in
-                if let self, let request { self.serverQueue.async { self.drop(request) } }
-            }
             timer.resume()
-            // Registered before the check, so a change landing in between is never missed.
-            if controller.currentStatusRevision > hold.afterRevision { release(request) }
+            // The peer may have hung up while the request was being routed.
+            if exchange.client.isClosed || exchange.client.peerFinished {
+                drop(request)
+            } else if controller.currentStatusRevision > hold.afterRevision {
+                // Registered before the check, so a change landing in between is never missed.
+                release(request)
+            }
         }
     }
 
@@ -455,15 +553,16 @@ final class HttpServer {
 
     private func release(_ request: HeldRequest) {
         guard finish(request) else { return }
+        request.exchange.trace.mark("released")
         requestQueue.async {
             let status = self.controller.statusDictionary(boundPort: self.boundPort)
-            self.sendJSON(status: 200, reason: "OK", object: status, on: request.connection)
+            self.sendJSON(status: 200, reason: "OK", object: status, to: request.exchange)
         }
     }
 
     private func drop(_ request: HeldRequest) {
         guard finish(request) else { return }
-        request.connection.cancel()
+        close(request.exchange.client)
     }
 
     // MARK: - Action Receipts
@@ -551,10 +650,10 @@ final class HttpServer {
 
     // MARK: - Static Files
 
-    private func serveStatic(path: String, headOnly: Bool, on connection: NWConnection) {
+    private func serveStatic(path: String, headOnly: Bool, to exchange: Exchange) {
         let normalized = path == "/" ? "index.html" : String(path.drop(while: { $0 == "/" }))
         if normalized.isEmpty || normalized.contains("..") || normalized.contains("/") || normalized.contains("\\") {
-            sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "Not Found"], on: connection)
+            sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "Not Found"], to: exchange)
             return
         }
 
@@ -567,15 +666,15 @@ final class HttpServer {
                 <h3>前端资源未就绪</h3><p>未找到 Resources/web/index.html，请确认 web/ 已打入应用包。</p></body>
                 """
                 let body = headOnly ? Data() : Data(message.utf8)
-                sendResponse(status: 503, reason: "Service Unavailable", contentType: "text/html; charset=utf-8", body: body, on: connection)
+                sendResponse(status: 503, reason: "Service Unavailable", contentType: "text/html; charset=utf-8", body: body, to: exchange)
             } else {
-                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "Not Found"], on: connection)
+                sendJSON(status: 404, reason: "Not Found", object: ["ok": false, "error": "Not Found"], to: exchange)
             }
             return
         }
 
         let mime = mimeType(for: normalized)
-        sendResponse(status: 200, reason: "OK", contentType: mime, body: headOnly ? Data() : data, contentLengthOverride: data.count, on: connection)
+        sendResponse(status: 200, reason: "OK", contentType: mime, body: headOnly ? Data() : data, contentLengthOverride: data.count, to: exchange)
     }
 
     private func locateWebFile(named filename: String) -> URL? {
@@ -612,24 +711,30 @@ final class HttpServer {
 
     // MARK: - Response Writer
 
-    private func sendJSON(status: Int, reason: String, object: [String: Any], on connection: NWConnection) {
+    private func sendJSON(status: Int, reason: String, object: [String: Any], to exchange: Exchange) {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{\"ok\":false}".utf8)
-        sendResponse(status: status, reason: reason, contentType: "application/json; charset=utf-8", body: data, on: connection)
+        sendResponse(status: status, reason: reason, contentType: "application/json; charset=utf-8", body: data, to: exchange)
     }
 
+    /// Every answer leaves through here as one write, framed by Content-Length so the connection can carry the next request.
     private func sendResponse(
         status: Int,
         reason: String,
         contentType: String,
         body: Data,
         contentLengthOverride: Int? = nil,
-        on connection: NWConnection
+        to exchange: Exchange
     ) {
         let contentLength = contentLengthOverride ?? body.count
         var headerText = "HTTP/1.1 \(status) \(reason)\r\n"
         headerText += "Content-Type: \(contentType)\r\n"
         headerText += "Content-Length: \(contentLength)\r\n"
-        headerText += "Connection: close\r\n"
+        if exchange.keepAlive {
+            headerText += "Connection: keep-alive\r\n"
+            headerText += "Keep-Alive: timeout=\(Int(HttpServer.idleTimeout))\r\n"
+        } else {
+            headerText += "Connection: close\r\n"
+        }
         headerText += "Cache-Control: no-store\r\n"
         headerText += "Access-Control-Allow-Origin: *\r\n"
         headerText += "Access-Control-Allow-Headers: Content-Type, X-Auth-Token, Authorization\r\n"
@@ -639,8 +744,10 @@ final class HttpServer {
         var payload = Data(headerText.utf8)
         payload.append(body)
 
-        connection.send(content: payload, completion: .contentProcessed { _ in
-            connection.cancel()
+        // The completion runs on serverQueue, the connection's queue.
+        exchange.client.connection.send(content: payload, completion: .contentProcessed { [self] error in
+            exchange.trace.finish(status: status)
+            responseSent(exchange, error: error)
         })
     }
 }
