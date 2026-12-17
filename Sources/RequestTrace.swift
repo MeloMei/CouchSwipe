@@ -1,10 +1,11 @@
 import Foundation
 import os
 
-/// Timing marks for one HTTP request, from the moment its connection is accepted to the moment the reply
-/// is handed to the network stack. Marks are monotonic timestamps and cost next to nothing; the summary
-/// is logged at debug level, which macOS drops unless someone is streaming it, so the trace is off and
-/// readable only on this Mac by default:
+/// Timing marks for one HTTP request, from its first byte to the moment the reply is handed to the
+/// network stack. Each request on a kept-alive connection gets its own trace, labelled `c<connection>#<n>`,
+/// so `#1` rode a fresh TCP connection and anything higher a reused one. Marks are monotonic timestamps
+/// and cost next to nothing; the summary is logged at debug level, which macOS drops unless someone is
+/// streaming it, so the trace is off and readable only on this Mac by default:
 ///
 ///     log stream --level debug --style compact \
 ///       --predicate 'subsystem == "com.melomei.couchswipe" AND category == "latency"'
@@ -14,9 +15,14 @@ import os
 final class RequestTrace {
     static let log = Logger(subsystem: "com.melomei.couchswipe", category: "latency")
 
-    private let acceptedAt = DispatchTime.now().uptimeNanoseconds
+    private let startedAt = DispatchTime.now().uptimeNanoseconds
+    private let label: String
     private var marks: [(name: StaticString, at: UInt64)] = []
     private var subject = ""
+
+    init(connection: Int, request: Int) {
+        label = "c\(connection)#\(request)"
+    }
 
     func mark(_ name: StaticString) {
         marks.append((name, DispatchTime.now().uptimeNanoseconds))
@@ -29,8 +35,8 @@ final class RequestTrace {
 
     func finish(status: Int) {
         mark("sent")
-        let steps = marks.map { "\($0.name) \(Self.milliseconds($0.at - acceptedAt))" }.joined(separator: " ")
-        let line = "\(subject.isEmpty ? "?" : subject) → \(status) | \(steps)"
+        let steps = marks.map { "\($0.name) \(Self.milliseconds($0.at - startedAt))" }.joined(separator: " ")
+        let line = "\(label) \(subject.isEmpty ? "?" : subject) → \(status) | \(steps)"
         Self.log.debug("\(line, privacy: .public)")
     }
 
