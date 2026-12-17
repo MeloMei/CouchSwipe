@@ -165,6 +165,14 @@ final class HttpServer {
         let client: ClientConnection
         let trace: RequestTrace
         let keepAlive: Bool
+        let isHead: Bool
+
+        init(client: ClientConnection, trace: RequestTrace, keepAlive: Bool, isHead: Bool = false) {
+            self.client = client
+            self.trace = trace
+            self.keepAlive = keepAlive
+            self.isHead = isHead
+        }
     }
 
     private func accept(_ connection: NWConnection) {
@@ -259,7 +267,7 @@ final class HttpServer {
             client.phase = .processing
             client.disarm()
             trace.mark("received")
-            let exchange = Exchange(client: client, trace: trace, keepAlive: request.keepAlive)
+            let exchange = Exchange(client: client, trace: trace, keepAlive: request.keepAlive, isHead: request.method == "HEAD")
             requestQueue.async { self.route(request, exchange) }
         }
     }
@@ -742,7 +750,9 @@ final class HttpServer {
         headerText += "\r\n"
 
         var payload = Data(headerText.utf8)
-        payload.append(body)
+        if !exchange.isHead {
+            payload.append(body)
+        }
 
         // The completion runs on serverQueue, the connection's queue.
         exchange.client.connection.send(content: payload, completion: .contentProcessed { [self] error in

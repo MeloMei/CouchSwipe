@@ -1387,11 +1387,11 @@ private final class RawHTTPConnection {
         _ = Darwin.send(fd, bytes, bytes.count, 0)
     }
 
-    /// The next response, framed by its Content-Length, or nil if none completed within `timeout`.
-    func readResponse(timeout: TimeInterval) -> RawHTTPResponse? {
+    /// The next response, framed by its Content-Length (or header-only for HEAD), or nil if none completed within `timeout`.
+    func readResponse(timeout: TimeInterval, headOnly: Bool = false) -> RawHTTPResponse? {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if let response = takeResponse() { return response }
+            if let response = takeResponse(headOnly: headOnly) { return response }
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0, receive(timeout: remaining) else { return nil }
         }
@@ -1422,7 +1422,7 @@ private final class RawHTTPConnection {
         return true
     }
 
-    private func takeResponse() -> RawHTTPResponse? {
+    private func takeResponse(headOnly: Bool = false) -> RawHTTPResponse? {
         guard let separator = pending.range(of: Data("\r\n\r\n".utf8)) else { return nil }
         let lines = String(decoding: pending[pending.startIndex..<separator.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         var headers: [String: String] = [:]
@@ -1430,7 +1430,8 @@ private final class RawHTTPConnection {
             guard let colon = line.firstIndex(of: ":") else { continue }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        let bodyEnd = separator.upperBound + (headers["content-length"].flatMap { Int($0) } ?? 0)
+        let bodyBytes = headOnly ? 0 : (headers["content-length"].flatMap { Int($0) } ?? 0)
+        let bodyEnd = separator.upperBound + bodyBytes
         guard pending.endIndex >= bodyEnd else { return nil }
         let statusParts = lines[0].split(separator: " ")
         let response = RawHTTPResponse(
@@ -1568,10 +1569,15 @@ private func checkHTTPKeepAlive(server: HttpServer, controller: DouyinController
     phone.send(String(split[cut...]))
     try assertCondition(phone.readResponse(timeout: 2)?.json?["ok"] as? Bool == true, "分两次到达的请求应在收齐后响应")
 
-    // A rejected token answers 401 without costing the connection.
+    // A rejected token answers 401 without costing the connection; HEAD errors must never emit a body that corrupts the next reply.
     phone.send(action("next", token: "00000000000000000000000000000000"))
     let denied = phone.readResponse(timeout: 2)
     try assertCondition(denied?.statusCode == 401 && keptAlive(denied), "错误 ?t= 应返回 401 且连接继续可用")
+    phone.send("HEAD /api/status HTTP/1.1\r\nHost: x\r\n\r\n" + status())
+    let headDenied = phone.readResponse(timeout: 2, headOnly: true)
+    let afterHead = phone.readResponse(timeout: 2)
+    try assertCondition(headDenied?.statusCode == 401 && keptAlive(headDenied) && afterHead?.statusCode == 200 && revision(afterHead) != nil,
+                        "HEAD 401 不得发送正文，同一连接上的下一条 GET 响应应正常解析")
 
     // A long poll is held past nothing but its own wait, then the same connection carries the next action.
     phone.send(status())

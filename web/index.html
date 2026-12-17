@@ -4281,11 +4281,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     slide.half = els.slideKnob.offsetWidth / 2;
   }
 
-  // Let go early and the knob returns on a critically damped spring that starts at the finger's own speed (px/ms): a knob still moving
-  // forward glides on a little before it turns home, one already coming back keeps coming, and none ever passes the start.
+  // Let go early and the knob returns on a critically damped spring. Only return-direction velocity is inherited so an unconfirmed
+  // forward flick never glides past the confirmation threshold (where a follow-up tap could accidentally quit and lock).
   function springSlideHome(velocity = 0) {
     cancelAnimationFrame(slide.raf);
-    const from = slide.x, omega = SLIDE.omega, v0 = velocity * 1000;
+    const from = slide.x, omega = SLIDE.omega, v0 = Math.min(0, velocity * 1000);
     if (reduceMotion.matches || (from < 0.5 && v0 <= 0)) { placeSlide(0); return; }
     const t0 = performance.now();
     const step = (now) => {
