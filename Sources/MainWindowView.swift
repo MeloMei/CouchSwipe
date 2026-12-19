@@ -3,11 +3,6 @@ import CoreImage
 import SwiftUI
 
 // MARK: - View Model
-extension AudioState: Equatable {
-    static func == (l: AudioState, r: AudioState) -> Bool {
-        (l.volume, l.muted, l.volumeAdjustable, l.audioDevice) == (r.volume, r.muted, r.volumeAdjustable, r.audioDevice)
-    }
-}
 extension DouyinFeedSnapshot: Equatable {
     static func == (l: DouyinFeedSnapshot, r: DouyinFeedSnapshot) -> Bool {
         (l.state, l.opening, l.error) == (r.state, r.opening, r.error)
