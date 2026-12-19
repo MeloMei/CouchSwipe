@@ -1,8 +1,9 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import os
 
-struct AudioState {
+struct AudioState: Equatable {
     var volume: Int?
     var muted: Bool
     var volumeAdjustable: Bool
@@ -10,216 +11,150 @@ struct AudioState {
 
     enum VolumeChange {
         case set(Int), step(Int)
-
         func target(from current: Int) -> Int {
-            let level: Int
-            switch self {
-            case .set(let value): level = value
-            case .step(let delta): level = current + min(100, max(-100, delta))
-            }
-            return min(100, max(0, level))
+            let raw = switch self { case .set(let v): v; case .step(let d): current + min(100, max(-100, d)) }
+            return min(100, max(0, raw))
         }
-
-        var fallbackDelta: Int {
-            switch self {
-            case .set: return target(from: 50) - 50
-            case .step(let delta): return delta
-            }
-        }
+        var fallbackDelta: Int { switch self { case .set: target(from: 50) - 50; case .step(let d): d } }
     }
 
-    /// A raised level must also lift the mute flag: at the ceiling, writing the same level alone leaves macOS muted.
+    /// Raising volume while muted must also lift mute (macOS stays muted at 100% if only level is written).
     func applying(_ change: VolumeChange) -> (level: Int, unmutes: Bool) {
-        let level = change.target(from: volume ?? 50)
-        return (level, muted && level > 0)
+        let level = change.target(from: volume ?? 50); return (level, muted && level > 0)
     }
 }
 
-/// System output volume and mute, read and written straight through CoreAudio.
-///
-/// Reads always hit the live device, so there is no cache to go stale. Property listeners only announce changes
-/// (including ones made outside this app, such as the volume keys) through `startMonitoring`.
+/// CoreAudio seam enabling deterministic unit tests for caching, device switching, and listener fallback.
+struct AudioHAL {
+    struct Output { let id: AudioDeviceID; let name: String; let volumeAdjustable: Bool; let hasMute: Bool }
+    var defaultOutput: () -> Output
+    var readState: (Output) -> (level: Float32?, muted: Bool)
+    var writeVolume: (Float32, AudioDeviceID) -> Bool
+    var writeMute: (Bool, AudioDeviceID) -> Bool
+    var setListener: (AudioObjectID, AudioObjectPropertyAddress, DispatchQueue, @escaping AudioObjectPropertyListenerBlock, Bool) -> Bool
+
+    static let live = AudioHAL(
+        defaultOutput: {
+            let id = prop(AudioDeviceID.self, of: AudioObjectID(kAudioObjectSystemObject), SystemAudio.Property.defaultOutputDevice) ?? AudioDeviceID(kAudioObjectUnknown)
+            guard id != AudioDeviceID(kAudioObjectUnknown) else { return Output(id: id, name: "默认音频", volumeAdjustable: false, hasMute: false) }
+            let name = prop(Unmanaged<CFString>.self, of: id, SystemAudio.Property.name)?.takeRetainedValue() as String?
+            return Output(id: id, name: name ?? "默认音频", volumeAdjustable: settable(SystemAudio.Property.volume, of: id), hasMute: settable(SystemAudio.Property.mute, of: id))
+        },
+        readState: { out in
+            let level = out.volumeAdjustable ? prop(Float32.self, of: out.id, SystemAudio.Property.volume) : nil
+            let muted = out.hasMute ? (prop(UInt32.self, of: out.id, SystemAudio.Property.mute).map { $0 != 0 } ?? false) : (level == 0)
+            return (level, muted)
+        },
+        writeVolume: { setProp($0, to: $1, SystemAudio.Property.volume) },
+        writeMute: { setProp(UInt32($0 ? 1 : 0), to: $1, SystemAudio.Property.mute) },
+        setListener: { obj, addr, q, cb, add in
+            var a = addr
+            return (add ? AudioObjectAddPropertyListenerBlock(obj, &a, q, cb) : AudioObjectRemovePropertyListenerBlock(obj, &a, q, cb)) == noErr
+        }
+    )
+
+    private static func settable(_ addr: AudioObjectPropertyAddress, of obj: AudioObjectID) -> Bool {
+        var a = addr, ok = DarwinBoolean(false)
+        return AudioObjectHasProperty(obj, &a) && AudioObjectIsPropertySettable(obj, &a, &ok) == noErr && ok.boolValue
+    }
+    private static func prop<T>(_ type: T.Type, of obj: AudioObjectID, _ addr: AudioObjectPropertyAddress) -> T? {
+        var a = addr, size = UInt32(MemoryLayout<T>.size)
+        let ptr = UnsafeMutablePointer<T>.allocate(capacity: 1); defer { ptr.deallocate() }
+        return AudioObjectGetPropertyData(obj, &a, 0, nil, &size, ptr) == noErr ? ptr.move() : nil
+    }
+    private static func setProp<T>(_ value: T, to obj: AudioObjectID, _ addr: AudioObjectPropertyAddress) -> Bool {
+        var a = addr
+        return withUnsafePointer(to: value) { AudioObjectSetPropertyData(obj, &a, 0, nil, UInt32(MemoryLayout<T>.size), $0) == noErr }
+    }
+}
+
+/// Event-driven CoreAudio output controller with sub-microsecond cached reads and live-read fallback.
 final class SystemAudio {
-    private struct Output {
-        let id: AudioDeviceID
-        let name: String
-        let volumeAdjustable: Bool
-        let hasMute: Bool
+    enum Property {
+        private static func addr(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+            AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        }
+        static let defaultOutputDevice = addr(kAudioHardwarePropertyDefaultOutputDevice), name = addr(kAudioObjectPropertyName)
+        static let volume = addr(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
+        static let mute = addr(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput)
     }
 
-    private enum Property {
-        static let defaultOutputDevice = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
-        static let name = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
-        static let volume = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain)
-        static let mute = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain)
-    }
-
-    /// Level restored when a device without a mute control is "unmuted" and nothing was remembered.
-    private static let defaultUnmuteLevel: Float32 = 0.5
-
-    // Serialises read-modify-write sequences such as a step or a toggle.
-    private let writeLock = NSLock()
-    // A device without a mute control is muted by dropping its level to 0; this remembers the level to restore.
-    private var levelBeforeSoftMute: (device: AudioDeviceID, level: Float32)?
-
+    private static let unknownDevice = AudioDeviceID(kAudioObjectUnknown)
+    private let hal: AudioHAL, writeLock = NSLock()
+    private let cacheLock = OSAllocatedUnfairLock(initialState: (state: AudioState?.none, ready: false))
     private let listenerQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
-    // Only touched on listenerQueue.
-    private var onChange: (() -> Void)?
-    private var observedDevice = AudioDeviceID(kAudioObjectUnknown)
-    private lazy var deviceListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onChange?() }
-    private lazy var defaultOutputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        self?.defaultOutputDidChange()
+    private var levelBeforeSoftMute: (device: AudioDeviceID, level: Float32)?, onChange: (() -> Void)?, defaultInstalled = false
+    private var observedDevice = SystemAudio.unknownDevice, observedProps: [AudioObjectPropertyAddress] = []
+    private lazy var deviceListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onHardwareChange(rebind: false) }
+    private lazy var defaultListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onHardwareChange(rebind: true) }
+
+    init(hal: AudioHAL = .live) { self.hal = hal; listenerQueue.sync { self.installListenersLocked() } }
+    deinit {
+        if defaultInstalled { _ = hal.setListener(AudioObjectID(kAudioObjectSystemObject), Property.defaultOutputDevice, listenerQueue, defaultListener, false) }
+        for addr in observedProps where observedDevice != Self.unknownDevice { _ = hal.setListener(observedDevice, addr, listenerQueue, deviceListener, false) }
     }
 
-    // MARK: State
-
-    func state() -> AudioState {
-        state(of: defaultOutput())
-    }
-
-    private func state(of output: Output) -> AudioState {
-        let level = output.volumeAdjustable ? readVolume(of: output.id) : nil
-        let muted: Bool
-        if output.hasMute {
-            muted = read(UInt32.self, of: output.id, Property.mute).map { $0 != 0 } ?? false
-        } else {
-            muted = level.map { $0 == 0 } ?? false
-        }
-        return AudioState(
-            volume: level.map { Int(($0 * 100).rounded()) },
-            muted: muted,
-            volumeAdjustable: output.volumeAdjustable,
-            audioDevice: output.name
-        )
-    }
-
-    // MARK: Writes
-
-    /// Returns false when the current output has no settable volume or the write is rejected.
-    func apply(_ change: AudioState.VolumeChange) -> Bool {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        let output = defaultOutput()
-        guard output.volumeAdjustable else { return false }
-        let plan = state(of: output).applying(change)
-        levelBeforeSoftMute = nil
-        guard write(Float32(plan.level) / 100, to: output.id, Property.volume) else { return false }
-        return !(plan.unmutes && output.hasMute) || write(UInt32(0), to: output.id, Property.mute)
-    }
-
-    func setMuted(_ muted: Bool) -> Bool {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        return setMutedLocked(muted, on: defaultOutput())
-    }
-
-    func toggleMute() -> Bool {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        let output = defaultOutput()
-        guard output.volumeAdjustable else { return false }
-        return setMutedLocked(!state(of: output).muted, on: output)
-    }
-
-    private func setMutedLocked(_ muted: Bool, on output: Output) -> Bool {
-        if output.hasMute {
-            return write(UInt32(muted ? 1 : 0), to: output.id, Property.mute)
-        }
-        guard output.volumeAdjustable, let level = readVolume(of: output.id) else { return false }
-        if muted {
-            guard level > 0 else { return true }
-            levelBeforeSoftMute = (output.id, level)
-            return write(Float32(0), to: output.id, Property.volume)
-        }
-        guard level == 0 else { return true }
-        let remembered = levelBeforeSoftMute.flatMap { $0.device == output.id ? $0.level : nil }
-        levelBeforeSoftMute = nil
-        return write(remembered ?? Self.defaultUnmuteLevel, to: output.id, Property.volume)
-    }
-
-    // MARK: Change notification
-
-    /// `onChange` runs on a private queue whenever the default output, or its volume or mute, changes.
+    func state() -> AudioState { cacheLock.withLock { $0.ready ? $0.state : nil } ?? liveSnapshot().state }
+    func setMuted(_ muted: Bool) -> Bool { mutateOutput { out, _ in setMutedLocked(muted, on: out) } }
+    func toggleMute() -> Bool { mutateOutput { out, cur in out.volumeAdjustable && setMutedLocked(!cur.muted, on: out) } }
     func startMonitoring(onChange: @escaping () -> Void) {
-        listenerQueue.async {
-            self.onChange = onChange
-            self.observeDefaultOutput()
-            var address = Property.defaultOutputDevice
-            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address,
-                                                self.listenerQueue, self.defaultOutputListener)
+        listenerQueue.async { self.onChange = onChange; if !self.defaultInstalled { self.installListenersLocked() } }
+    }
+
+    func apply(_ change: AudioState.VolumeChange) -> Bool {
+        mutateOutput { out, current in
+            guard out.volumeAdjustable else { return false }
+            let plan = current.applying(change); levelBeforeSoftMute = nil
+            guard hal.writeVolume(Float32(plan.level) / 100, out.id) else { return false }
+            return !(plan.unmutes && out.hasMute) || hal.writeMute(false, out.id)
         }
     }
 
-    private func defaultOutputDidChange() {
-        observeDefaultOutput()
+    private func mutateOutput(_ body: (AudioHAL.Output, AudioState) -> Bool) -> Bool {
+        writeLock.withLock {
+            let live = liveSnapshot(), ok = body(live.output, live.state), fresh = makeState(for: live.output)
+            cacheLock.withLock { $0.state = fresh }; return ok
+        }
+    }
+
+    private func setMutedLocked(_ muted: Bool, on out: AudioHAL.Output) -> Bool {
+        if out.hasMute { return hal.writeMute(muted, out.id) }
+        guard out.volumeAdjustable, let level = hal.readState(out).level else { return false }
+        if muted { guard level > 0 else { return true }; levelBeforeSoftMute = (out.id, level); return hal.writeVolume(0, out.id) }
+        guard level == 0 else { return true }
+        let remembered = levelBeforeSoftMute.flatMap { $0.device == out.id ? $0.level : nil }; levelBeforeSoftMute = nil
+        return hal.writeVolume(remembered ?? 0.5, out.id)
+    }
+
+    private func installListenersLocked() {
+        if !defaultInstalled { defaultInstalled = hal.setListener(AudioObjectID(kAudioObjectSystemObject), Property.defaultOutputDevice, listenerQueue, defaultListener, true) }
+        rebindDeviceLocked()
+    }
+
+    private func onHardwareChange(rebind: Bool) {
+        if rebind { rebindDeviceLocked() }
+        else { let live = liveSnapshot(); if live.output.id != observedDevice { rebindDeviceLocked() } else { cacheLock.withLock { $0.state = live.state } } }
         onChange?()
     }
 
-    private func observeDefaultOutput() {
-        let device = defaultOutput().id
-        guard device != observedDevice else { return }
-        for var address in [Property.volume, Property.mute] {
-            if observedDevice != AudioDeviceID(kAudioObjectUnknown) {
-                AudioObjectRemovePropertyListenerBlock(observedDevice, &address, listenerQueue, deviceListener)
-            }
-            if device != AudioDeviceID(kAudioObjectUnknown) {
-                AudioObjectAddPropertyListenerBlock(device, &address, listenerQueue, deviceListener)
-            }
+    private func rebindDeviceLocked() {
+        for addr in observedProps where observedDevice != Self.unknownDevice { _ = hal.setListener(observedDevice, addr, listenerQueue, deviceListener, false) }
+        observedProps.removeAll()
+        let out = hal.defaultOutput(); observedDevice = out.id
+        var wanted: [AudioObjectPropertyAddress] = []
+        if out.id != Self.unknownDevice {
+            if out.volumeAdjustable { wanted.append(Property.volume) }
+            if out.hasMute { wanted.append(Property.mute) }
         }
-        observedDevice = device
+        var deviceOK = true
+        for addr in wanted { if hal.setListener(out.id, addr, listenerQueue, deviceListener, true) { observedProps.append(addr) } else { deviceOK = false } }
+        let fresh = liveSnapshot().state, ready = defaultInstalled && deviceOK
+        cacheLock.withLock { $0 = (fresh, ready) }
     }
 
-    // MARK: CoreAudio access
-
-    private func defaultOutput() -> Output {
-        let unnamed = "默认音频"
-        guard let id = read(AudioDeviceID.self, of: AudioObjectID(kAudioObjectSystemObject), Property.defaultOutputDevice),
-              id != AudioDeviceID(kAudioObjectUnknown) else {
-            return Output(id: AudioDeviceID(kAudioObjectUnknown), name: unnamed, volumeAdjustable: false, hasMute: false)
-        }
-        let name = read(Unmanaged<CFString>.self, of: id, Property.name)?.takeRetainedValue() as String?
-        return Output(id: id, name: name ?? unnamed,
-                      volumeAdjustable: isSettable(Property.volume, of: id),
-                      hasMute: isSettable(Property.mute, of: id))
-    }
-
-    private func readVolume(of device: AudioDeviceID) -> Float32? {
-        read(Float32.self, of: device, Property.volume)
-    }
-
-    private func isSettable(_ address: AudioObjectPropertyAddress, of object: AudioObjectID) -> Bool {
-        var address = address
-        var settable = DarwinBoolean(false)
-        return AudioObjectHasProperty(object, &address)
-            && AudioObjectIsPropertySettable(object, &address, &settable) == noErr
-            && settable.boolValue
-    }
-
-    private func read<Value>(_ type: Value.Type, of object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Value? {
-        var address = address
-        var size = UInt32(MemoryLayout<Value>.size)
-        let value = UnsafeMutablePointer<Value>.allocate(capacity: 1)
-        defer { value.deallocate() }
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, value) == noErr else { return nil }
-        return value.move()
-    }
-
-    private func write<Value>(_ value: Value, to object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Bool {
-        var address = address
-        return withUnsafePointer(to: value) {
-            AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<Value>.size), $0) == noErr
-        }
+    private func liveSnapshot() -> (output: AudioHAL.Output, state: AudioState) { let o = hal.defaultOutput(); return (o, makeState(for: o)) }
+    private func makeState(for out: AudioHAL.Output) -> AudioState {
+        let r = hal.readState(out)
+        return AudioState(volume: r.level.map { Int(($0 * 100).rounded()) }, muted: r.muted, volumeAdjustable: out.volumeAdjustable, audioDevice: out.name)
     }
 }
