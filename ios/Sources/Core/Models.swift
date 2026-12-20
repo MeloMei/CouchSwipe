@@ -1,272 +1,137 @@
 import Foundation
+import Network
+import SwiftUI
+import UIKit
 
 enum ThemePreference: String, CaseIterable, Sendable {
     case system, dark, light
+    var colorScheme: ColorScheme? { self == .system ? nil : (self == .dark ? .dark : .light) }
 }
 
 enum CommentFontSize: String, CaseIterable, Sendable {
     case small, medium, large
-
-    var points: CGFloat {
-        switch self {
-        case .small: 16
-        case .medium: 19
-        case .large: 22
-        }
-    }
+    var points: CGFloat { self == .small ? 16 : self == .medium ? 19 : 22 }
 }
 
-enum ConnectionLinkState: Equatable, Sendable {
-    case connecting, connected, offline, unauthorized
-}
+enum ConnectionLinkState: Equatable, Sendable { case connecting, connected, offline, unauthorized }
+struct Endpoint: Equatable, Sendable { let host: String, port: Int }
 
 struct ToastNotice: Identifiable, Equatable, Sendable {
     enum Kind: Sendable { case normal, warning }
-    let id = UUID()
-    let message: String
-    let kind: Kind
+    let id = UUID(), message: String, kind: Kind
 }
 
-enum PairError: LocalizedError, Equatable, Sendable {
-    case invalidPayload, noEndpoint, unauthorized, invalidStatus, unreachable, superseded
-
+enum RemoteError: LocalizedError, Equatable, Sendable {
+    case notPaired, invalidPayload, noEndpoint, unauthorized, invalidStatus
+    case invalidResponse, timeout, offline, superseded, rejected(String)
     var errorDescription: String? {
         switch self {
+        case .notPaired: "请先与 Mac 配对"
         case .invalidPayload: "请扫描「躺刷」配对二维码，或输入配对链接或 32 位十六进制配对码"
         case .noEndpoint: "没有发现 Mac，请确认在同一局域网，或使用 Mac 上带 IP 的配对链接"
         case .unauthorized: "配对码无效，请重新扫描 Mac 上的二维码"
         case .invalidStatus: "这个地址没有返回有效的「躺刷」状态"
-        case .unreachable: "连不上 Mac，请检查局域网权限和 Mac 上的「躺刷」服务"
+        case .invalidResponse: "Mac 返回的数据不完整，请重试"
+        case .timeout: "等待 Mac 响应超时，尚未确认操作结果"
+        case .offline: "连不上 Mac，请检查局域网权限和 Mac 上的「躺刷」服务"
         case .superseded: "本次配对已取消"
+        case .rejected(let reason): reason
         }
     }
 }
 
-private extension KeyedDecodingContainer {
-    func read<T: Decodable>(_ key: Key, default fallback: T) throws -> T {
-        try decodeIfPresent(T.self, forKey: key) ?? fallback
+struct RemoteConnection: Equatable, Sendable {
+    let scheme, host, token: String, port: Int
+    init?(scheme: String, host: String, port: Int, token: String) {
+        guard ["http", "https"].contains(scheme), PairingPayload.isDirectHost(host),
+              (1...65535).contains(port), PairingPayload.isValidToken(token) else { return nil }
+        (self.scheme, self.host, self.port, self.token) = (scheme, host, port, token)
     }
+}
+
+protocol DefaultValue: Decodable, Equatable { static var defaultValue: Self { get } }
+extension Bool: DefaultValue { static let defaultValue = false }
+extension Int: DefaultValue { static let defaultValue = 0 }
+extension String: DefaultValue { static let defaultValue = "" }
+extension Array: DefaultValue where Element: Decodable & Equatable { static var defaultValue: Self { [] } }
+
+@propertyWrapper
+struct Fallback<T: DefaultValue>: Decodable, Equatable {
+    var wrappedValue: T = .defaultValue
+    init(wrappedValue: T = .defaultValue) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws { wrappedValue = try decoder.singleValueContainer().decode(T?.self) ?? .defaultValue }
+}
+extension Fallback: Sendable where T: Sendable {}
+extension KeyedDecodingContainer {
+    func decode<T: DefaultValue>(_ type: Fallback<T>.Type, forKey key: Key) throws -> Fallback<T> { try decodeIfPresent(type, forKey: key) ?? Fallback() }
+}
+
+struct ActionReceipt: Decodable, Sendable {
+    let ok: Bool, status: RemoteStatus?, pending: Bool?, error: String?
+    let comments: DouyinCommentsSnapshot?, series: DouyinSeriesSnapshot?
 }
 
 enum DouyinCommentSegment: Decodable, Equatable, Sendable {
-    case text(String)
-    case emoji(alt: String, url: String)
-
-    var plainText: String {
-        switch self {
-        case .text(let value): value
-        case .emoji(let alt, _): alt
-        }
-    }
-
+    case text(String), emoji(alt: String, url: String)
+    var plainText: String { switch self { case .text(let s), .emoji(let s, _): s } }
     private enum CodingKeys: String, CodingKey { case type, alt, url, text }
-
     init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        if try fields.read(.type, default: "text") == "emoji" {
-            self = try .emoji(alt: fields.read(.alt, default: ""), url: fields.read(.url, default: ""))
-        } else {
-            self = try .text(fields.read(.text, default: ""))
-        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self = (try c.decodeIfPresent(String.self, forKey: .type)) == "emoji"
+            ? .emoji(alt: try c.decodeIfPresent(String.self, forKey: .alt) ?? "", url: try c.decodeIfPresent(String.self, forKey: .url) ?? "")
+            : .text(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
     }
 }
 
 struct RemoteStatus: Decodable, Equatable, Sendable {
-    let ok: Bool
-    let accessibility: Bool
-    let appVersion: String
-    let audioDevice: String
-    let douyinRunning: Bool
-    let douyinFrontmost: Bool
-    let douyinOpening: Bool
-    let douyinFeedState: String
-    let douyinFeedError: String?
-    let host: String
-    let ip: String
-    let port: Int
-    let volume: Int?
-    let volumeAdjustable: Bool
-    let muted: Bool
-    let sleepAction: String
-    let sleepTimerRemainingSec: Int
-    let sleepTimerTotalSec: Int
-    let customSleepMinutes: Int?
-    let hasSeries: Bool
-    let seriesTitle: String?
-
-    private enum CodingKeys: String, CodingKey {
-        case ok, accessibility, appVersion, audioDevice, douyinRunning, douyinFrontmost, douyinOpening
-        case douyinFeedState, douyinFeedError, host, ip, port, volume, volumeAdjustable, muted, sleepAction
-        case sleepTimerRemainingSec, sleepTimerTotalSec, customSleepMinutes, hasSeries, seriesTitle
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        ok = try fields.read(.ok, default: false)
-        accessibility = try fields.read(.accessibility, default: false)
-        appVersion = try fields.read(.appVersion, default: "")
-        audioDevice = try fields.read(.audioDevice, default: "")
-        douyinRunning = try fields.read(.douyinRunning, default: false)
-        douyinFrontmost = try fields.read(.douyinFrontmost, default: false)
-        douyinOpening = try fields.read(.douyinOpening, default: false)
-        douyinFeedState = try fields.read(.douyinFeedState, default: "unknown")
-        douyinFeedError = try fields.decodeIfPresent(String.self, forKey: .douyinFeedError)
-        host = try fields.read(.host, default: "")
-        ip = try fields.read(.ip, default: "")
-        port = try fields.read(.port, default: 0)
-        volume = try fields.decodeIfPresent(Int.self, forKey: .volume)
-        volumeAdjustable = try fields.read(.volumeAdjustable, default: false)
-        muted = try fields.read(.muted, default: false)
-        sleepAction = try fields.read(.sleepAction, default: "")
-        sleepTimerRemainingSec = try fields.read(.sleepTimerRemainingSec, default: 0)
-        sleepTimerTotalSec = try fields.read(.sleepTimerTotalSec, default: 0)
-        customSleepMinutes = try fields.decodeIfPresent(Int.self, forKey: .customSleepMinutes)
-        hasSeries = try fields.read(.hasSeries, default: false)
-        seriesTitle = try fields.decodeIfPresent(String.self, forKey: .seriesTitle)
-    }
-
-    var isValid: Bool {
-        ok && (1...65535).contains(port) && !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var ok, accessibility, douyinRunning, douyinFrontmost, douyinOpening, volumeAdjustable, muted, hasSeries: Bool?
+    var appVersion, douyinFeedState, douyinFeedError, host, seriesTitle: String?
+    var port, volume, sleepTimerRemainingSec, sleepTimerTotalSec: Int?
+    var isValid: Bool { ok == true && (1...65535).contains(port ?? 0) && !(host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 struct DouyinCommentImage: Decodable, Equatable, Sendable {
-    let url: String
-    let alt: String
-    let width: Int?
-    let height: Int?
-
-    private enum CodingKeys: String, CodingKey {
-        case url, alt, width, height
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        url = try fields.read(.url, default: "")
-        alt = try fields.read(.alt, default: "")
-        width = try fields.decodeIfPresent(Int.self, forKey: .width)
-        height = try fields.decodeIfPresent(Int.self, forKey: .height)
-    }
+    var url, alt: String?, width, height: Int?
 }
 
 struct DouyinCommentItem: Decodable, Equatable, Identifiable, Sendable {
-    let id: String
-    let author: String
-    let avatarUrl: String?
-    let segments: [DouyinCommentSegment]
-    let images: [DouyinCommentImage]
-    let text: String
-    let meta: String
-    let likes: String
-    let tags: [String]
-    let expandLabel: String?
-    private(set) var replies: [DouyinCommentItem]
-
-    private enum CodingKeys: String, CodingKey {
-        case id, author, avatarUrl, segments, images, text, meta, likes, tags, expandLabel, replies
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        id = try fields.read(.id, default: "")
-        author = try fields.read(.author, default: "")
-        avatarUrl = try fields.decodeIfPresent(String.self, forKey: .avatarUrl)
-        segments = try fields.read(.segments, default: [])
-        images = try fields.read(.images, default: [])
-        text = try fields.decodeIfPresent(String.self, forKey: .text) ?? segments.map(\.plainText).joined()
-        meta = try fields.read(.meta, default: "")
-        likes = try fields.read(.likes, default: "")
-        tags = try fields.read(.tags, default: [])
-        expandLabel = try fields.decodeIfPresent(String.self, forKey: .expandLabel)
-        replies = try fields.read(.replies, default: [])
-    }
-
+    @Fallback var id: String
+    var author, avatarUrl, text, meta, likes, expandLabel: String?
+    var segments: [DouyinCommentSegment]?, images: [DouyinCommentImage]?, tags: [String]?, replies: [DouyinCommentItem]?
+    var bodyText: String { text ?? (segments ?? []).map(\.plainText).joined() }
     static func merge(_ previous: Self, _ incoming: Self) -> Self {
-        var updated = incoming
-        updated.replies = previous.replies.mergingByID(incoming.replies, combine: merge)
-        return updated
+        var next = incoming
+        let merged = (previous.replies ?? []).mergingByID(incoming.replies ?? [], combine: merge)
+        next.replies = merged.isEmpty ? nil : merged
+        return next
     }
 }
 
 struct DouyinCommentsSnapshot: Decodable, Equatable, Sendable {
-    let ok: Bool?
-    let open: Bool
-    let totalText: String?
-    let comments: [DouyinCommentItem]
-    let error: String?
-
-    private enum CodingKeys: String, CodingKey {
-        case ok, open, totalText, comments, error
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        ok = try fields.decodeIfPresent(Bool.self, forKey: .ok)
-        open = try fields.read(.open, default: false)
-        totalText = try fields.decodeIfPresent(String.self, forKey: .totalText)
-        comments = try fields.read(.comments, default: [])
-        error = try fields.decodeIfPresent(String.self, forKey: .error)
-    }
+    var ok: Bool?, totalText: String?, error: String?
+    @Fallback var open: Bool
+    @Fallback var comments: [DouyinCommentItem]
 }
 
 struct DouyinSeriesEpisode: Decodable, Equatable, Identifiable, Sendable {
-    let id: String
-    let index: Int
-    let title: String
-    let duration: String
-    let coverUrl: String?
-    var playing: Bool
-
-    private enum CodingKeys: String, CodingKey {
-        case id, index, title, duration, coverUrl, playing
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        id = try fields.read(.id, default: "")
-        index = try fields.read(.index, default: 0)
-        title = try fields.read(.title, default: "")
-        duration = try fields.read(.duration, default: "")
-        coverUrl = try fields.decodeIfPresent(String.self, forKey: .coverUrl)
-        playing = try fields.read(.playing, default: false)
-    }
+    @Fallback var id: String
+    @Fallback var index: Int
+    @Fallback var playing: Bool
+    var title, duration, coverUrl: String?
 }
 
 struct DouyinSeriesSnapshot: Decodable, Equatable, Sendable {
-    let ok: Bool?
-    let open: Bool
-    let title: String?
-    let totalText: String?
-    let currentIndex: Int?
-    let hasNext: Bool
-    let episodes: [DouyinSeriesEpisode]
-    let error: String?
-
-    private enum CodingKeys: String, CodingKey {
-        case ok, open, title, totalText, currentIndex, hasNext, episodes, error
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        ok = try fields.decodeIfPresent(Bool.self, forKey: .ok)
-        open = try fields.read(.open, default: false)
-        title = try fields.decodeIfPresent(String.self, forKey: .title)
-        totalText = try fields.decodeIfPresent(String.self, forKey: .totalText)
-        currentIndex = try fields.decodeIfPresent(Int.self, forKey: .currentIndex)
-        hasNext = try fields.read(.hasNext, default: false)
-        episodes = try fields.read(.episodes, default: [])
-        error = try fields.decodeIfPresent(String.self, forKey: .error)
-    }
+    var ok: Bool?, title: String?, totalText: String?, currentIndex: Int?, error: String?
+    @Fallback var open: Bool
+    @Fallback var episodes: [DouyinSeriesEpisode]
 }
 
-// Mac snapshots may cover only visible rows. Keep the reading order and off-screen rows.
 extension Array where Element: Identifiable, Element.ID == String {
     func mergingByID(_ page: Self, combine: (Element, Element) -> Element = { _, new in new }) -> Self {
-        var result: Self = []
-        var indices: [String: Int] = [:]
+        var result: Self = [], indices: [String: Int] = [:]
         for item in self + page where !item.id.isEmpty {
-            if let index = indices[item.id] {
-                result[index] = combine(result[index], item)
+            if let idx = indices[item.id] {
+                result[idx] = combine(result[idx], item)
             } else {
                 indices[item.id] = result.count
                 result.append(item)
@@ -278,95 +143,77 @@ extension Array where Element: Identifiable, Element.ID == String {
 
 struct PairingPayload: Equatable, Sendable {
     static let defaultPort = 17890
-    let scheme: String
-    let host: String
-    let port: Int
-    let token: String
+    let scheme, host, token: String, port: Int
     var isLocal: Bool { host.hasSuffix(".local") }
+    static func isValidToken(_ token: String) -> Bool { token.wholeMatch(of: #/[0-9a-fA-F]{32}/#) != nil }
+    static func isLANIPv4(_ host: String) -> Bool { checkIPv4(host, loopback: false) }
 
-    private init(scheme: String, host: String, port: Int, token: String) {
-        self.scheme = scheme
-        self.host = host
-        self.port = port
-        self.token = token
-    }
-
-    static func isValidToken(_ token: String) -> Bool {
-        token.wholeMatch(of: #/[0-9a-fA-F]{32}/#) != nil
-    }
-
-    private static func isIPv4(_ host: String, allowLoopback: Bool) -> Bool {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
-        let bytes = parts.compactMap { UInt8($0) }
-        guard bytes.count == 4, bytes.map(String.init).joined(separator: ".") == host else { return false }
-        switch (bytes[0], bytes[1]) {
-        case (10, _), (172, 16...31), (192, 168), (100, 64...127): return true
-        case (127, _): return allowLoopback
-        default: return false
+    private static func checkIPv4(_ host: String, loopback: Bool) -> Bool {
+        guard let b = IPv4Address(host)?.rawValue, b.map(String.init).joined(separator: ".") == host else { return false }
+        return switch (b[0], b[1]) {
+        case (10, _), (172, 16...31), (192, 168), (100, 64...127): true
+        case (127, _): loopback
+        default: false
         }
-    }
-
-    static func isLANIPv4(_ host: String) -> Bool {
-        isIPv4(host, allowLoopback: false)
     }
 
     static func isDirectHost(_ host: String) -> Bool {
-        if host == "localhost" || isIPv4(host, allowLoopback: true) { return true }
-        guard host.wholeMatch(of: #/[0-9a-f:.]+/#) != nil else { return false }
-        var address = in6_addr()
-        guard inet_pton(AF_INET6, host, &address) == 1 else { return false }
-        return withUnsafeBytes(of: address) { bytes in
-            (bytes[0] & 0xfe == 0xfc) || (bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80)
-                || (bytes.prefix(15).allSatisfy { $0 == 0 } && bytes[15] == 1)
-        }
+        if host == "localhost" || checkIPv4(host, loopback: true) { return true }
+        guard host.wholeMatch(of: #/[0-9a-f:.]+/#) != nil, let b = IPv6Address(host)?.rawValue else { return false }
+        return (b[0] & 0xfe == 0xfc) || (b[0] == 0xfe && b[1] & 0xc0 == 0x80) || (b.prefix(15).allSatisfy { $0 == 0 } && b[15] == 1)
     }
 
     static func parse(_ raw: String) -> PairingPayload? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isValidToken(value) { return Self(scheme: "http", host: "", port: 0, token: value) }
-
+        if isValidToken(value) { return Self(scheme: "http", host: "", token: value, port: 0) }
         guard let url = URLComponents(string: value, encodingInvalidCharacters: false),
-              let scheme = url.scheme?.lowercased(),
-              ["", "/", "/pair"].contains(url.percentEncodedPath),
-              let separator = value.range(of: "://") else { return nil }
-
+              let scheme = url.scheme?.lowercased(), ["", "/", "/pair"].contains(url.percentEncodedPath),
+              let sep = value.range(of: "://") else { return nil }
         var params: [String: String] = [:]
-        for section in [url.percentEncodedQuery, url.percentEncodedFragment].compactMap({ $0 }) {
-            for part in section.split(separator: "&") {
-                let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                guard var key = pair[0].removingPercentEncoding else { return nil }
-                if key == "token" { key = "t" }
-                guard ["t", "host", "port"].contains(key) else { continue }
-                guard params[key] == nil, pair.count == 2, let decoded = pair[1].removingPercentEncoding else { return nil }
-                params[key] = decoded
-            }
+        for part in [url.percentEncodedQuery, url.percentEncodedFragment].compactMap({ $0 }).flatMap({ $0.split(separator: "&") }) {
+            let kv = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let rawKey = kv[0].removingPercentEncoding else { return nil }
+            let key = rawKey == "token" ? "t" : rawKey
+            guard ["t", "host", "port"].contains(key) else { continue }
+            guard params[key] == nil, kv.count == 2, let decoded = kv[1].removingPercentEncoding else { return nil }
+            params[key] = decoded
         }
         guard let token = params["t"], isValidToken(token) else { return nil }
-
-        // Inspect the authority before URL host rewriting, IDNA conversion or DNS lookup.
-        let authority = value[separator.upperBound...].prefix { !"/?#".contains($0) }
+        let authority = value[sep.upperBound...].prefix { !"/?#".contains($0) }
         var host: String
         let rawPort: String
-        switch scheme {
-        case "couchswipe":
-            guard authority.lowercased() == "pair", let name = params["host"],
-                  name.utf8.allSatisfy({ $0 < 128 }) else { return nil }
-            host = name.lowercased()
-            rawPort = params["port"] ?? String(defaultPort)
-        case "http", "https":
-            guard let match = authority.wholeMatch(of: #/(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?/#) else { return nil }
-            host = match.1.lowercased()
-            rawPort = match.2.map(String.init) ?? (scheme == "https" ? "443" : "80")
-        default: return nil
-        }
-        if host.hasPrefix("["), host.hasSuffix("]"), host.contains(":") {
-            host = String(host.dropFirst().dropLast())
-        }
+        if scheme == "couchswipe" {
+            guard authority.lowercased() == "pair", let name = params["host"], name.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+            (host, rawPort) = (name.lowercased(), params["port"] ?? String(defaultPort))
+        } else if scheme == "http" || scheme == "https" {
+            guard let m = authority.wholeMatch(of: #/(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?/#) else { return nil }
+            (host, rawPort) = (m.1.lowercased(), m.2.map(String.init) ?? (scheme == "https" ? "443" : "80"))
+        } else { return nil }
+        if host.hasPrefix("["), host.hasSuffix("]"), host.contains(":") { host = String(host.dropFirst().dropLast()) }
         if host.hasSuffix(".local.") { host.removeLast() }
         let local = host.count <= 253 && host.wholeMatch(of: #/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+local/#) != nil
         guard local || isDirectHost(host), rawPort.wholeMatch(of: #/[0-9]+/#) != nil,
               let port = Int(rawPort), (1...65535).contains(port) else { return nil }
-        return Self(scheme: scheme == "https" ? "https" : "http", host: host, port: port, token: token)
+        return Self(scheme: scheme == "https" ? "https" : "http", host: host, token: token, port: port)
+    }
+}
+
+@MainActor
+enum Haptics {
+    private static let light = UIImpactFeedbackGenerator(style: .light), rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private static let heavy = UIImpactFeedbackGenerator(style: .heavy), note = UINotificationFeedbackGenerator()
+    static func tick() { light.impactOccurred() }
+    static func ticking(_ action: @escaping () -> Void) -> () -> Void {
+        {
+            tick()
+            action()
+        }
+    }
+    static func confirm() { note.notificationOccurred(.success) }
+    static func boundary() { heavy.impactOccurred() }
+    static func warn() { note.notificationOccurred(.warning) }
+    static func detent() {
+        rigid.impactOccurred(intensity: 0.65)
+        rigid.prepare()
     }
 }
