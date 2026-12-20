@@ -1,262 +1,127 @@
 import Foundation
 import Security
+import os
 
 struct AppConfig: Codable, Equatable {
-    var port: Int
+    var port = defaultPort
     var token: String
-    var quitDouyinOnSleep: Bool
-    /// Last non-preset sleep duration someone started, offered as the fourth preset on both clients.
-    var customSleepMinutes: Int?
-    /// How opaque the Mac window's glass base is, in percent.
-    var glassOpacity: Int
+    var quitDouyinOnSleep = true
+    var customSleepMinutes: Int? = nil
+    var glassOpacity = defaultGlassOpacity
 
-    static let defaultPort = 17890
-    static let sleepMinutesRange = 1...180
-    static let presetSleepMinutes = [15, 30, 60]
-    static let glassOpacityRange = 15...95
-    static let defaultGlassOpacity = 50
-
-    static func clampGlassOpacity(_ value: Int) -> Int {
-        min(max(value, glassOpacityRange.lowerBound), glassOpacityRange.upperBound)
-    }
+    static let defaultPort = 17890, defaultGlassOpacity = 50
+    static let sleepMinutesRange = 1...180, presetSleepMinutes = [15, 30, 60], glassOpacityRange = 15...95
+    static func clampGlassOpacity(_ value: Int) -> Int { min(max(value, glassOpacityRange.lowerBound), glassOpacityRange.upperBound) }
 }
 
 extension AppConfig {
-    /// Fields added after 1.0 decode as optional, so an older config.json keeps its pairing token instead of failing to decode.
+    /// Decodes pre-1.3 config.json files without resetting the pairing token.
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        port = try container.decode(Int.self, forKey: .port)
-        token = try container.decode(String.self, forKey: .token)
-        quitDouyinOnSleep = try container.decode(Bool.self, forKey: .quitDouyinOnSleep)
-        customSleepMinutes = try container.decodeIfPresent(Int.self, forKey: .customSleepMinutes)
-        glassOpacity = try container.decodeIfPresent(Int.self, forKey: .glassOpacity) ?? AppConfig.defaultGlassOpacity
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        port = try c.decode(Int.self, forKey: .port)
+        token = try c.decode(String.self, forKey: .token)
+        quitDouyinOnSleep = try c.decode(Bool.self, forKey: .quitDouyinOnSleep)
+        customSleepMinutes = try c.decodeIfPresent(Int.self, forKey: .customSleepMinutes)
+        glassOpacity = try c.decodeIfPresent(Int.self, forKey: .glassOpacity) ?? Self.defaultGlassOpacity
     }
 }
 
 final class ConfigStore: ObservableObject {
     @Published private(set) var config: AppConfig
-
-    private var backingConfig: AppConfig
-    private let queue = DispatchQueue(label: "com.melomei.couchswipe.config")
-    /// `nil` keeps the store in memory only, for the smoke test and offscreen previews.
-    private let configURL: URL?
+    private let lock: OSAllocatedUnfairLock<AppConfig>, writeLock = NSLock(), configURL: URL?
 
     private init(configURL: URL?, initial: AppConfig) {
-        self.configURL = configURL
-        self.backingConfig = initial
-        self.config = initial
+        self.configURL = configURL; self.lock = OSAllocatedUnfairLock(initialState: initial); self.config = initial
     }
-
-    /// Reads and writes one specific config file, without migrating the legacy location.
-    convenience init(configURL: URL) {
-        self.init(configURL: configURL, initial: ConfigStore.loadOrCreateConfig(at: configURL, readingFrom: configURL))
-    }
-
+    convenience init(configURL: URL) { self.init(configURL: configURL, initial: Self.loadOrCreate(at: configURL, readingFrom: configURL)) }
     convenience init(ephemeralForSmokeTest: Bool = false) {
-        if ephemeralForSmokeTest {
-            self.init(configURL: nil, initial: AppConfig(
-                port: 0,
-                token: ConfigStore.generateHexToken(),
-                quitDouyinOnSleep: true,
-                customSleepMinutes: nil,
-                glassOpacity: AppConfig.defaultGlassOpacity
-            ))
-            return
-        }
-
-        let fm = FileManager.default
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        if ephemeralForSmokeTest { self.init(configURL: nil, initial: AppConfig(port: 0, token: Self.generateHexToken())); return }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-        let dirURL = appSupport.appendingPathComponent("CouchSwipe", isDirectory: true)
-        let cfgURL = dirURL.appendingPathComponent("config.json", isDirectory: false)
-        let legacyURL = appSupport.appendingPathComponent("DouyinRemote", isDirectory: true)
-            .appendingPathComponent("config.json", isDirectory: false)
-
-        let sourceURL = ConfigStore.migrateLegacyConfig(from: legacyURL, to: cfgURL)
-        self.init(configURL: cfgURL, initial: ConfigStore.loadOrCreateConfig(at: cfgURL, readingFrom: sourceURL))
+        let cfgURL = base.appendingPathComponent("CouchSwipe/config.json", isDirectory: false)
+        let legacyURL = base.appendingPathComponent("DouyinRemote/config.json", isDirectory: false)
+        self.init(configURL: cfgURL, initial: Self.loadOrCreate(at: cfgURL, readingFrom: Self.migrateLegacy(from: legacyURL, to: cfgURL)))
     }
 
-    var port: Int {
-        queue.sync { backingConfig.port }
-    }
-
-    var token: String {
-        queue.sync { backingConfig.token }
-    }
-
-    var quitDouyinOnSleep: Bool {
-        queue.sync { backingConfig.quitDouyinOnSleep }
-    }
-
-    var customSleepMinutes: Int? {
-        queue.sync { backingConfig.customSleepMinutes }
-    }
-
-    var glassOpacity: Int {
-        queue.sync { backingConfig.glassOpacity }
-    }
+    var port: Int { lock.withLock(\.port) }
+    var token: String { lock.withLock(\.token) }
+    var quitDouyinOnSleep: Bool { lock.withLock(\.quitDouyinOnSleep) }
+    var customSleepMinutes: Int? { lock.withLock(\.customSleepMinutes) }
+    var glassOpacity: Int { lock.withLock(\.glassOpacity) }
 
     func verifyToken(_ candidate: String?) -> Bool {
-        guard let candidate = candidate, !candidate.isEmpty else { return false }
-        let expected = token
-        return constantTimeEquals(candidate, expected)
+        guard let candidate, !candidate.isEmpty else { return false }
+        let a = Array(candidate.utf8), b = Array(token.utf8)
+        return a.count == b.count && zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
     @discardableResult
-    func resetToken() -> String {
-        let newToken = ConfigStore.generateHexToken()
-        update { $0.token = newToken }
-        return newToken
-    }
-
-    func setQuitDouyinOnSleep(_ enabled: Bool) {
-        update { $0.quitDouyinOnSleep = enabled }
-    }
-
-    func setCustomSleepMinutes(_ minutes: Int?) {
-        let normalized = minutes.flatMap { AppConfig.sleepMinutesRange.contains($0) ? $0 : nil }
-        update { $0.customSleepMinutes = normalized }
-    }
-
-    func setGlassOpacity(_ percent: Int) {
-        let clamped = AppConfig.clampGlassOpacity(percent)
-        update { $0.glassOpacity = clamped }
-    }
+    func resetToken() -> String { let next = Self.generateHexToken(); update { $0.token = next }; return next }
+    func setQuitDouyinOnSleep(_ enabled: Bool) { update { $0.quitDouyinOnSleep = enabled } }
+    func setCustomSleepMinutes(_ minutes: Int?) { update { $0.customSleepMinutes = minutes.flatMap { AppConfig.sleepMinutesRange.contains($0) ? $0 : nil } } }
+    func setGlassOpacity(_ percent: Int) { update { $0.glassOpacity = AppConfig.clampGlassOpacity(percent) } }
 
     private func update(_ mutate: (inout AppConfig) -> Void) {
-        let updated: AppConfig? = queue.sync {
-            var next = backingConfig
-            mutate(&next)
-            guard next != backingConfig else { return nil }
-            backingConfig = next
-            persistIfNeeded(next)
+        let updated: AppConfig? = writeLock.withLock {
+            let next: AppConfig? = lock.withLock { state in
+                var candidate = state; mutate(&candidate)
+                guard candidate != state else { return nil }
+                state = candidate; return candidate
+            }
+            if let next, let configURL { Self.write(next, to: configURL) }
             return next
         }
-        guard let updated else { return }
-        DispatchQueue.main.async {
-            self.config = updated
-        }
+        if let updated { DispatchQueue.main.async { self.config = updated } }
     }
 
     static func generateHexToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 16)
-        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        if status != errSecSuccess {
-            for i in 0..<bytes.count {
-                bytes[i] = UInt8.random(in: 0...255)
-            }
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            for i in bytes.indices { bytes[i] = UInt8.random(in: 0...255) }
         }
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
-    private func persistIfNeeded(_ value: AppConfig) {
-        guard let cfgURL = configURL else { return }
-        ConfigStore.writeConfig(value, to: cfgURL, directory: cfgURL.deletingLastPathComponent())
-    }
-
-    private static func migrateLegacyConfig(from legacyURL: URL, to cfgURL: URL) -> URL {
+    private static func migrateLegacy(from legacyURL: URL, to cfgURL: URL) -> URL {
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: cfgURL.path), fm.fileExists(atPath: legacyURL.path) else {
-            return cfgURL
-        }
-
-        let dirURL = cfgURL.deletingLastPathComponent()
-        let staging = dirURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard !fm.fileExists(atPath: cfgURL.path), fm.fileExists(atPath: legacyURL.path) else { return cfgURL }
+        let staging = cfgURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             defer { try? fm.removeItem(at: staging) }
             let copy = staging.appendingPathComponent("config.json", isDirectory: false)
             try Data(contentsOf: legacyURL).write(to: copy)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
-            // Publish the private copy without replacing a config written by another instance.
             try fm.linkItem(at: copy, to: cfgURL)
             return cfgURL
-        } catch {
-            return fm.fileExists(atPath: cfgURL.path) ? cfgURL : legacyURL
-        }
+        } catch { return fm.fileExists(atPath: cfgURL.path) ? cfgURL : legacyURL }
     }
 
-    private static func loadOrCreateConfig(at cfgURL: URL, readingFrom sourceURL: URL) -> AppConfig {
-        let dirURL = cfgURL.deletingLastPathComponent()
-        if let data = try? Data(contentsOf: sourceURL),
-           let decoded = try? JSONDecoder().decode(AppConfig.self, from: data) {
-            var normalized = decoded
-            var dirty = false
-            if !(1024...65535).contains(normalized.port) {
-                normalized.port = AppConfig.defaultPort
-                dirty = true
-            }
-            if !isValidHexToken(normalized.token) {
-                normalized.token = generateHexToken()
-                dirty = true
-            }
-            if let minutes = normalized.customSleepMinutes, !AppConfig.sleepMinutesRange.contains(minutes) {
-                normalized.customSleepMinutes = nil
-                dirty = true
-            }
-            let clampedGlass = AppConfig.clampGlassOpacity(normalized.glassOpacity)
-            if clampedGlass != normalized.glassOpacity {
-                normalized.glassOpacity = clampedGlass
-                dirty = true
-            }
+    private static func loadOrCreate(at cfgURL: URL, readingFrom sourceURL: URL) -> AppConfig {
+        if let data = try? Data(contentsOf: sourceURL), var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) {
+            let before = cfg
+            if !(1024...65535).contains(cfg.port) { cfg.port = AppConfig.defaultPort }
+            let hex = cfg.token.count == 32 && cfg.token.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
+            if !hex { cfg.token = generateHexToken() }
+            if let m = cfg.customSleepMinutes, !AppConfig.sleepMinutesRange.contains(m) { cfg.customSleepMinutes = nil }
+            cfg.glassOpacity = AppConfig.clampGlassOpacity(cfg.glassOpacity)
             if sourceURL == cfgURL {
-                if dirty {
-                    writeConfig(normalized, to: cfgURL, directory: dirURL)
-                } else {
-                    ensureStrictPermissions(at: cfgURL)
-                }
+                if cfg != before { write(cfg, to: cfgURL) } else { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cfgURL.path) }
             }
-            return normalized
+            return cfg
         }
-
-        let created = AppConfig(
-            port: AppConfig.defaultPort,
-            token: generateHexToken(),
-            quitDouyinOnSleep: true,
-            customSleepMinutes: nil,
-            glassOpacity: AppConfig.defaultGlassOpacity
-        )
-        if sourceURL == cfgURL {
-            writeConfig(created, to: cfgURL, directory: dirURL)
-        }
+        let created = AppConfig(token: generateHexToken())
+        if sourceURL == cfgURL { write(created, to: cfgURL) }
         return created
     }
 
-    private static func writeConfig(_ config: AppConfig, to cfgURL: URL, directory dirURL: URL) {
-        let fm = FileManager.default
+    private static func write(_ config: AppConfig, to cfgURL: URL) {
+        let fm = FileManager.default, dir = cfgURL.deletingLastPathComponent()
         do {
-            if !fm.fileExists(atPath: dirURL.path) {
-                try fm.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(config)
-            try data.write(to: cfgURL, options: .atomic)
-            ensureStrictPermissions(at: cfgURL)
-        } catch {
-            // Keep running with in-memory config if disk write fails.
-        }
-    }
-
-    private static func ensureStrictPermissions(at cfgURL: URL) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cfgURL.path)
-    }
-
-    private static func isValidHexToken(_ value: String) -> Bool {
-        guard value.count == 32 else { return false }
-        return value.utf8.allSatisfy { byte in
-            (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102) || (byte >= 65 && byte <= 70)
-        }
-    }
-
-    private func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
-        let a = Array(lhs.utf8)
-        let b = Array(rhs.utf8)
-        guard a.count == b.count else { return false }
-        var diff: UInt8 = 0
-        for i in 0..<a.count {
-            diff |= a[i] ^ b[i]
-        }
-        return diff == 0
+            if !fm.fileExists(atPath: dir.path) { try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+            let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try enc.encode(config).write(to: cfgURL, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cfgURL.path)
+        } catch {}
     }
 }
