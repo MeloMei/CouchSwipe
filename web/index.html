@@ -1068,9 +1068,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const applyGlassLevel = () => document.documentElement.style.setProperty('--glass', String(glassLevel));
   applyGlassLevel();
   const EASE = 'cubic-bezier(.22,1,.36,1)', EASE_OUT_FAST = 'cubic-bezier(.4,0,1,1)', SVG_NS = 'http://www.w3.org/2000/svg';
-  // The springs live in the stylesheet (--spring, --bounce); script animations read the same curves so both stay one source.
-  const rootStyle = getComputedStyle(document.documentElement);
-  const SPRING = { ease: rootStyle.getPropertyValue('--spring').trim(), ms: 450 }, BOUNCE = { ease: rootStyle.getPropertyValue('--bounce').trim(), ms: 600 };
+  // The springs live in the stylesheet (--spring, --bounce); script animations read the same curves so both stay one source. Read on
+  // first use: asking for a computed style at boot would force a whole-page style pass before the first frame.
+  const curve = (name, ms) => { let ease; return { ms, get ease() { return ease ??= getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } }; };
+  const SPRING = curve('--spring', 450), BOUNCE = curve('--bounce', 600);
 
   /* ── DOM and dirty-checked writes ── */
   const els = {};
