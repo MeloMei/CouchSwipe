@@ -25,7 +25,11 @@
 :root{
   --sa-t:env(safe-area-inset-top,0px);--sa-b:env(safe-area-inset-bottom,0px);--dock-h:66px;
   /* Critically damped: fast, no overshoot, safe to interrupt. A press sinks at once (.press shortens --tap) and eases back. */
-  --ease:cubic-bezier(.22,1,.36,1);--tap:.24s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
+  --ease:cubic-bezier(.22,1,.36,1);--tap:.24s;
+  /* Springs for things that arrive or land (never for things that leave): --spring settles in .45s with a 2% overshoot, --bounce in .6s with
+     16%. Sampled from a damped oscillator; pair each with its --*-t duration. Transform and opacity only, so a new target interrupts cleanly. */
+  --spring:linear(0,.08,.251,.443,.618,.759,.864,.935,.98,1.005,1.016,1.02,1.019,1.016,1.012,1.008,1.005,1.003,1);--spring-t:.45s;
+  --bounce:linear(0,.069,.237,.449,.662,.849,.994,1.092,1.146,1.163,1.153,1.127,1.092,1.057,1.026,1.002,.986,.977,.973,.975,.979,.985,.99,.995,1);--bounce-t:.6s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
   --noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
   /* The glass level (15 clear → 95 frosted) is the only input: script writes --glass, every optic below derives from it. */
   --glass:50;--n:calc((var(--glass) - 15) / 80);--ga:calc(.08 + .84 * var(--n));--gb:calc(3px + 33px * var(--n));--gn:calc(.02 + .09 * var(--n));
@@ -848,6 +852,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   const INTRO_MS = 4500, SAY_MS = 1100, LENS_LEAVE_MS = 150, SLEEP_PRESETS = [15, 30, 45, 60];
   const NIGHT_ROLLOVER_HOURS = 5; // a night runs until 5 a.m., so a session across midnight is still one evening
   const EASE = 'cubic-bezier(.22,1,.36,1)', EASE_OUT_FAST = 'cubic-bezier(.4,0,1,1)', SVG_NS = 'http://www.w3.org/2000/svg';
+  // The springs live in the stylesheet (--spring, --bounce); script animations read the same curves so both stay one source.
+  const rootStyle = getComputedStyle(document.documentElement);
+  const SPRING = { ease: rootStyle.getPropertyValue('--spring').trim(), ms: 450 }, BOUNCE = { ease: rootStyle.getPropertyValue('--bounce').trim(), ms: 600 };
 
   /* ── DOM and dirty-checked writes ── */
   const els = {};
