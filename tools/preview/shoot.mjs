@@ -309,7 +309,7 @@ export class Phone {
   async frames(action, { at = [0, 25, 50, 75, 100], name, dir, trigger = 'click', startTimeout = 800 }) {
     await this.evalAsync(`(() => {
       const hold = () => {
-        const all = document.getAnimations().filter((a) => a.effect);
+        const all = document.getAnimations().filter((a) => a.effect && a.timeline === document.timeline);
         all.forEach((a) => a.pause());
         window.__frameHold = all;
         return all.filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length;
