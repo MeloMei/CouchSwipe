@@ -1689,6 +1689,20 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
 
   /* ── feedback ── */
+  // Anti-ghosting for a label whose words change in place: the old text leaves in 80ms before the new one enters; rapid changes keep only the latest.
+  function swapText(el, value) {
+    if ((el._next ?? el.textContent) === value) return;
+    el._next = value;
+    if (!el.textContent || reduceMotion.matches) { el.textContent = value; el._next = undefined; return; }
+    el.getAnimations().forEach((a) => a.cancel());
+    const out = el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: 80, easing: EASE_OUT_FAST, fill: 'forwards' });
+    out.onfinish = () => {
+      el.textContent = el._next;
+      el._next = undefined;
+      out.cancel();
+      el.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: 170, easing: EASE });
+    };
+  }
   let toastTimer = 0, sayTimer = 0, introTimer = 0, lensTimer = 0;
   function toast(text, tone) {
     els.toast.textContent = text;
