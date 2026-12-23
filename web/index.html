@@ -73,10 +73,11 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 @keyframes fadeOut{to{opacity:0}}
 @keyframes rowIn{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
 
-/* ── press: every pressable sinks the moment a finger lands and eases back on release; transform only ── */
-.press{--tap:.08s}
-.cap.conn,.cap.duo button,.gb,.opt,.cancel,.update-btn,.nt-x,.rowsw,.sec,.pill,.rd-more,.c-img-btn,.lb-btn,.ep{transition:transform var(--tap) var(--ease)}
-.cap.duo button.press,.gb.press{transform:scale(.9)}
+/* ── press: every pressable sinks the moment a finger lands and springs back on release; transform only ── */
+.press{--tap:.08s;--sink:transform .08s var(--ease)}
+.cap.conn,.opt,.cancel,.update-btn,.nt-x,.rowsw,.sec,.pill,.rd-more,.c-img-btn,.lb-btn,.ep{transition:var(--sink,transform var(--spring-t) var(--spring))}
+.cap.duo button,.gb{transition:var(--sink,transform var(--bounce-t) var(--bounce))}
+.cap.duo button.press,.gb.press{transform:scale(.86)}
 .nt-x.press{transform:scale(.92)}
 .ntm-c button.press,.lb-btn.press{transform:scale(.94)}
 .cap.conn.press,.pt-btn.press,.sbar > button.press,.update-btn.press{transform:scale(.96)}
@@ -104,7 +105,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 
 /* ── shell ── */
 #app{position:absolute;inset:0;display:flex;flex-direction:column}
-.air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none;transition:transform .5s var(--ease)}
+.air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none}
 .grain{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
 #top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
@@ -120,21 +121,42 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .cap.duo button{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
 #axBanner{flex:none;position:relative;z-index:3;align-self:center;max-width:calc(100% - 28px);margin-top:10px;padding:9px 14px;border-radius:14px;background:var(--fillc);color:var(--ink);font-size:13px;display:flex;align-items:center;gap:8px}
 #axBanner svg{font-size:16px}
+/* The remote settles in once per launch: capsules, counter, dock, each a step behind the last. Only the glass itself may fade; an opacity on
+   a parent would cut the glass off from the page it bends. */
+#app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:arrive var(--spring-t) var(--spring) backwards}
+#app.arrive .cap{--from:-18px}
+#app.arrive .quiet{--from:22px;animation-delay:.025s}
+#app.arrive #dock{--from:34px;animation-delay:.05s}
+@keyframes arrive{from{opacity:0;transform:translate3d(0,var(--from),0)}}
+@media (prefers-reduced-motion:reduce){#app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:fadeIn .15s both}}
 
 /* ── touchpad: no card, just air ── */
 #zone{position:relative;z-index:2;flex:1;min-height:0;overflow:hidden;touch-action:none}
 #zone > *{pointer-events:none}
 #zone > button,#prompt.on .pt-btn,#zone > .sbar.on{pointer-events:auto}
 .swp{position:absolute;inset:0}
+/* Touch light: one soft pool of light that stays under the finger, so the empty pad answers wherever it is touched. */
+.glow{position:absolute;left:0;top:0;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;background:var(--sheen);opacity:0;transition:opacity .42s ease-out}
+.glow.on{opacity:.8;will-change:transform;transition-duration:.12s}
+:root[data-theme="dark"] .glow.on{opacity:.42}
 /* A gesture's receipt is one large light word in the middle, then the pad falls quiet again. */
-.say{position:absolute;left:0;right:11%;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transition:opacity .22s}
-body.saying .say{opacity:1}
+.say{position:absolute;left:0;right:11%;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transform:scale(.92);transition:opacity .22s,transform 0s .22s}
+body.saying .say{opacity:1;transform:none;transition:opacity .16s,transform var(--spring-t) var(--spring)}
 body.saying .say.armed{opacity:.42}
 body.holding .say,#rail.on ~ .swp .say{opacity:0!important}
 .quiet{position:absolute;left:26px;bottom:18px;display:flex;align-items:baseline;gap:8px;color:var(--mu);transition:opacity .22s,transform .26s var(--ease)}
 .quiet b{font-size:34px;font-weight:300;letter-spacing:-.02em;color:var(--i2);line-height:1}
 .quiet span{font-size:14px}
-body.saying .quiet{opacity:.35}
+/* It steps back while a swipe is still a preview, and is fully lit when the swipe lands and the number rolls. */
+body.saying .say.armed + .quiet{opacity:.35}
+/* The number is one cell per digit; a cell holds the old digit above the new one and slides by exactly one line, like a counter wheel. */
+.wheel{display:inline-flex;height:1em;transform-origin:100% 100%;clip-path:inset(0 -.1em)}
+.wheel > i{font-style:normal;height:1em}
+.wheel i i{display:block;font-style:normal;height:1em}
+/* Seek: three chevrons run the way the video jumps, above the word. */
+.seek{position:absolute;left:0;right:11%;top:38%;margin-top:-84px;display:flex;justify-content:center;font-size:36px}
+.seek.back{transform:scaleX(-1)}
+.seek svg{margin:0 -7px;opacity:0;stroke-width:1.4}
 /* The counter yields at once when the series capsule arrives, but drops back only after the capsule has mostly faded. */
 body.has-series .quiet{transform:translate3d(0,-64px,0)}
 body:not(.has-series) .quiet{transition-delay:0s,.14s}
@@ -142,23 +164,42 @@ body:not(.has-series) .quiet{transition-delay:0s,.14s}
 body.intro #intro{opacity:1}
 #intro p{font-size:13.5px;color:var(--i2);white-space:nowrap}
 #intro b{font-weight:600;color:var(--ink)}
-/* Hold lens: a glass circle charges under the finger (faint at first, so a tap that lifts early never flashes it; the ring closing in
-   reads as progress), then reads 2.0×; a tap flashes play / pause in it, one glyph at a time. */
-.lens{position:absolute;left:44.5%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.95);transition:opacity .18s,transform .22s var(--ease);--ra:150deg}
+/* Hold lens: a glass circle charges while a ring closes around it (faint at first, so a tap that lifts early never flashes it); at 2.0× the
+   ring bursts outward and the lens snaps to size. A tap throws the play and pause halves of its glyph apart in the same lens. */
+.lens{position:absolute;left:44.5%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.86);transition:opacity .16s,transform .2s var(--ease);--ra:150deg}
 .lens > *{grid-area:1/1;position:relative;z-index:3;transition:opacity .15s}
-.lens .ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--mu);opacity:0;transform:scale(1.5);transition:opacity .15s,transform 0s .15s}
-body.charging .lens .ring{opacity:.7;transform:scale(1.04);transition:opacity var(--charge-span) linear,transform var(--charge-span) linear}
+.lens .ring{position:absolute;inset:-8px;opacity:0;transition:opacity .15s}
+/* Two clipped halves, each turning a half circle into view: a progress ring that only ever rotates. */
+.ring > i{position:absolute;top:0;bottom:0;left:50%;right:0;overflow:hidden}
+.ring > i + i{left:0;right:50%}
+.ring i i{position:absolute;top:0;right:0;width:136px;height:136px;border-radius:50%;border:2.5px solid transparent;border-bottom-color:var(--ink);border-left-color:var(--ink);transform:rotate(45deg);transition:transform 0s .15s}
+.ring > i + i i{right:auto;left:0;transform:rotate(225deg)}
+body.charging .ring i i,body.holding .ring i i{transform:rotate(225deg);transition:transform calc(var(--charge-span) / 2) linear}
+body.charging .ring > i + i i,body.holding .ring > i + i i{transform:rotate(405deg);transition-delay:calc(var(--charge-span) / 2)}
+body.charging .lens .ring{opacity:.9}
+body.holding .lens .ring{transform:scale(1.26);transition:opacity .32s ease-out,transform .32s var(--ease)}
 .lens svg{font-size:42px;opacity:0}
-.lens b{font-size:30px;font-weight:500;letter-spacing:-.02em;opacity:0}
-body.charging .lens{opacity:.55;transform:scale(.97);transition:opacity var(--charge-span) cubic-bezier(.4,0,1,1),transform var(--charge-span) var(--ease)}
-body.holding .lens,.lens.blip{opacity:1;transform:none}
-.lens.blip svg,body.holding .lens b{opacity:1}
-body.holding .lens svg{opacity:0}
+.half-play{clip-path:inset(-20% 46% -20% -20%)}
+.half-pause{clip-path:inset(-20% -20% -20% 54%)}
+.lens b{font-size:30px;font-weight:500;letter-spacing:-.02em;opacity:0;transform:translate3d(0,-6px,0) scale(.6);transition:opacity .15s,transform 0s .15s}
+body.charging .lens{opacity:.8;transform:scale(.92);transition:opacity var(--charge-span) cubic-bezier(.4,0,1,1),transform var(--charge-span) var(--ease)}
+body.holding .lens,.lens.blip{opacity:1;transform:none;transition:opacity .1s,transform var(--bounce-t) var(--bounce)}
+.lens.blip > svg{opacity:1}
+body.holding .lens > svg{opacity:0}
+body.holding .lens b{opacity:1;transform:translate3d(0,-6px,0);transition:opacity .08s,transform var(--bounce-t) var(--bounce)}
+/* Quietly running for as long as the finger stays: the only looping motion on the pad, and it exists only during a hold. */
+.lens .run{position:absolute;left:0;right:0;bottom:25px;display:flex;justify-content:center;opacity:0}
+body.holding .lens .run{opacity:1;transition:opacity .25s .2s}
+.lens .run svg{font-size:14px;margin:0 -2.5px;stroke-width:2.2;opacity:.2}
+body.holding .run svg{animation:run 1.05s ease-in-out infinite}
+.run svg + svg{animation-delay:.14s!important}
+.run svg + svg + svg{animation-delay:.28s!important}
+@keyframes run{0%,70%,100%{opacity:.2}30%{opacity:.9}}
 /* Comment scroll fallback: fine ruler lines follow the finger 1:1; every fifth is longer, so the 115px period wraps seamlessly. */
-#ticks{position:absolute;left:8%;right:15%;top:-115px;bottom:-115px;opacity:0;transition:opacity .22s var(--ease);will-change:transform;
+#ticks{position:absolute;left:8%;right:15%;top:-115px;bottom:-115px;opacity:0;transition:opacity .22s var(--ease);
   background:linear-gradient(to bottom,transparent 22px,var(--ru) 22px) 50% 0/54% 23px repeat-y,linear-gradient(to bottom,transparent 114px,var(--fill2) 114px) 0 0/100% 115px repeat-y;
   -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
-body.mode-comment #ticks{opacity:1}
+body.mode-comment #ticks{opacity:1;will-change:transform}
 #modeChip{position:absolute;top:8px;left:44.5%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
   opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
 #modeChip svg{font-size:16px}
@@ -176,36 +217,51 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .pt-btn .spin{font-size:20px}
 .pt-btn[aria-busy="true"]{background:var(--fillc);color:var(--ink);cursor:default}
 .pt-btn[aria-busy="true"] .spin{display:block}
+@media (prefers-reduced-motion:reduce){
+  .say{transform:none!important}
+  .lens b{transform:translate3d(0,-6px,0)!important}
+  .ring i i{transform:rotate(225deg)!important}
+  .ring > i + i i{transform:rotate(45deg)!important}
+  body.holding .run svg{animation:none;opacity:.6}
+}
 
 /* ── volume rail: a hairline at rest that swells the instant a finger lands on the edge, then opens into a glass capsule with a floating
    readout. Everything that follows the finger moves by transform, scale, translate or opacity, so a drag never lays out or repaints. ── */
 #rail{position:absolute;top:0;bottom:0;right:0;width:11%}
-#rail .line{position:absolute;right:8px;top:24%;bottom:24%;width:4px;border-radius:2px;background:var(--fill2);overflow:hidden;transform-origin:100% 50%;will-change:transform,opacity;transition:opacity .15s,transform .2s var(--ease)}
+#rail .line{position:absolute;right:8px;top:24%;bottom:24%;width:4px;border-radius:2px;background:var(--fill2);overflow:hidden;transform-origin:100% 50%;will-change:transform,opacity;transition:opacity .15s,transform var(--spring-t) var(--spring)}
 #rail .line i{position:absolute;inset:0;background:var(--ink);opacity:.5;transform-origin:50% 100%;transform:scaleY(0);will-change:transform;transition:opacity .12s}
 #rail.muted .line i{opacity:.2}
 #rail.grab .line{transform:scale3d(1.75,1.03,1);transition:opacity .15s,transform .12s var(--ease)}
 #rail.grab .line i{opacity:.85}
 #rail.grab.muted .line i{opacity:.35}
 #rail.on .line{opacity:0}
-/* The capsule grows out of the swollen hairline; past either end it stretches a little on a rubber band (scale + translate). */
-.rail-cap{position:absolute;right:6px;top:13%;bottom:13%;width:48px;border-radius:24px;opacity:0;transform:scale3d(.25,.94,1);transform-origin:100% 50%;transition:opacity .15s,transform .2s var(--ease),scale .22s var(--ease),translate .22s var(--ease)}
-#rail.on .rail-cap{opacity:1;transform:none;transition:opacity .12s,transform .22s var(--ease),scale .26s var(--ease),translate .26s var(--ease)}
-#rail.stretch .rail-cap{transition:opacity .12s,transform .22s var(--ease)}
-#rail .well{position:absolute;inset:6px;z-index:3;border-radius:18px;background:var(--fillc);overflow:hidden}
-#rail .fill{position:absolute;inset:0;background:var(--ink);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);will-change:transform}
+/* The capsule springs out of the swollen hairline; past either end it stretches and thins on a rubber band (scale + translate), and snaps
+   back with a bounce when the finger lets go. */
+.rail-cap{position:absolute;right:6px;top:13%;bottom:13%;width:48px;border-radius:24px;opacity:0;transform:scale3d(.25,.94,1);transform-origin:100% 50%;transition:opacity .15s,transform .2s var(--ease),scale var(--bounce-t) var(--bounce),translate var(--bounce-t) var(--bounce)}
+#rail.on .rail-cap{opacity:1;transform:none;transition:opacity .1s,transform var(--bounce-t) var(--bounce),scale var(--bounce-t) var(--bounce),translate var(--bounce-t) var(--bounce)}
+#rail.stretch .rail-cap{transition:opacity .1s,transform var(--bounce-t) var(--bounce)}
+/* A hairline every ten: the rungs above the level are the only scale the capsule needs. */
+#rail .well{position:absolute;inset:6px;z-index:3;border-radius:18px;background:repeating-linear-gradient(to top,transparent 0 calc(10% - 1px),var(--ru) calc(10% - 1px) 10%),var(--fillc);overflow:hidden}
+#rail .fill{position:absolute;inset:0;background:var(--ink);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);transition:transform var(--spring-t) var(--spring)}
+/* Only the visible hairline keeps a layer at rest; the capsule's parts get theirs while it is open. */
+#rail.on .fill{will-change:transform}
 #rail.muted .fill{opacity:.3}
 #rail.step .fill{opacity:0}
 #rail.step .well{background:repeating-linear-gradient(to bottom,var(--fillc) 0 10px,var(--fill2) 10px 12px)}
-/* The readout rides the level by `translate`; `scale` stays free for its entrance, so the two never fight. */
+/* The readout rides the level by `translate`; `scale` stays free for its entrance, so the two never fight. Under a finger level and
+   readout are written per frame; keys and the release spring to theirs. */
 .rail-num{position:absolute;right:66px;top:13%;min-width:62px;height:42px;margin-top:-21px;padding:0 14px;border-radius:21px;display:flex;align-items:center;justify-content:center;
-  font:600 19px/1 var(--font);opacity:0;scale:.94;transform-origin:100% 50%;transition:opacity .12s,scale .18s var(--ease);will-change:translate,scale;--ra:150deg}
-#rail.on .rail-num{opacity:1;scale:1;transition:opacity .14s .06s,scale .22s var(--ease) .06s}
+  font:600 19px/1 var(--font);opacity:0;scale:.8;transform-origin:100% 50%;transition:opacity .12s,scale .18s var(--ease),translate var(--spring-t) var(--spring);--ra:150deg}
+#rail.on .rail-num{opacity:1;scale:1;will-change:translate,scale;transition:opacity .1s .05s,scale var(--spring-t) var(--spring) .05s,translate var(--spring-t) var(--spring)}
+#rail.grab .rail-num{transition:opacity .1s .05s,scale var(--spring-t) var(--spring) .05s}
+#rail.grab .fill{transition:none}
 /* Rolling digits: each column is a 0–9 strip moved by translate3d on its own layer. Under a dragging finger the level changes every frame,
    so digits land crisp instead of rolling; keys and the Mac's settle after release still roll. */
 .roll{display:inline-flex;height:1em;line-height:1;overflow:hidden}
 .roll .col{display:inline-block;height:1em;overflow:hidden}
 .roll .col.gone{display:none}
-.roll .strip{display:flex;flex-direction:column;transition:transform .18s var(--ease);will-change:transform}
+.roll .strip{display:flex;flex-direction:column;transition:transform .18s var(--ease)}
+.on .roll .strip{will-change:transform}
 .roll .strip span{display:block;height:1em;line-height:1}
 #rail.grab .roll .strip{transition:none}
 
@@ -241,12 +297,13 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .vhud.muted .vhud-bar i{opacity:.3}
 .vhud-num{min-width:46px;text-align:right;font:600 16px/1 var(--font);white-space:nowrap}
 #fx{position:absolute;inset:0}
-.fx{position:absolute;left:0;top:0;will-change:transform,opacity}
-.fx-ring{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:1.5px solid var(--mu);animation:ring .5s var(--ease) forwards}
-@keyframes ring{from{transform:scale(.4);opacity:.7}to{transform:scale(1.5);opacity:0}}
-.fx-heart{width:96px;height:96px;margin:-48px 0 0 -48px;color:var(--ink);filter:drop-shadow(0 6px 20px rgb(0 0 0/.3));animation:heart .9s var(--ease) forwards}
-.fx-heart svg{width:100%;height:100%;display:block}
-@keyframes heart{0%{transform:translate3d(0,10px,0) scale(.62);opacity:0}24%{transform:translate3d(0,0,0) scale(1);opacity:1}55%{opacity:1}100%{transform:translate3d(0,-70px,0) scale(1);opacity:0}}
+/* Receipts at the finger come from a few standing nodes that are replayed, never created: a ripple for a tap, a burst for a like. */
+.ripple,.burst,.burst > *{position:absolute;left:0;top:0}
+.ripple{width:168px;height:168px;margin:-84px 0 0 -84px;border-radius:50%;border:1.5px solid var(--i2);background:var(--fillc);opacity:0}
+.burst > *{opacity:0}
+.burst svg{width:92px;height:92px;margin:-46px 0 0 -46px;color:var(--ink)}
+.burst .halo{width:104px;height:104px;margin:-52px 0 0 -52px;border-radius:50%;border:1.5px solid var(--ink)}
+.burst .spark{width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--ink)}
 #toast,.rd-note{left:50%;padding:11px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:15px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
 #toast{position:fixed;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px)}
@@ -259,6 +316,13 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
 .gb{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px}
 .gb.on{background:var(--fillc)}
+/* An icon changes face at the bottom of its pop: a lit outline simply fills in, a different glyph waits for the old one to go. */
+.gb .dual use{transition:opacity .06s}
+.gb .solid{fill:currentColor}
+.gb.lit .solid{opacity:1}
+.gb.on > .dual .f{transition-delay:.05s}
+#moreBtn svg{transition:transform var(--spring-t) var(--spring)}
+body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
 /* ── sheets: every overlay shares one open / close pipeline. Reading surfaces are matte cards, never glass. Scrim and card are separate
@@ -684,8 +748,6 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   .sheet.open .panel,#moreSheet.open .mr{opacity:1}
   #nightSheet{transform:none!important;opacity:0;transition:opacity .15s,visibility 0s .15s!important}
   #nightSheet.open{opacity:1;transition:opacity .15s!important}
-  .fx-ring,.fx-heart{animation:fade .6s ease forwards!important}
-  @keyframes fade{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 }
 </style>
 </head>
@@ -719,7 +781,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M12 8.5v3.2M12 14h.01"/></symbol>
 </svg>
 
-<div id="app">
+<div id="app" class="arrive">
   <i class="air" id="air"></i><i class="grain"></i>
   <header id="top">
     <button id="connCap" class="cap conn lg" data-rf="cap" data-cmd="conn">
@@ -735,6 +797,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   <p id="axBanner" hidden><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>请在 Mac「躺刷」窗口中授权辅助功能</span></p>
 
   <main id="zone" aria-label="触控板">
+    <i id="glow" class="glow"></i>
     <div id="ticks"></div>
     <div id="rail" aria-hidden="true">
       <div class="line"><i id="railLevel"></i></div>
@@ -744,13 +807,18 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     <div class="swp" id="swp">
       <div class="say" id="say" aria-live="polite"></div>
       <div class="quiet"><b id="tonight">0</b><span>条 · 今晚</span></div>
+      <div id="seek" class="seek" aria-hidden="true"><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg></div>
     </div>
     <div id="intro" aria-hidden="true">
       <p><b>上滑</b> 下一条 · <b>下滑</b> 上一条</p>
       <p><b>轻点</b> 暂停 · <b>双击</b> 点赞 · <b>长按</b> 2× 倍速</p>
       <p><b>右侧边缘</b> 上下拖 · 音量</p>
     </div>
-    <div class="lens lg" id="lens" data-rf="lens" aria-hidden="true"><i class="ring"></i><svg class="i" aria-hidden="true"><use href="#i-playpause"/></svg><b>2.0×</b></div>
+    <div class="lens lg" id="lens" data-rf="lens" aria-hidden="true">
+      <span class="ring"><i><i></i></i><i><i></i></i></span>
+      <svg class="i half-play"><use href="#i-playpause"/></svg><svg class="i half-pause"><use href="#i-playpause"/></svg>
+      <b>2.0×</b><span class="run"><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg></span>
+    </div>
     <button id="modeChip" class="lg" data-rf="cap" data-cmd="comment" aria-label="退出评论滚屏">
       <svg class="i" aria-hidden="true"><use href="#i-updown"/></svg><span>评论滚屏</span><svg class="i x" aria-hidden="true"><use href="#i-close"/></svg>
     </button>
@@ -769,9 +837,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   <nav id="dock" class="lg" data-rf="dock" aria-label="快捷操作">
     <i class="sheen"></i>
-    <button class="gb" data-cmd="like" aria-label="点赞"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></button>
+    <button class="gb" id="likeBtn" data-cmd="like" aria-label="点赞"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-heart"/><use class="f solid" href="#i-heart"/></svg></button>
     <button class="gb" id="cmtBtn" data-cmd="comment" aria-label="评论"><svg class="i" aria-hidden="true"><use href="#i-cmt"/></svg></button>
-    <button class="gb" data-act="favorite" data-label="已收藏" aria-label="收藏"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg></button>
+    <button class="gb" data-act="favorite" data-label="已收藏" aria-label="收藏"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-star"/><use class="f solid" href="#i-star"/></svg></button>
     <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-vol"/><use class="f" href="#i-mute"/></svg></button>
     <button class="gb" data-act="fullscreen" data-label="全屏" aria-label="全屏"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     <button class="gb" id="moreBtn" data-cmd="more-sheet" aria-label="更多" aria-controls="moreSheet"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg><i id="updateDot" hidden aria-hidden="true"></i></button>
@@ -1577,21 +1645,47 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     rollTonight();
     tonight.count = Math.max(0, tonight.count + delta);
     storage.set(KEY.tonight, JSON.stringify(tonight));
-    swapText(els.tonight, String(tonight.count));
+    const landing = swipeFlight ? FLY_MS : 0;
+    turnWheel(els.tonight, String(tonight.count), delta < 0 ? -1 : 1, landing);
+    if (delta > 0 && tonight.count % TONIGHT_MILESTONE === 0) cheerTonight(landing);
   }
-  // Anti-ghosting: the old digits leave in 80ms before the new ones enter; rapid changes keep only the latest.
-  function swapText(el, value) {
-    if ((el._next ?? el.textContent) === value) return;
-    el._next = value;
-    if (!el.textContent || reduceMotion.matches) { el.textContent = value; el._next = undefined; return; }
-    el.getAnimations().forEach((a) => a.cancel());
-    const out = el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: 80, easing: EASE_OUT_FAST, fill: 'forwards' });
-    out.onfinish = () => {
-      el.textContent = el._next;
-      el._next = undefined;
-      out.cancel();
-      el.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: 170, easing: EASE });
-    };
+  // Each changed digit slides by one line with a little overshoot. The new number waits for a swipe to land, and a turn caught halfway
+  // starts from where that digit is, so fast swiping reads as one wheel that keeps turning.
+  const TONIGHT_MILESTONE = 10, BLANK_DIGIT = '\u2007'; // a figure space keeps an empty line as wide and as tall as a digit
+  function wheelCell(digit) {
+    const cell = createEl('i');
+    cell.append(createEl('i', '', BLANK_DIGIT), createEl('i', '', digit));
+    cell.style.transform = 'translate3d(0,-1em,0)';
+    return cell;
+  }
+  function setWheel(el, value) {
+    el.replaceChildren(...[...value].map(wheelCell));
+    el.classList.add('wheel');
+    el._shown = value;
+  }
+  function turnWheel(el, value, direction, delay) {
+    if (!el._shown) setWheel(el, el.textContent);
+    if (value === el._shown) return;
+    if (value.length < el._shown.length || reduceMotion.matches) return setWheel(el, value);
+    while (el.children.length < value.length) el.prepend(wheelCell(BLANK_DIGIT));
+    const before = el._shown.padStart(value.length, BLANK_DIGIT);
+    el._shown = value;
+    [...el.children].forEach((cell, i) => {
+      if (before[i] === value[i]) return;
+      const turned = cell._turn?.playState === 'running' ? Math.min(cell._turn.effect.getComputedTiming().progress, 1) : 1;
+      cell._turn?.cancel();
+      const [upper, lower] = cell.children, home = direction > 0 ? -1 : 0, from = -1 - home + direction * (1 - turned);
+      upper.textContent = direction > 0 ? before[i] : value[i];
+      lower.textContent = direction > 0 ? value[i] : before[i];
+      cell.style.transform = `translate3d(0,${home}em,0)`;
+      cell._turn = cell.animate([{ transform: `translate3d(0,${from.toFixed(3)}em,0)` }, { transform: `translate3d(0,${home}em,0)` }], { duration: BOUNCE.ms, easing: BOUNCE.ease, delay, fill: 'backwards' });
+      cell._turn.onfinish = () => { (direction > 0 ? upper : lower).textContent = BLANK_DIGIT; };
+    });
+  }
+  // Every tenth video the number swells once as it lands, away from its label; nothing waits for it.
+  function cheerTonight(landing) {
+    if (reduceMotion.matches) return;
+    els.tonight.animate([{ transform: 'none', easing: EASE }, { transform: 'scale(1.28)', offset: 0.3, easing: SPRING.ease }, { transform: 'none' }], { duration: 520, delay: landing + 120 });
   }
 
   /* ── feedback ── */
@@ -1612,27 +1706,86 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (!armed) sayTimer = setTimeout(quietSay, SAY_MS);
   }
   function quietSay() { clearTimeout(sayTimer); document.body.classList.remove('saying'); }
-  function spawnFx(className, x, y, html = '') {
-    const el = createEl('div', 'fx ' + className);
-    Object.assign(el.style, { left: x + 'px', top: y + 'px' });
-    el.innerHTML = html;
-    el.addEventListener('animationend', (e) => { if (e.target === el) el.remove(); });
-    els.fx.appendChild(el);
+  // Receipts at the finger replay a few standing nodes in turn, so quick repeats overlap freely and nothing is created mid-gesture.
+  const pool = (size, build) => { const nodes = Array.from({ length: size }, () => els.fx.appendChild(build())); let next = 0; return () => nodes[next++ % size]; };
+  const RIPPLE = [{ transform: 'scale(.3)', opacity: 0.7 }, { transform: 'scale(1)', opacity: 0 }];
+  const nextRipple = pool(3, () => createEl('i', 'ripple'));
+  function ripple(point) {
+    const el = nextRipple();
+    Object.assign(el.style, { left: point.x + 'px', top: point.y + 'px' });
+    el.animate(reduceMotion.matches ? [{ opacity: 0.4 }, { opacity: 0 }] : RIPPLE, { duration: 520, easing: EASE });
   }
+  // The heart opens above the fingertip, never under it, leaning a little differently each time.
+  const HEART_LIFT_PX = 96, HEART_MARGIN_PX = 64, HEART_LEAN_DEG = 14, HEART_MS = 680, SPARKS = 6;
+  const nextBurst = pool(3, () => {
+    const el = createEl('div', 'burst');
+    el.append(createEl('i', 'halo'), ...Array.from({ length: SPARKS }, () => createEl('i', 'spark')), svgNode('svg', { viewBox: '0 0 24 24' }, [svgNode('use', { href: '#i-heart-f' })]));
+    return el;
+  });
+  let lastHeart = null;
+  function burstHeart(point) {
+    // In a run of likes the heart before this one bows out at once, so two never merge into a blob.
+    lastHeart?.animate({ opacity: 0 }, { duration: 110, fill: 'forwards' });
+    const el = nextBurst(), halo = el.firstChild, heart = el.lastChild, lean = (Math.random() * 2 - 1) * HEART_LEAN_DEG;
+    el.style.transform = `translate3d(${clamp(point.x, HEART_MARGIN_PX, pad.width - HEART_MARGIN_PX)}px,${Math.max(point.y - HEART_LIFT_PX, HEART_MARGIN_PX)}px,0)`;
+    el.querySelectorAll('*').forEach((part) => part.getAnimations().forEach((a) => a.cancel()));
+    lastHeart = heart;
+    heart.animate([{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], HEART_MS);
+    if (reduceMotion.matches) return;
+    heart.animate([
+      { transform: `translate3d(0,26px,0) rotate(${-lean}deg) scale(.4)`, easing: BOUNCE.ease },
+      { transform: `rotate(${lean}deg)`, offset: 0.7, easing: EASE_OUT_FAST },
+      { transform: `translate3d(0,-30px,0) rotate(${lean}deg) scale(.9)` },
+    ], HEART_MS);
+    halo.animate([{ transform: 'scale(.5)', opacity: 0.7 }, { transform: 'scale(1.5)', opacity: 0 }], { duration: 460, delay: 70, easing: EASE });
+    el.querySelectorAll('.spark').forEach((spark, i) => {
+      const turn = `rotate(${lean + (i + 0.5) * 360 / SPARKS}deg)`;
+      spark.animate([{ transform: `${turn} translateY(-46px)`, opacity: 1 }, { transform: `${turn} translateY(-112px) scale(.4)`, opacity: 0 }], { duration: 440, delay: 90, easing: EASE });
+    });
+  }
+  // A shape that is already on screen dips before it springs, so replaying it never jumps.
+  const dipAndSpring = (dip) => [{ transform: 'none', easing: EASE }, { transform: dip, offset: 0.14, easing: BOUNCE.ease }, { transform: 'none' }];
+  // The icon answers its own press. Like and favourite are toggles whose state the Mac never reports, so they light up for as long as a
+  // receipt lasts and then go back to the outline.
+  function popIcon(button, light = false) {
+    if (!reduceMotion.matches) button.querySelector('svg').animate(dipAndSpring('scale(.62)'), BOUNCE.ms);
+    if (!light) return;
+    button.classList.add('lit');
+    clearTimeout(button._litTimer);
+    button._litTimer = setTimeout(() => button.classList.remove('lit'), SAY_MS);
+  }
+  // The remote settles in from the markup's .arrive on launch, and once more when the pairing overlay lifts off a live Mac.
+  els.dock.addEventListener('animationend', (e) => { if (e.target === els.dock) els.app.classList.remove('arrive'); });
+  els.pair.addEventListener('transitionstart', (e) => {
+    if (e.target === els.pair && e.propertyName === 'opacity' && state.link === 'ok' && !els.pair.classList.contains('open')) els.app.classList.add('arrive');
+  });
   function showIntro() { document.body.classList.add('intro'); clearTimeout(introTimer); introTimer = setTimeout(hideIntro, INTRO_MS); }
   function hideIntro() { clearTimeout(introTimer); document.body.classList.remove('intro'); }
   function flashLens() {
+    quietSay();
     els.lens.classList.add('blip');
+    if (!reduceMotion.matches) {
+      els.lens.querySelector('.half-play').animate(dipAndSpring('translate3d(11px,0,0) scale(.7)'), BOUNCE.ms);
+      els.lens.querySelector('.half-pause').animate(dipAndSpring('translate3d(-11px,0,0) scale(.7)'), BOUNCE.ms);
+    }
     clearTimeout(lensTimer);
     lensTimer = setTimeout(() => els.lens.classList.remove('blip'), 560);
   }
-  // Pad and rail geometry, kept current by one observer, so no gesture reads layout while a finger is down.
+  // Pad and rail geometry, kept current by one observer, so no gesture reads layout while a finger is down. Layout boxes, not the rendered
+  // rect: the remote may be scaled back behind a sheet at that moment.
   const pad = { left: 0, top: 0, width: 0, height: 0, capHeight: 0, wellHeight: 0 };
   new ResizeObserver(() => {
-    const box = els.zone.getBoundingClientRect();
-    Object.assign(pad, { left: box.left, top: box.top, width: box.width, height: box.height, capHeight: els.railCap.clientHeight, wellHeight: els.railWell.clientHeight });
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = els.zone;
+    Object.assign(pad, { left, top, width, height, capHeight: els.railCap.clientHeight, wellHeight: els.railWell.clientHeight });
   }).observe(els.zone);
   const zonePoint = (x, y) => ({ x: x - pad.left, y: y - pad.top });
+  // Moves only record where the finger is; everything that follows it is written once per frame, transforms and opacity alone.
+  function framed(paint) {
+    let frame = 0;
+    const run = () => { frame = 0; paint(); };
+    return { ask() { frame ||= requestAnimationFrame(run); }, drop() { cancelAnimationFrame(frame); frame = 0; } };
+  }
+  const moveGlow = ({ x, y }) => { els.glow.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`; };
 
   /* ── rolling digits: each column is a 0–9 strip on its own layer; only a column whose digit changed moves ── */
   function buildRoll(el) {
@@ -1662,15 +1815,25 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     act(action).then((data) => { if (data === null) bumpTonight(-1); });
   }
   // The Mac waits out the double-tap window before pausing, so the finger gets its answer at touch-up instead.
-  function acknowledgeTap(point) { haptic('tick'); spawnFx('fx-ring', point.x, point.y); }
+  function acknowledgeTap(point) { haptic('tick'); ripple(point); }
   function commitPlayPause() { flashLens(); act('play_pause'); }
   // Like is a toggle on the Mac and the status carries no liked state, so the heart is a receipt for the press only.
   function doLike(point) {
     haptic('heart');
-    spawnFx('fx-heart', point.x, point.y, '<svg class="i" aria-hidden="true"><use href="#i-heart-f"/></svg>');
+    burstHeart(point);
+    popIcon(els.likeBtn, true);
     act('like');
   }
-  function doSeek(forward) { haptic('confirm'); say(forward ? '快进' : '快退'); act(forward ? 'seek_forward' : 'seek_backward'); }
+  function doSeek(forward) { haptic('confirm'); say(forward ? '快进' : '快退'); runChevrons(forward); act(forward ? 'seek_forward' : 'seek_backward'); }
+  function runChevrons(forward) {
+    if (reduceMotion.matches) return;
+    els.seek.classList.toggle('back', !forward);
+    [...els.seek.children].forEach((chevron, i) => chevron.animate([
+      { transform: 'translate3d(-16px,0,0)', opacity: 0.2 }, { transform: 'none', opacity: 1, offset: 0.25 }, { transform: 'translate3d(28px,0,0)', opacity: 0 },
+    ], { duration: 380, delay: i * 60, easing: 'ease-out' }));
+  }
+  // Favourite and fullscreen are sent by the command table; their icons answer here.
+  els.dock.addEventListener('click', (e) => { const button = e.target.closest('[data-act]'); if (button) popIcon(button, button.dataset.act === 'favorite'); });
   function setMode(mode) {
     state.mode = mode;
     document.body.classList.toggle('mode-comment', mode === 'comment');
@@ -1686,6 +1849,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const previous = state.muted;
     state.muted = !previous;
     renderStatus();
+    popIcon(els.muteBtn);
     haptic('tick');
     act('mute_toggle').then((data) => {
       if (data === null) { state.muted = previous; renderStatus(); } else if (data) setTimeout(refreshStatus, 300);
@@ -1693,61 +1857,99 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
 
   /* ── swipe follow: the receipt layer rides the finger on a damped rubber band, the air behind follows at 30% ── */
-  let swipeArmed = 0, swipeFlight = null; // armed: -1 up (next), 1 down (prev), 0 idle
-  function followSwipe(dy) {
-    if (!reduceMotion.matches) {
-      const y = Math.sign(dy) * 92 * (1 - Math.exp(-Math.abs(dy) / 210));
-      els.swp.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
-      els.swp.style.opacity = (1 - Math.min(Math.abs(y) / 170, 0.5)).toFixed(3);
-      els.air.style.transition = 'none';
-      els.air.style.transform = `translate3d(0,${(y * 0.3).toFixed(1)}px,0)`;
-    }
-    const direction = dy < 0 ? -1 : 1;
-    let armed = swipeArmed;
-    if (Math.abs(dy) >= SWIPE_V_PX) armed = direction;
-    else if (swipeArmed && (Math.abs(dy) < SWIPE_V_RELEASE_PX || direction !== swipeArmed)) armed = 0;
-    if (armed === swipeArmed) return;
-    swipeArmed = armed;
-    if (armed) { haptic('detent'); say(armed < 0 ? '下一条' : '上一条', true); } else quietSay();
+  // Vertical drags turn the video, sideways ones seek; sideways the band is shorter because the word stays put.
+  const BAND = { v: { reach: 92, give: 210 }, h: { reach: 44, give: 150 } }, AIR_SHARE = 0.3, FLY_MS = 110, MAX_FLING = 3; // px per ms
+  const SWIPE_WORDS = { v: { '-1': '下一条', 1: '上一条' }, h: { '-1': '快退', 1: '快进' } };
+  const bandOffset = (axis, travel) => Math.sign(travel) * BAND[axis].reach * (1 - Math.exp(-Math.abs(travel) / BAND[axis].give));
+  const bandTravel = (axis, offset) => -Math.sign(offset) * BAND[axis].give * Math.log(1 - Math.min(Math.abs(offset) / BAND[axis].reach, 0.95));
+  const shifted = (axis, px) => (axis === 'v' ? `translate3d(0,${px.toFixed(1)}px,0)` : `translate3d(${px.toFixed(1)}px,0,0)`);
+  // The oscillator behind --spring, started from any offset and speed instead of from rest: that is what lets a release keep the finger's
+  // momentum, and a new finger pick the layer up exactly where it is without reading a style.
+  const SPRING_DECAY = 14.2, SPRING_RINGING = 11.4; // both per second
+  const SPRING_SAMPLE_MS = 25;
+  const homingAt = (offset, speed, ms) => {
+    const t = ms / 1000;
+    return Math.exp(-SPRING_DECAY * t) * (offset * Math.cos(SPRING_RINGING * t) + (speed * 1000 + SPRING_DECAY * offset) / SPRING_RINGING * Math.sin(SPRING_RINGING * t));
+  };
+  function springHome(el, axis, offset, speed) {
+    const frames = [];
+    for (let ms = 0; ms < SPRING.ms; ms += SPRING_SAMPLE_MS) frames.push({ transform: shifted(axis, homingAt(offset, speed, ms)) });
+    const animation = el.animate([...frames, { transform: 'none' }], SPRING.ms);
+    return { axis, now: () => (animation.playState === 'running' ? homingAt(offset, speed, animation.currentTime) : 0), cancel: () => animation.cancel() };
   }
-  // Hands the inline drag position back to the stylesheet and reports where the layer was.
-  function releaseSwipe() {
-    const from = { transform: els.swp.style.transform || 'none', opacity: els.swp.style.opacity || '1' };
-    els.swp.style.transform = els.swp.style.opacity = els.air.style.transition = els.air.style.transform = '';
-    swipeArmed = 0;
-    return from;
+  // travel: the finger's; caught and airCaught: what was left of an earlier spring when this finger took over; armed: the direction a
+  // release would commit to, or 0.
+  const follow = { axis: 'v', travel: 0, caught: 0, airCaught: 0, armed: 0, active: false };
+  let layerSpring = null, airSpring = null, swipeFlight = null;
+  const layerOffset = () => bandOffset(follow.axis, follow.travel + follow.caught);
+  const airOffset = () => (follow.axis === 'v' ? layerOffset() * AIR_SHARE : 0) + follow.airCaught;
+  function startFollow(axis) {
+    const layer = layerSpring?.axis === axis ? layerSpring.now() : 0, air = airSpring?.now() ?? 0;
+    layerSpring?.cancel();
+    airSpring?.cancel();
+    layerSpring = airSpring = null;
+    Object.assign(follow, { axis, travel: 0, caught: bandTravel(axis, layer), airCaught: 0, armed: 0, active: true });
+    follow.airCaught = air - airOffset();
   }
-  function settleSwipe() {
-    quietSay();
-    const from = releaseSwipe();
-    if (!reduceMotion.matches && from.transform !== 'none') els.swp.animate([from, { transform: 'none', opacity: 1 }], { duration: 220, easing: EASE });
+  function paintFollow() {
+    if (reduceMotion.matches) return;
+    const offset = layerOffset();
+    els.swp.style.transform = shifted(follow.axis, offset);
+    if (follow.axis === 'v') els.swp.style.opacity = (1 - Math.min(Math.abs(offset) / 170, 0.5)).toFixed(3);
+    els.air.style.transform = shifted('v', airOffset());
   }
-  // Old content leaves first (110ms), the receipt and the new content enter after (240ms); never cross-faded.
-  function flySwipe(direction, label) {
-    const from = releaseSwipe();
-    landSwipeFlight();
-    if (reduceMotion.matches) { say(label); return; }
-    const out = els.swp.animate([from, { transform: `translate3d(0,${direction * 56}px,0)`, opacity: 0 }], { duration: 110, easing: EASE_OUT_FAST, fill: 'forwards' });
-    const flight = swipeFlight = { label };
-    out.onfinish = () => {
-      if (swipeFlight !== flight) return;
-      swipeFlight = null;
-      out.cancel();
-      say(label);
-      els.swp.animate([{ transform: `translate3d(0,${-direction * 40}px,0)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: EASE });
+  // The preview word says what a release would do. A swipe keeps a little slack before it disarms; a seek is decided by distance alone.
+  function followFinger(travel) {
+    follow.travel = travel;
+    const direction = travel < 0 ? -1 : 1, reach = Math.abs(travel), [arm, disarm] = follow.axis === 'v' ? [SWIPE_V_PX, SWIPE_V_RELEASE_PX] : [SWIPE_H_PX, SWIPE_H_PX];
+    let armed = follow.armed;
+    if (reach >= arm) armed = direction;
+    else if (armed && (reach < disarm || direction !== armed)) armed = 0;
+    if (armed === follow.armed) return;
+    follow.armed = armed;
+    if (armed) { haptic('detent'); say(SWIPE_WORDS[follow.axis][armed], true); } else quietSay();
+  }
+  // Hands the inline drag position back to the stylesheet; the layer and the air spring home from where they were, at the finger's speed.
+  function releaseFollow(fingerSpeed) {
+    const { axis } = follow, offset = layerOffset(), air = airOffset(), opacity = els.swp.style.opacity || '1';
+    const band = BAND[axis], speed = clamp(fingerSpeed, -MAX_FLING, MAX_FLING) * (1 - Math.abs(offset) / band.reach) * band.reach / band.give;
+    els.swp.style.transform = els.swp.style.opacity = els.air.style.transform = '';
+    follow.active = false;
+    if (!reduceMotion.matches) airSpring = springHome(els.air, 'v', air, axis === 'v' ? clamp(fingerSpeed, -MAX_FLING, MAX_FLING) * AIR_SHARE : 0);
+    return { axis, offset, speed, opacity };
+  }
+  function settleSwipe(fingerSpeed = 0) {
+    const from = releaseFollow(fingerSpeed);
+    if (reduceMotion.matches) return;
+    layerSpring = springHome(els.swp, from.axis, from.offset, from.speed);
+    els.swp.animate([{ opacity: from.opacity }, { opacity: 1 }], { duration: 160, easing: EASE });
+  }
+  // Let go short of the threshold: the preview is withdrawn and the layer springs home.
+  function dropFollow(fingerSpeed) { quietSay(); settleSwipe(fingerSpeed); }
+  // The old receipt leaves first, starting at the speed the finger let go with, and the new one springs in from the other side once it is
+  // gone; the two never share the pad. A harder flick throws it further.
+  function flySwipe(direction, label, fingerSpeed) {
+    const from = releaseFollow(fingerSpeed), force = Math.min(Math.abs(fingerSpeed), MAX_FLING), exit = from.offset + direction * (56 + 16 * force);
+    if (reduceMotion.matches) return say(label);
+    const pull = clamp(0.3 * Math.abs(from.speed) * FLY_MS / Math.abs(exit - from.offset), 0.2, 0.6);
+    const out = els.swp.animate([{ transform: shifted('v', from.offset), opacity: from.opacity }, { transform: shifted('v', exit), opacity: 0 }],
+      { duration: FLY_MS, easing: `cubic-bezier(.3,${pull.toFixed(2)},.75,.8)`, fill: 'forwards' });
+    const flight = swipeFlight = {
+      land() {
+        if (swipeFlight !== flight) return;
+        swipeFlight = null;
+        out.cancel();
+        say(label);
+        layerSpring = springHome(els.swp, 'v', -direction * (48 + 12 * force), 0);
+        els.swp.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+      },
     };
-  }
-  // A new touch never waits on the previous flight: it lands at once and the finger takes over.
-  function landSwipeFlight() {
-    const flight = swipeFlight;
-    swipeFlight = null;
-    els.swp.getAnimations().forEach((a) => a.cancel());
-    if (flight) say(flight.label);
+    out.onfinish = flight.land;
   }
 
   /* ── gesture engine ── */
   const gesture = { id: null, x0: 0, y0: 0, t0: 0, x: 0, y: 0, axis: null, moved: false, edge: false, holding: false, holdTimer: 0, chargeTimer: 0,
-    volume: null, scrolling: false, swiping: false, lastY: 0, samples: [] };
+    volume: null, scrolling: false, lastY: 0, samples: [] };
   // A single tap waits out the double-tap window; it is sent unless the next touch turns it into a like.
   let pendingTap = null, secondTap = false, momentumRaf = 0, ticksOffset = 0, ratchetTravel = 0, lastRatchetAt = 0;
 
@@ -1762,12 +1964,12 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   function moveTicks(fingerDy) {
     ticksOffset = (ticksOffset + fingerDy) % (TICK_PITCH * 5);
-    els.ticks.style.transform = `translate3d(0,${ticksOffset}px,0)`;
     ratchetTravel += Math.abs(fingerDy);
     if (ratchetTravel < TICK_PITCH * 2) return;
     ratchetTravel %= TICK_PITCH * 2;
     if (performance.now() - lastRatchetAt > 60) { lastRatchetAt = performance.now(); haptic('detent'); }
   }
+  const paintTicks = () => { els.ticks.style.transform = `translate3d(0,${ticksOffset.toFixed(1)}px,0)`; };
   function stopMomentum() { cancelAnimationFrame(momentumRaf); momentumRaf = 0; }
   // Continues a comment-list flick after release, so the 27" list glides instead of stopping dead.
   function startMomentum(contentVelocity) {
@@ -1779,6 +1981,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       if (Math.abs(v) < 0.05) { momentumRaf = 0; return; }
       scrollStream.push(v * dt * SCROLL_GAIN);
       moveTicks(-v * dt);
+      paintTicks();
       momentumRaf = requestAnimationFrame(step);
     };
     momentumRaf = requestAnimationFrame(step);
@@ -1849,7 +2052,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const v = gesture.volume;
     if (!v.stepped && state.volumeAdjustable === false) {
       Object.assign(v, { stepped: true, steps: 0, stepAnchorY: gesture.y });
-      if (v.stretch) { v.stretch = 0; stretchRail(0); }
+      v.stretch = 0;
+      fingerFrame.ask();
       showRailMode(true);
       noticeHdmi();
     }
@@ -1859,7 +2063,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       v.steps = steps;
       volumeStepStream.push(diff * VOLUME_STEP_DELTA);
       haptic('detent');
-      renderRail();
+      fingerFrame.ask();
+      notchReadout(els.railStep);
       return;
     }
     let raw = v.base + (v.anchorY - gesture.y) / v.travel * 100;
@@ -1869,21 +2074,25 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (Math.abs(raw - end) > band) { v.base = raw = end + Math.sign(raw - end) * band; v.anchorY = gesture.y; }
     const stretch = reduceMotion.matches ? 0 : rubber((raw - end) / 100 * v.travel), level = Math.round(end);
     if (level === v.level && stretch === v.stretch) return;
-    if (stretch !== v.stretch) { v.stretch = stretch; stretchRail(stretch); }
-    if (level !== v.level) {
-      if (Math.floor(level / 10) !== Math.floor(v.level / 10) || level === 0 || level === 100) haptic('detent');
-      v.level = state.volume = level;
-      pendingVolume = ++audioSequence;
-      volumeStream.push({ level, revision: pendingVolume });
-    }
-    renderRail();
+    v.stretch = stretch;
+    fingerFrame.ask();
+    if (level === v.level) return;
+    if (Math.floor(level / 10) !== Math.floor(v.level / 10) || level === 0 || level === 100) { haptic('detent'); notchReadout(els.railRoll); }
+    v.level = state.volume = level;
+    pendingVolume = ++audioSequence;
+    volumeStream.push({ level, revision: pendingVolume });
   }
-  // The capsule grows from its far end toward the finger: scaled about its middle and shifted by half the growth. Stretched it follows
-  // the finger 1:1; released, the stylesheet eases it back.
+  // Each ten is felt in the readout as well: the digits swell for a moment inside their capsule.
+  function notchReadout(digits) {
+    if (!reduceMotion.matches) digits.animate([{ transform: 'none' }, { transform: 'scale(1.16)', offset: 0.35 }, { transform: 'none' }], { duration: 150, easing: 'ease-out' });
+  }
+  // The capsule grows from its far end toward the finger and thins as it stretches, like rubber: scaled about its middle and shifted by
+  // half the growth. Stretched it follows the finger 1:1; released, the stylesheet snaps it back with a bounce.
   function stretchRail(px) {
-    els.rail.classList.toggle('stretch', px !== 0);
-    els.railCap.style.scale = px ? `1 ${(1 + Math.abs(px) / pad.capHeight).toFixed(4)}` : '';
-    els.railCap.style.translate = px ? `0 ${(-px / 2).toFixed(2)}px` : '';
+    const pull = Math.abs(px) / VOLUME_RUBBER_PX;
+    setClass(els.rail, 'stretch', px !== 0);
+    setStyle(els.railCap, 'scale', px ? `${(1 - pull * 0.1).toFixed(4)} ${(1 + Math.abs(px) / pad.capHeight).toFixed(4)}` : '');
+    setStyle(els.railCap, 'translate', px ? `0 ${(-px / 2).toFixed(2)}px` : '');
   }
   const stepLabel = (steps) => (steps > 0 ? `+${steps}` : steps < 0 ? `−${-steps}` : '±0');
   function renderRailSteps(steps) {
@@ -1892,7 +2101,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
   function renderRail() {
     const v = gesture.volume;
-    if (v) v.stepped ? renderRailSteps(v.steps) : renderRailVolume(v.level, v.stretch);
+    if (!v) return;
+    stretchRail(v.stretch);
+    v.stepped ? renderRailSteps(v.steps) : renderRailVolume(v.level, v.stretch);
   }
   // The readout rides the top of the fill, and the stretched end of the capsule past either limit.
   function renderRailVolume(level, stretch = 0) {
@@ -1900,17 +2111,17 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     setRoll(els.railRoll, level, false);
     setStyle(els.railNum, 'translate', `0 ${(6 + (1 - level / 100) * pad.wellHeight - stretch).toFixed(1)}px`);
   }
-  // At rest the hairline mirrors the Mac volume, so the edge reads correctly before it is touched.
+  // At rest the hairline mirrors the Mac volume, so the edge reads correctly before it is touched, and the closed capsule keeps up so that
+  // it opens on the level instead of travelling to it.
   function renderRailIdle() {
     const level = state.volume ?? 0;
     setClass(els.rail, 'muted', state.muted);
     setStyle(els.railLevel, 'transform', `scaleY(${state.volumeAdjustable === false ? 0 : level / 100})`);
-    if (els.rail.classList.contains('on') && !els.rail.classList.contains('step')) renderRailVolume(level);
+    if (!els.rail.classList.contains('step')) renderRailVolume(level);
   }
   function endVolume() {
-    const v = gesture.volume;
     gesture.volume = null;
-    if (v.stretch) stretchRail(0);
+    stretchRail(0);
     renderStatus();
     clearTimeout(railCollapseTimer);
     railCollapseTimer = setTimeout(() => { if (!gesture.volume) els.rail.classList.remove('on', 'step'); }, RAIL_COLLAPSE_MS);
@@ -1924,11 +2135,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   function beginGesture(e) {
     stopMomentum();
-    landSwipeFlight();
+    swipeFlight?.land();
     gesture.id = e.pointerId;
     try { els.zone.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     Object.assign(gesture, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: e.timeStamp, axis: null, moved: false, holding: false,
-      scrolling: false, swiping: false, volume: null, lastY: e.clientY, samples: [], edge: zonePoint(e.clientX, e.clientY).x > pad.width * EDGE_RATIO });
+      scrolling: false, volume: null, lastY: e.clientY, samples: [], edge: zonePoint(e.clientX, e.clientY).x > pad.width * EDGE_RATIO });
     pushSample(e.clientX, e.clientY, e.timeStamp);
     secondTap = false;
     if (pendingTap) {
@@ -1938,6 +2149,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     // The rail edge belongs to volume: the finger is told at once that it grabbed the rail (a tick and the hairline swelling under it,
     // both before any travel), and pausing there before a drag must not start 2× and swallow the drag.
     if (gesture.edge) { haptic('tick'); els.rail.classList.add('grab'); return; }
+    moveGlow(zonePoint(e.clientX, e.clientY));
+    els.glow.classList.add('on');
     gesture.chargeTimer = setTimeout(() => { if (gesture.id !== null && !gesture.axis) document.body.classList.add('charging'); }, CHARGE_MS);
     gesture.holdTimer = setTimeout(beginHold, HOLD_MS);
   }
@@ -1970,15 +2183,23 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     gesture.axis = axis;
     releaseSecondTap();
     if (axis === 'h') els.rail.classList.remove('grab');
-    else if (gesture.edge) beginVolume();
-    else if (state.mode === 'comment') { gesture.scrolling = true; gesture.lastY = gesture.y0; } else gesture.swiping = true;
+    if (axis === 'v' && gesture.edge) beginVolume();
+    else if (state.mode !== 'comment') startFollow(axis);
+    else if (axis === 'v') { gesture.scrolling = true; gesture.lastY = gesture.y0; }
   }
+  const fingerFrame = framed(() => {
+    if (!gesture.edge) moveGlow(zonePoint(gesture.x, gesture.y));
+    if (gesture.volume) renderRail();
+    else if (gesture.scrolling) paintTicks();
+    else if (follow.active) paintFollow();
+  });
 
   function onPointerMove(e) {
     if (e.pointerId !== gesture.id) return;
     gesture.x = e.clientX;
     gesture.y = e.clientY;
     pushSample(e.clientX, e.clientY, e.timeStamp);
+    if (!gesture.volume) fingerFrame.ask();
     if (gesture.holding) return;
     if (!gesture.axis) {
       const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0, travel = Math.hypot(dx, dy);
@@ -1996,31 +2217,39 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       gesture.lastY = gesture.y;
       scrollStream.push(-fingerDy * SCROLL_GAIN);
       moveTicks(fingerDy);
-    } else if (gesture.swiping) followSwipe(gesture.y - gesture.y0);
+    } else if (follow.active) followFinger(follow.axis === 'v' ? gesture.y - gesture.y0 : gesture.x - gesture.x0);
+  }
+  // Everything that only lives while a finger is down ends here, however the touch ends.
+  function liftFinger() {
+    gesture.id = null;
+    clearTimeout(gesture.holdTimer);
+    dropCharge();
+    fingerFrame.drop();
+    els.rail.classList.remove('grab');
+    els.glow.classList.remove('on');
   }
 
   function onPointerEnd(e, cancelled) {
     if (e.pointerId !== gesture.id) return;
-    clearTimeout(gesture.holdTimer);
-    dropCharge();
-    els.rail.classList.remove('grab');
+    liftFinger();
     pushSample(gesture.x, gesture.y, e.timeStamp);
-    gesture.id = null;
     if (gesture.holding) return endHold();
     if (gesture.volume) return endVolume();
     if (gesture.scrolling) return endScroll(cancelled);
-    if (cancelled) { releaseSecondTap(); if (gesture.swiping) settleSwipe(); return; }
+    if (cancelled) { releaseSecondTap(); if (follow.active) dropFollow(); return; }
     const dx = gesture.x - gesture.x0, dy = gesture.y - gesture.y0;
     if (gesture.axis) {
       const { vx, vy } = velocity();
       // A flick only counts when it keeps moving the way the finger travelled overall.
       const flicked = (travel, speed, minTravel) => Math.abs(travel) >= minTravel && Math.abs(speed) >= FLICK_SPEED && Math.sign(speed) === Math.sign(travel);
-      if (gesture.swiping) {
-        const direction = swipeArmed || (flicked(dy, vy, FLICK_MIN_PX) ? Math.sign(dy) : 0);
-        if (!direction) return settleSwipe();
-        flySwipe(direction, direction < 0 ? '下一条' : '上一条');
+      if (gesture.axis === 'v') {
+        const direction = follow.armed || (flicked(dy, vy, FLICK_MIN_PX) ? Math.sign(dy) : 0);
+        if (!direction) return dropFollow(vy);
+        flySwipe(direction, SWIPE_WORDS.v[direction], vy);
         swipeVideo(direction < 0 ? 'next' : 'prev');
-      } else if (gesture.axis === 'h' && state.mode !== 'comment' && (Math.abs(dx) >= SWIPE_H_PX || flicked(dx, vx, SEEK_FLICK_MIN_PX))) doSeek(dx > 0);
+        return;
+      }
+      if (state.mode !== 'comment' && (Math.abs(dx) >= SWIPE_H_PX || flicked(dx, vx, SEEK_FLICK_MIN_PX))) { settleSwipe(vx); doSeek(dx > 0); } else if (follow.active) dropFollow(vx);
       return;
     }
     if (gesture.moved || e.timeStamp - gesture.t0 >= HOLD_MS) return releaseSecondTap();
@@ -2040,15 +2269,12 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   // Releases anything held (2× speed above all) when the page is hidden mid-gesture.
   function abortGesture() {
     if (gesture.id === null) return;
-    clearTimeout(gesture.holdTimer);
-    dropCharge();
-    els.rail.classList.remove('grab');
-    gesture.id = null;
+    liftFinger();
     releaseSecondTap();
     if (gesture.holding) endHold();
     if (gesture.volume) endVolume();
-    if (gesture.swiping) settleSwipe();
-    gesture.scrolling = gesture.swiping = false;
+    if (follow.active) dropFollow();
+    gesture.scrolling = false;
   }
 
   els.zone.addEventListener('pointerdown', (e) => {
