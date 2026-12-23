@@ -262,17 +262,32 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
 /* ── sheets: every overlay shares one open / close pipeline. Reading surfaces are matte cards, never glass. Scrim and card are separate
-   layers that exist before they move, so neither an opening nor a closing rasterises anything on its first frame. ── */
-.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none;transition:visibility 0s .3s}
-.sheet.open{visibility:visible;pointer-events:auto;transition:visibility 0s}
-.scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;transition:opacity .22s var(--ease);will-change:opacity}
+   layers that exist before they move, so neither an opening nor a closing rasterises anything on its first frame. The rules below are only
+   the two resting places; script springs the layers between them (createGlide), so a finger can take over with position and speed intact. ── */
+.sheet{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none}
+.sheet.open,.sheet.leaving{visibility:visible}
+.sheet.open{pointer-events:auto}
+.scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;will-change:opacity}
 .sheet.open .scrim{opacity:1}
 .panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
-  transform:translate3d(0,110%,0);transition:transform .2s var(--ease);will-change:transform}
-.sheet.open .panel{transform:none;transition-duration:.26s}
-/* Hand-off between two sheets: the one leaving clears the stage in the first third, the one arriving starts once it is mostly gone. */
-.sheet.yield .panel,.sheet.yield .mr{transition-duration:.08s}
-.sheet.late .panel,.sheet.late .mr{transition-delay:.07s}
+  transform:translate3d(0,110%,0);will-change:transform}
+.sheet.open .panel{transform:none}
+/* Depth: while a sheet is up the whole remote sinks away from the glass. The backstage it leaves behind starts the colour of its own edge and
+   darkens as it sinks, so the rounded corners never pop in; `sunk` outlives `deep` until the remote is all the way back. */
+#backstage{position:absolute;inset:0;z-index:-1;background:#B4B4B7;opacity:0;pointer-events:none}
+:root[data-theme="dark"] #backstage{background:#050507}
+#nightDim{z-index:4;pointer-events:none;will-change:auto}
+@media (prefers-reduced-motion:no-preference){
+  body.sunk #app{border-radius:34px;overflow:hidden;will-change:transform}
+  body.deep #app{transform:scale(.93)}
+  body.deep #backstage{opacity:1}
+}
+/* Changing palette (toggleTheme): a still of the old one lies over the live page while a hole opens in it. No default fade, never in a finger's way. */
+::view-transition{pointer-events:none}
+::view-transition-old(root){animation:none;mix-blend-mode:normal}
+/* Hand-off from the menu to a sheet: the menu clears the stage in the first third, the sheet starts once it is mostly gone. */
+#moreSheet.yield .mr{transition-duration:.08s}
+#moreSheet.open.late .mr{transition-delay:.07s}
 .grip{width:36px;height:4px;border-radius:2px;background:var(--fill2);margin:0 auto 14px}
 .head{padding:0 2px 12px}
 .head h3{font-size:17px;font-weight:600;color:var(--ink)}
@@ -284,15 +299,48 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .opt.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--ru);color:var(--i2)}
 .cancel{width:100%;height:46px;color:var(--i2);font-size:14px;font-weight:500;letter-spacing:.1em}
 .gestures{list-style:none;margin:0 2px 8px}
-.gestures li{display:flex;align-items:center;justify-content:space-between;height:46px;border-bottom:1px solid var(--ru);font-size:15px}
+.gestures li{display:flex;align-items:center;gap:14px;height:46px;border-bottom:1px solid var(--ru);font-size:15px}
 .gestures li:last-child{border-bottom:0}
-.gestures b{font-weight:500;color:var(--ink)}
+.gestures b{flex:1;font-weight:500;color:var(--ink)}
 .gestures span{color:var(--i2)}
-/* More: a glass menu drawn out of the More key and folded back into it. */
+/* Each gesture acts itself out once on a phone the size of a fingernail: a fingertip and the trace it leaves, resting as the pictogram. */
+.demo{flex:none;position:relative;width:20px;height:32px;border-radius:6px;box-shadow:inset 0 0 0 1.25px var(--mu);--dy:1;--dx:0;--wait:calc(.3s + var(--row) * .09s)}
+.demo i,.demo::before{content:"";position:absolute;left:7px;top:13px;width:6px;height:6px;border-radius:50%}
+.demo i{background:var(--ink)}
+.demo::before{background:var(--mu);opacity:0}
+.demo.down{--dy:-1}
+.demo.side,.demo.edge{--dy:0;--dx:1}
+.demo.edge i{left:12px;top:9px;width:3px;height:14px;border-radius:1.5px}
+.demo.list i{left:5px;top:9px;width:10px;height:1.5px;border-radius:1px;box-shadow:0 4px 0 var(--ink),0 8px 0 var(--ink),0 12px 0 var(--ink)}
+.demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .65px var(--mu);opacity:1;transform:scale(1.9)}
+.demo.twice::before{box-shadow:0 0 0 .65px var(--mu),0 0 0 1.75px var(--card),0 0 0 2.4px var(--mu);transform:scale(1.55)}
+.demo.hold::before{box-shadow:0 0 0 1.2px var(--ink)}
+.demo:is(.up,.down)::before{opacity:.55;transform:translate3d(0,calc(var(--dy) * 6px),0) scale(.6)}
+.demo:is(.up,.down) i{transform:translate3d(0,calc(var(--dy) * -4px),0)}
+.demo.side::before{opacity:.55;transform:translate3d(-5px,0,0) scale(.6)}
+.demo.side i{transform:translate3d(3px,0,0)}
+@media (prefers-reduced-motion:no-preference){
+  #helpSheet.open .demo i{animation:var(--act) var(--span,.7s) var(--ease) var(--wait) var(--times,1) backwards}
+  #helpSheet.open .demo:is(.tap,.twice,.hold)::before{animation:demoRing var(--span,.7s) var(--ease) var(--wait) var(--times,1) backwards}
+}
+.demo:is(.up,.down){--act:demoSwipe}
+.demo:is(.tap,.twice){--act:demoTap}
+.demo.twice{--times:2;--span:.32s}
+.demo.hold{--act:demoTap;--span:1.1s}
+.demo.side{--act:demoSide;--span:1s}
+.demo.edge,.demo.list{--act:demoDrag;--span:1s}
+@keyframes demoSwipe{0%{opacity:0;transform:translate3d(0,calc(var(--dy) * 9px),0)}25%{opacity:1;transform:translate3d(0,calc(var(--dy) * 9px),0)}}
+@keyframes demoTap{0%{transform:scale(1.7);opacity:0}45%{transform:scale(.8);opacity:1}}
+@keyframes demoRing{0%,30%{transform:scale(.9);opacity:0}}
+@keyframes demoSide{0%{opacity:0;transform:none}15%{opacity:1;transform:none}50%{transform:translate3d(-5px,0,0)}}
+@keyframes demoDrag{0%{opacity:0;transform:none}15%{opacity:1;transform:none}45%{transform:translate3d(0,-5px,0)}75%{transform:translate3d(0,4px,0)}}
+/* More: a glass menu that springs out of the More key and folds back into it. It is anchored to the dock, so the remote stays put behind it. */
+#moreSheet{transition:visibility 0s .2s}
+#moreSheet.open{transition:visibility 0s}
 #moreSheet .scrim{background:transparent;transition:none;will-change:auto}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
-  opacity:0;transform:scale(.95);transform-origin:calc(100% - 33px) 100%;transition:opacity .16s,transform .22s var(--ease);--ra:160deg}
-#moreSheet.open .mr{opacity:1;transform:none}
+  opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
+#moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
@@ -319,20 +367,26 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .rs{position:relative;height:40px;touch-action:none;cursor:pointer;--p:.5}
 .rs .tr{position:absolute;left:0;right:0;top:18px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
 .rs .fl{position:absolute;inset:0;background:var(--ink);transform:scaleX(var(--p));transform-origin:0 50%}
+/* A tapped stop springs the knob across; under a finger it is glued to the finger. */
+.rs:not(.drag) :is(.nw,.fl){transition:transform var(--spring-t) var(--spring)}
 .rs .dt{position:absolute;top:17px;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--fill2)}
 .rs .nw{position:absolute;inset:0;transform:translate3d(calc(var(--p) * 100%),0,0);pointer-events:none}
-.rs .kb{position:absolute;left:-13px;top:11px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform .22s var(--ease),background-color .22s,box-shadow .22s}
-.rs.drag .kb{transform:scale(1.5,1.35);background:rgb(255 255 255/.1);-webkit-backdrop-filter:blur(.6px) brightness(1.15);backdrop-filter:var(--rf,) blur(.6px) brightness(1.15);
+.rs .kb{position:absolute;left:-13px;top:11px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform var(--bounce-t) var(--bounce),background-color .22s,box-shadow .22s}
+.rs.drag .kb{transform:scale(1.5,1.35);transition:transform .16s var(--ease),background-color .12s,box-shadow .12s;background:rgb(255 255 255/.1);-webkit-backdrop-filter:blur(.6px) brightness(1.15);backdrop-filter:var(--rf,) blur(.6px) brightness(1.15);
   box-shadow:inset 0 1px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.4),inset 0 0 8px rgb(255 255 255/.45),0 0 0 .5px rgb(0 0 0/.18),0 3px 10px rgb(0 0 0/.22)}
 .gpre{position:relative;height:36px}
-.gpre button{position:absolute;top:0;height:36px;padding:0 10px;transform:translateX(-50%);font-size:13px;color:var(--mu);white-space:nowrap;transition:color .15s}
-.gpre button[aria-pressed="true"]{color:var(--ink);font-weight:500}
+.gpre button{position:absolute;top:0;height:36px;padding:0 10px;translate:-50% 0;font-size:13px;color:var(--mu);white-space:nowrap;scale:1;transition:color .15s,scale var(--bounce-t) var(--bounce)}
+.gpre button[aria-pressed="true"]{color:var(--ink);font-weight:500;scale:1.1}
 
 /* ── finish up: the remote slides away under a full-height layer of plain air; every control sits in the lower half, where a lying thumb
-   reaches. In the dark the lit parts are dimmed glass, so the last screen of the night never glares. ── */
-#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-100%,0);transition:transform .22s var(--ease),visibility 0s .22s;will-change:transform}
+   reaches. In the dark the lit parts are dimmed glass, so the last screen of the night never glares. Parts that both travel and swell are
+   placed with `translate`: `scale` is applied outside `transform` and would stretch the distance too. ── */
+#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-100%,0);will-change:transform}
 :root[data-theme="dark"] #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
-#nightSheet.open{transform:none;transition:transform .28s var(--ease),visibility 0s}
+#nightSheet.open{transform:none}
+/* The layer carries spare canvas above its top edge, so landing past its place or being pulled down never shows a gap. */
+#nightSheet::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:140px;background:var(--cv)}
+#nightSheet.folding::before{display:none}
 #nightSheet .air{top:0;bottom:0}
 /* This layer is opaque still air, so its glass has nothing behind it to bend or blur: it keeps tint, rim and grain but samples no backdrop,
    and the whole layer slides as one pre-rasterised plane instead of re-running a refraction pass per control per frame. */
@@ -347,35 +401,56 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #sleepCancel{height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
 #nightSheet.timing #sleepCancel{visibility:visible}
 /* One fixed box for both states: starting or cancelling the timer rescales the digits in place and nothing below them moves. */
-.ntm-r{height:104px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
+.ntm-r{position:relative;height:104px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
 #nightValue{height:72px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:72px;white-space:nowrap;transform-origin:0 100%;transition:transform .26s var(--ease),color .26s}
+#nightSheet.timing #nightValue{transition:transform var(--bounce-t) var(--bounce),color .26s}
 #nightSheet:not(.timing) #nightValue{transform:scale(.4722);color:var(--mu)}
 #nightSheet:not(.open) #nightValue{transition:none}
+/* The countdown is a row of one-line windows; a digit that changes rolls through its own window and the others hold still. */
+.cd{display:inline-block;position:relative;height:72px;vertical-align:top;overflow-y:clip}
+.cd b{display:block;font-weight:inherit}
+.cd b + b{position:absolute;left:0;top:0}
+/* What is left of the night's timer, as a hairline under the digits: it shoots across when the timer starts, then draws in with the minutes. */
+#nightRun{position:absolute;left:4px;right:4px;bottom:27px;height:2px;border-radius:1px;background:var(--i2);opacity:0;transform-origin:0 50%;transition:opacity .15s}
+#nightSheet.timing #nightRun{opacity:.4}
 #nightSub{height:24px;margin-top:8px;font-size:14px;line-height:24px;color:var(--mu)}
 .ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
-.ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;transform:translate3d(calc(var(--ti) * 100%),0,0);transition:transform .26s var(--ease),opacity .15s}
+.ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;translate:calc(var(--ti) * 100%) 0;transition:translate var(--spring-t) var(--spring),opacity .15s}
 .ntm-c.lit .ln{opacity:1}
 .ntm-c button{position:relative;z-index:3;display:flex;align-items:baseline;justify-content:center;gap:2px;padding-top:16px;font-size:20px;transition:color .2s,transform var(--tap) var(--ease)}
 .ntm-c button small{font-size:12px;color:var(--i2)}
 .ntm-c button[aria-pressed="true"]{color:var(--lit-ink)}
 .ntm-c button[aria-pressed="true"] small{color:inherit;opacity:.7}
 .rowsw{flex:none;height:60px;padding:0 18px 0 22px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;font-size:16px;text-align:left}
-.switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;transition:background-color .2s}
-.switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);transition:transform .22s var(--ease),background-color .2s}
+/* The knob swells under the finger, then is thrown across and squashes into the far wall (the track clips the overshoot). */
+.switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;overflow:hidden;transition:background-color .2s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:12px;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);scale:1;transition:translate var(--bounce-t) var(--bounce),scale var(--spring-t) var(--spring),background-color .2s}
+@media (prefers-reduced-motion:no-preference){.press > .switch::after{scale:1.14 1;transition-duration:.1s}}
 [aria-checked="true"] > .switch{background:var(--ink)}
-[aria-checked="true"] > .switch::after{transform:translate3d(20px,0,0);background:var(--inv)}
+[aria-checked="true"] > .switch::after{translate:20px 0;background:var(--inv)}
 .sec{flex:none;height:58px;border-radius:29px;font-size:16px;font-weight:500}
+/* Armed: the button lights up and a fuse burns down the three seconds a second tap has. */
+#quitOnly{transition:transform var(--tap) var(--ease),background-color .2s,color .2s}
+#quitOnly.armed{background:var(--lit);color:var(--lit-ink)}
+#quitFuse{position:absolute;left:32px;right:32px;bottom:9px;height:2px;border-radius:1px;background:currentColor;opacity:0;transform-origin:0 50%;transition:opacity .15s}
+#quitOnly.armed #quitFuse{opacity:.6}
 /* Slide to confirm (GlassSlideToConfirm): pass 90% or flick past 70% to run; let go early and it settles back critically damped. Held, the
-   knob swells into a clear lens (scale, so it composes with the inline translate) and bends the fill edge inside it. */
+   knob swells into a clear lens and bends the fill edge inside it. */
 .sld{flex:none;position:relative;height:74px;border-radius:37px;touch-action:none;cursor:grab}
 .sld-well{position:absolute;inset:5px;z-index:1;border-radius:32px;overflow:hidden}
 .sld-fill{position:absolute;inset:0;border-radius:32px;background:var(--lit);opacity:.92;transform:translate3d(-100%,0,0);will-change:transform}
+/* A held knob drags a tail of light behind it; it rides the fill's edge, so it costs nothing to follow. */
+.sld-fill::after{content:"";position:absolute;top:0;bottom:0;right:0;width:150px;background:linear-gradient(to right,rgb(255 255 255/0),rgb(255 255 255/.34));opacity:0;transition:opacity .3s}
+.sld:is(.drag,.fired) .sld-fill::after{opacity:1;transition-duration:.12s}
 .sld-label{position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding-left:60px;font-size:16.5px;font-weight:500;pointer-events:none;will-change:opacity}
 .sld-knob{position:absolute;left:5px;top:5px;z-index:4;width:64px;height:64px;border-radius:32px;display:grid;place-items:center;font-size:24px;color:var(--knob-ink);background:var(--knob);
-  box-shadow:0 2px 10px rgb(0 0 0/.25),inset 0 1px 0 var(--knob-rim);transition:background-color .2s,box-shadow .2s,color .2s,scale .22s var(--ease);will-change:transform}
+  box-shadow:0 2px 10px rgb(0 0 0/.25),inset 0 1px 0 var(--knob-rim);transition:background-color .2s,box-shadow .2s,color .2s,scale var(--bounce-t) var(--bounce);will-change:translate,scale}
 .sld.drag .sld-knob{scale:1.06;background:rgb(255 255 255/.12);color:var(--lit-ink);transition:background-color .2s,box-shadow .2s,color .2s,scale .1s var(--ease);
   box-shadow:inset 0 1.5px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.45),inset 0 0 14px rgb(255 255 255/.45),0 4px 14px rgb(0 0 0/.2);
   -webkit-backdrop-filter:blur(1px) brightness(1.1);backdrop-filter:var(--rf,) blur(1px) brightness(1.1)}
+/* Lights out: the dark behind the folding picture, and the last line of light on it. Both exist only while lightsOut plays. */
+#lightsOut{position:fixed;inset:0;z-index:19;background:#08080A;opacity:0;pointer-events:none}
+#lastLine{position:fixed;left:0;right:0;top:50%;z-index:21;height:2px;margin-top:-1px;border-radius:1px;background:#F2F2F4;box-shadow:0 0 14px rgb(242 242 244/.5);opacity:0;pointer-events:none}
 
 /* ── pairing: no card, just type on the canvas; the controls sit under the thumb and the overlay fades away over the live remote. Arriving,
    the canvas covers the remote first and then the words come in; leaving, the words go first. ── */
@@ -383,7 +458,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   padding:calc(var(--sa-t) + 56px) 24px calc(var(--sa-b) + 12vh);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .2s var(--ease) .1s,visibility 0s .3s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
 .pair-in{width:100%;max-width:380px;margin:auto auto 0;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
-#pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform .26s var(--ease)}
+#pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform var(--spring-t) var(--spring) .06s}
 .pair-in h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-wrap:balance}
 /* Two lines are always reserved, so swapping the instruction for an error never moves the controls. */
 #pairText{min-height:3.1em;margin:10px 0 24px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
@@ -393,8 +468,12 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #pair .opt{height:54px;margin:0;border-radius:18px}
 #pair .opt:disabled{opacity:.4;cursor:default}
 #pair .opt.busy,#pair .opt.done{opacity:1}
-#pair .opt.busy{animation:pairBusy 1.1s ease-in-out infinite}
-@keyframes pairBusy{50%{opacity:.55}}
+/* Connecting breathes; connected draws its own tick, stroke by stroke, before the overlay leaves. */
+#pair .opt.busy{animation:pairBusy 1.6s ease-in-out infinite}
+@keyframes pairBusy{50%{opacity:.6;transform:scale(.975)}}
+#pair .opt svg path{stroke-width:2.4;stroke-dasharray:1}
+@media (prefers-reduced-motion:no-preference){#pair .opt svg path{animation:pairTick .32s var(--ease) .06s backwards}}
+@keyframes pairTick{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 #pairInput{display:block;width:100%;height:54px;padding:0 18px;border:0;border-radius:18px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;-webkit-user-select:text;user-select:text;touch-action:manipulation}
 #pairInput:focus{box-shadow:inset 0 0 0 1px var(--i2)}
 #pairInput[aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--ink)}
@@ -706,10 +785,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   <span id="vhudNum" class="vhud-num"><span class="roll" id="vhudRoll"></span>%</span><span id="vhudStep" class="vhud-num" hidden></span>
 </div>
 
+<i id="backstage" aria-hidden="true"></i><i id="nightDim" class="scrim" aria-hidden="true"></i>
 <section id="moreSheet" class="sheet" aria-hidden="true" aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
   <div class="mr lg" data-rf="menu">
-    <div class="mr-scroll scroll-y">
+    <div class="mr-scroll scroll-y" data-rise="16">
       <div id="updateCard" hidden>
         <div class="update-copy" role="status"><strong id="updateTitle"></strong><span id="updateDetail" hidden></span></div>
         <div class="update-actions">
@@ -747,10 +827,10 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     <div class="grip"></div>
     <div class="head"><h3 id="helpTitle">手势</h3></div>
     <ul class="gestures">
-      <li><b>上滑</b><span>下一条</span></li><li><b>下滑</b><span>上一条</span></li>
-      <li><b>轻点</b><span>播放 / 暂停</span></li><li><b>双击</b><span>点赞</span></li>
-      <li><b>长按不放</b><span>2.0× 倍速，松开恢复</span></li><li><b>左滑 / 右滑</b><span>快退 / 快进</span></li>
-      <li><b>右侧边缘上下拖</b><span>Mac 音量</span></li><li><b>评论模式上下拖</b><span>滚动评论</span></li>
+      <li><i class="demo up" style="--row:0" aria-hidden="true"><i></i></i><b>上滑</b><span>下一条</span></li><li><i class="demo down" style="--row:1" aria-hidden="true"><i></i></i><b>下滑</b><span>上一条</span></li>
+      <li><i class="demo tap" style="--row:2" aria-hidden="true"><i></i></i><b>轻点</b><span>播放 / 暂停</span></li><li><i class="demo twice" style="--row:3" aria-hidden="true"><i></i></i><b>双击</b><span>点赞</span></li>
+      <li><i class="demo hold" style="--row:4" aria-hidden="true"><i></i></i><b>长按不放</b><span>2.0× 倍速，松开恢复</span></li><li><i class="demo side" style="--row:5" aria-hidden="true"><i></i></i><b>左滑 / 右滑</b><span>快退 / 快进</span></li>
+      <li><i class="demo edge" style="--row:6" aria-hidden="true"><i></i></i><b>右侧边缘上下拖</b><span>Mac 音量</span></li><li><i class="demo list" style="--row:7" aria-hidden="true"><i></i></i><b>评论模式上下拖</b><span>滚动评论</span></li>
     </ul>
     <button class="cancel" data-cmd="close">知道了</button>
   </div>
@@ -758,14 +838,14 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
 <section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
   <i class="air"></i><i class="grain"></i>
-  <div class="nt-body">
+  <div class="nt-body" data-rise="-26">
     <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div class="nt-fill" data-sheet-grab="up"></div>
     <div class="ntm">
       <div class="ntm-h"><span>定时息屏</span><button id="sleepCancel" data-cmd="sleep-cancel">取消</button></div>
-      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><div id="nightSub"></div></div>
+      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub"></div></div>
       <div class="ntm-c lg" id="timerChips" role="group" aria-label="定时时长">
-        <i class="ln"></i>
+        <i class="ln" id="timerBase"></i>
         <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
         <button data-cmd="sleep-chip" data-min="30" aria-pressed="false">30<small>分</small></button>
         <button data-cmd="sleep-chip" data-min="45" aria-pressed="false">45<small>分</small></button>
@@ -778,9 +858,10 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       <span class="sld-label" id="slideLabel">退出抖音并关屏</span>
       <i class="sld-knob" id="slideKnob" data-rf="knob"><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></i>
     </div>
-    <button id="quitOnly" class="sec lg" data-cmd="quit-douyin"><span>仅退出抖音</span></button>
+    <button id="quitOnly" class="sec lg" data-cmd="quit-douyin"><span>仅退出抖音</span><i id="quitFuse" aria-hidden="true"></i></button>
   </div>
 </section>
+<i id="lightsOut" aria-hidden="true"></i><i id="lastLine" aria-hidden="true"></i>
 
 <section id="commentSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
   <div class="scrim" data-cmd="close"></div>
@@ -1007,14 +1088,42 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     callBridge('setSystemBarStyle', dark);
     callBridge('setThemePreference', dark ? 'dark' : 'light');
   }
-  function toggleTheme() {
-    const next = isDark() ? 'light' : 'dark', running = new Set(document.getAnimations());
-    document.documentElement.dataset.theme = next;
+  // `theme` is the palette asked for; the page may take a frame to wear it, so a second tap always flips the request, never the screen.
+  let theme = isDark() ? 'dark' : 'light', themeReveal = null;
+  function wearTheme() {
+    if (document.documentElement.dataset.theme === theme) return;
+    const running = new Set(document.getAnimations());
+    document.documentElement.dataset.theme = theme;
     // One atomic swap: colour transitions the new palette starts land at once instead of restyling every frame for 200ms.
     for (const animation of document.getAnimations()) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
-    storage.set(KEY.theme, next);
-    haptic('tick');
     syncTheme();
+  }
+  // The new palette opens as a circle from the switch that asked for it. Only the old look is captured: a page captured for its new look
+  // too would be a picture until the end and lose every tap. A second tap completes the reveal at once and starts the next.
+  function toggleTheme(source) {
+    const page = document.documentElement;
+    theme = theme === 'dark' ? 'light' : 'dark';
+    storage.set(KEY.theme, theme);
+    haptic('tick');
+    themeReveal?.skipTransition();
+    page.style.viewTransitionName = '';
+    if (!document.startViewTransition || reduceMotion.matches) return wearTheme();
+    const box = source.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+    const hole = (r) => `path(evenodd, "M-999 -999H9999V9999H-999Z M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z")`;
+    const reveal = themeReveal = document.startViewTransition(() => {
+      wearTheme();
+      if (themeReveal === reveal) page.style.viewTransitionName = 'none';
+    });
+    let opening = null;
+    // A reveal that is skipped (another tap, a hidden page) rejects `ready`; the palette itself has changed by then.
+    reveal.ready.then(() => {
+      opening = page.animate({ clipPath: [hole(1), hole(reach)] }, { duration: 520, easing: 'ease-in-out', fill: 'forwards', pseudoElement: '::view-transition-old(root)' });
+    }, () => {});
+    reveal.finished.finally(() => {
+      opening?.cancel();
+      if (themeReveal === reveal) { themeReveal = null; page.style.viewTransitionName = ''; }
+    });
   }
 
   /* ── liquid glass ── */
@@ -1955,9 +2064,95 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   /* ── sheets: every overlay shares one open / close pipeline ── */
   const openSheetEl = () => document.querySelector('.sheet.open');
   let handoffTimer = 0, sheetOpenedAt = 0;
+  // SETTLE is the oscillator --spring was sampled from; solved here so an arrival can also begin at the speed of a finger. LEAVE aims a
+  // quarter past the edge and ends on crossing it, so what leaves is still moving when it goes and no last sliver creeps out.
+  const SETTLE = { omega: 18.25, zeta: 0.78, past: 0 }, LEAVE = { omega: 18, zeta: 0.98, past: 0.25 }, YIELD = { omega: 48, zeta: 0.98, past: 0.25 };
+  const GLIDE_STEP_MS = 16, GLIDE_MAX_MS = 700, HANDOFF_MS = 70, HOME_SINK = 0.07;
+  function springPath(from, to, speed, { omega, zeta, past }, within) {
+    const aim = to + (to - from) * past, decay = zeta * omega, turn = omega * Math.sqrt(1 - zeta * zeta), a = from - aim, b = (speed + decay * a) / turn;
+    return {
+      at: (t) => aim + Math.exp(-decay * t) * (a * Math.cos(turn * t) + b * Math.sin(turn * t)),
+      speedAt: (t) => Math.exp(-decay * t) * ((turn * b - decay * a) * Math.cos(turn * t) - (turn * a + decay * b) * Math.sin(turn * t)),
+      ms: clamp(Math.log((Math.abs(a) + Math.abs(b)) / within) / decay * 1000, GLIDE_STEP_MS, GLIDE_MAX_MS),
+    };
+  }
+  // One value and the layers that draw it. At rest the stylesheet owns the layers; under a finger they are drawn inline (hold); let go, a
+  // spring takes them to the resting place on the compositor (send). Value and speed can be read at any moment, so the next touch, tap or
+  // release starts from exactly where things are. `within` is the distance that no longer shows.
+  function createGlide(within, layers) {
+    let rest = 0, path = null, delayMs = 0, running = [], arrived = null;
+    const moving = () => running.length > 0;
+    const elapsed = () => Math.max(0, (running[0].currentTime ?? 0) - delayMs) / 1000;
+    const stop = () => { for (const animation of running) { animation.onfinish = null; animation.cancel(); } running = []; };
+    const arrive = () => { stop(); arrived?.(); arrived = null; };
+    return {
+      moving, arrive,
+      get value() { return moving() ? path.at(elapsed()) : rest; },
+      get speed() { return moving() ? path.speedAt(elapsed()) : 0; },
+      restAt(value) { rest = value; },
+      hold(value) {
+        stop();
+        rest = value;
+        for (const [el, look] of layers) Object.assign(el.style, look(value));
+      },
+      send(to, { speed = this.speed, spring = SETTLE, delay = 0, done = null } = {}) {
+        const from = this.value;
+        stop();
+        rest = to;
+        arrived = done;
+        for (const [el, look] of layers) for (const property of Object.keys(look(to))) el.style[property] = '';
+        if (reduceMotion.matches || (Math.abs(from - to) < within && !speed)) return arrive();
+        path = springPath(from, to, speed, spring, within);
+        delayMs = delay;
+        const values = [from];
+        for (let ms = GLIDE_STEP_MS; ms < path.ms; ms += GLIDE_STEP_MS) {
+          const value = path.at(ms / 1000);
+          if (spring.past && (value - to) * (to - from) >= 0) break;
+          values.push(value);
+        }
+        values.push(to);
+        running = layers.map(([el, look]) => el.animate(values.map(look), { duration: (values.length - 1) * GLIDE_STEP_MS, delay, fill: 'backwards' }));
+        running[0].onfinish = arrive;
+      },
+    };
+  }
+  // How far the remote has sunk behind a sheet: 0 at the glass, 1 at the back.
+  const home = createGlide(0.002, [
+    [els.app, (sunk) => ({ transform: `scale(${(1 - HOME_SINK * sunk).toFixed(5)})` })],
+    [els.backstage, (sunk) => ({ opacity: clamp(sunk, 0, 1).toFixed(3) })],
+  ]);
+  function sinkHome(deep, options) {
+    document.body.classList.toggle('deep', deep);
+    if (deep) document.body.classList.add('sunk');
+    home.send(deep ? 1 : 0, { ...options, done: () => { if (!deep) document.body.classList.remove('sunk'); } });
+  }
+  // A sheet that slides: its glide runs from 0 (open) to `span` px (away), toward the edge it came from. The More menu has none; it grows
+  // out of its key in the stylesheet.
+  const slides = new Map();
+  function slideOf(sheet) {
+    const mover = sheet === els.nightSheet ? sheet : sheet.querySelector('.panel');
+    if (!mover || slides.has(sheet)) return slides.get(sheet);
+    const slide = { mover, toward: mover === sheet ? -1 : 1, span: 1 };
+    slide.glide = createGlide(1, [
+      [mover, (away) => ({ transform: `translate3d(0,${(away * slide.toward).toFixed(1)}px,0)` })],
+      [sheet.querySelector('.scrim') || els.nightDim, (away) => ({ opacity: clamp(1 - away / slide.span, 0, 1).toFixed(3) })],
+    ]);
+    slides.set(sheet, slide);
+    return slide;
+  }
+  // The rows of a fresh sheet land one after another, starting at the end the thumb is on; data-rise is how far each one still has to come.
+  const RISE = { step: 22, last: 6, ms: 260 };
+  function riseRows(sheet, delay) {
+    const stack = sheet.querySelector('[data-rise]');
+    if (!stack || reduceMotion.matches) return;
+    [...stack.children].filter((row) => !row.hidden).reverse().forEach((row, i) => row.animate(
+      [{ opacity: 0, transform: `translate3d(0,${stack.dataset.rise}px,0)` }, { opacity: 1, transform: 'none' }],
+      { duration: RISE.ms, delay: delay + Math.min(i, RISE.last) * RISE.step, easing: SPRING.ease, fill: 'backwards' },
+    ));
+  }
 
   function openSheet(sheet) {
-    const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet);
+    const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet), delay = leaving.length ? HANDOFF_MS : 0;
     if (!openSheetEl() && !nativeBridge()) history.pushState({ sheet: true }, '');
     hideSheets(sheet);
     if (leaving.length) {
@@ -1966,75 +2161,108 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       sheet.classList.add('late');
       handoffTimer = setTimeout(clearHandoff, 400);
     }
+    const slide = slideOf(sheet), fresh = !sheet.classList.contains('open') && (slide ? !slide.glide.moving() : getComputedStyle(sheet).visibility === 'hidden');
     sheetOpenedAt = performance.now();
+    if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1));
+    sheet.classList.remove('leaving');
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
+    slide?.glide.send(0, { delay });
+    sinkHome(Boolean(slide), { delay });
+    if (fresh) riseRows(sheet, delay);
     refractPending(sheet);
   }
   function clearHandoff() {
     clearTimeout(handoffTimer);
     document.querySelectorAll('.sheet.yield,.sheet.late').forEach((s) => s.classList.remove('yield', 'late'));
   }
-  // Every close path (button, scrim, dock, Android back, popstate) funnels through here; `keep` is the sheet about to open.
-  function hideSheets(keep) {
+  // Every close path (button, scrim, dock, Android back, popstate) funnels through here; `keep` is the sheet about to open, `speed` (px/s
+  // toward the edge) is what a finger threw it away with.
+  function hideSheets(keep, speed) {
     const readerWasOpen = keep !== els.commentSheet && els.commentSheet.classList.contains('open');
     const seriesWasOpen = keep !== els.seriesSheet && els.seriesSheet.classList.contains('open');
     clearHandoff();
     hidePhoto();
-    document.querySelectorAll('.sheet.open').forEach((s) => { if (s !== keep) { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); } });
+    dropGrab();
+    document.querySelectorAll('.sheet.open').forEach((s) => {
+      if (s === keep) return;
+      const slide = slideOf(s), spring = keep ? YIELD : LEAVE;
+      s.classList.remove('open');
+      s.setAttribute('aria-hidden', 'true');
+      if (slide) {
+        s.classList.add('leaving');
+        slide.glide.send(slide.span, { speed, spring, done: () => s.classList.remove('leaving') });
+      }
+      if (!keep) sinkHome(false, { speed: slide && speed !== undefined ? -speed / slide.span : undefined });
+    });
     if (readerWasOpen) onReaderHidden();
     if (seriesWasOpen) onSeriesHidden();
   }
   // In a browser tab the sheet and the photo viewer each own one history entry.
   const historyDepth = () => (nativeBridge() || !history.state ? 0 : history.state.photo ? 2 : history.state.sheet ? 1 : 0);
-  function closeSheets() {
+  function closeSheets(speed) {
     if (!openSheetEl()) return;
     const depth = historyDepth();
-    hideSheets();
+    hideSheets(undefined, speed);
     if (depth) history.go(-depth);
   }
   // A tap on the scrim right after opening is the second half of a double tap on the opener, not a decision to leave.
   const scrimClose = (target) => !(target.classList.contains('scrim') && performance.now() - sheetOpenedAt < 200);
 
   // An area marked data-sheet-grab follows the finger toward the edge it came from ("down" for bottom panels, "up" for the finish-up
-  // layer) and goes the rest of the way past a third of its size or on a flick; shorter and it settles back.
-  const GRAB = { slop: 8, share: 0.3, flickSpeed: 0.5, flickWindow: 90 };
+  // layer) and goes the rest of the way past a third of its size or on a flick; shorter, or flicked back, it settles. The other way it
+  // gives a little on a rubber band. A sheet still in flight stops under the finger.
+  const GRAB = { slop: 8, share: 0.3, flickSpeed: 0.5, flickWindow: 90, topSpeed: 4000, rubber: 44 };
   let grab = null;
   const swallowClick = (e) => e.stopPropagation();
+  const stretch = (past) => GRAB.rubber * (1 - Math.exp(-past / (2 * GRAB.rubber)));
+  const unstretch = (shown) => -2 * GRAB.rubber * Math.log(1 - shown / GRAB.rubber);
+  // The remote's depth follows the sheet under the finger; `lag` is how far the two were apart when it was caught mid-flight.
+  function holdSheet({ slide, shown, lag }) {
+    slide.glide.hold(shown);
+    home.hold(1 - shown / slide.span + lag);
+  }
+  function dropGrab() { if (grab) cancelAnimationFrame(grab.frame); grab = null; }
   function endGrab(e) {
     if (!grab || e.pointerId !== grab.pointer) return;
-    const g = grab, first = g.trail[0];
-    grab = null;
-    if (!g.moved) return;
-    const elapsed = e.timeStamp - first.t, speed = elapsed > 0 ? ((e.clientY - first.y) * g.toward) / elapsed : 0;
-    g.mover.style.transition = g.mover.style.transform = '';
-    if (g.scrim) g.scrim.style.opacity = '';
+    const g = grab, first = g.trail[0], elapsed = e.timeStamp - first.t;
+    dropGrab();
+    if (!g.moved && !g.caught) return;
+    const thrown = g.moved && e.type === 'pointerup' && elapsed > 0 ? ((e.clientY - first.y) * g.slide.toward) / elapsed : 0;
+    const speed = clamp(thrown * 1000, -GRAB.topSpeed, GRAB.topSpeed);
+    holdSheet(g);
     // The click that ends a drag which began on a button must not press it.
-    addEventListener('click', swallowClick, { capture: true, once: true });
-    setTimeout(() => removeEventListener('click', swallowClick, true), 60);
-    if (e.type === 'pointerup' && (g.shown > g.size * GRAB.share || speed > GRAB.flickSpeed)) { haptic('tick'); closeSheets(); }
+    if (g.moved) {
+      addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', swallowClick, true), 60);
+    }
+    if (g.moved && e.type === 'pointerup' && (thrown > GRAB.flickSpeed || (g.shown > g.slide.span * GRAB.share && thrown > -GRAB.flickSpeed))) {
+      haptic('tick');
+      return closeSheets(speed);
+    }
+    g.slide.glide.send(0, { speed });
+    sinkHome(true, { speed: -speed / g.slide.span });
   }
   document.addEventListener('pointerdown', (e) => {
     const zone = e.target.closest('[data-sheet-grab]'), sheet = zone?.closest('.sheet');
     if (!zone || grab || !e.isPrimary || reduceMotion.matches || !sheet.classList.contains('open')) return;
-    const toward = zone.dataset.sheetGrab === 'up' ? -1 : 1;
-    // Nothing is measured on the way down: a tap on the close button costs no layout, and a drag reads the size when it starts.
-    grab = { pointer: e.pointerId, toward, mover: toward < 0 ? sheet : sheet.querySelector('.panel'), scrim: sheet.querySelector('.scrim'),
-      x: e.clientX, y: e.clientY, size: 0, base: 0, shown: 0, moved: false, trail: [{ y: e.clientY, t: e.timeStamp }] };
+    const slide = slideOf(sheet), caught = slide.glide.moving(), shown = slide.glide.value;
+    grab = { pointer: e.pointerId, slide, caught, shown, from: shown < 0 ? -unstretch(-shown) : shown, lag: home.value - 1 + shown / slide.span, x: e.clientX, y: e.clientY, moved: false, frame: 0,
+      trail: [{ y: e.clientY, t: e.timeStamp }] };
+    // A sheet at rest is left alone, so a tap on its close button costs nothing.
+    if (caught) holdSheet(grab);
   });
   document.addEventListener('pointermove', (e) => {
     if (!grab || e.pointerId !== grab.pointer) return;
-    const g = grab, along = (e.clientY - g.y) * g.toward;
+    const g = grab, along = (e.clientY - g.y) * g.slide.toward;
     if (!g.moved) {
-      if (Math.abs(e.clientX - g.x) > Math.abs(e.clientY - g.y) || along < GRAB.slop) return;
+      if (Math.abs(e.clientX - g.x) > Math.abs(along) || Math.abs(along) < GRAB.slop) return;
       g.moved = true;
-      g.size = g.mover.offsetHeight;
-      g.base = Math.max(0, new DOMMatrixReadOnly(getComputedStyle(g.mover).transform).m42 * g.toward) - GRAB.slop;
-      g.mover.style.transition = 'none';
+      g.from -= Math.sign(along) * GRAB.slop;
     }
-    g.shown = Math.max(0, g.base + along);
-    g.mover.style.transform = `translate3d(0,${(g.shown * g.toward).toFixed(1)}px,0)`;
-    if (g.scrim) g.scrim.style.opacity = Math.max(0, 1 - g.shown / g.size).toFixed(3);
+    const reach = g.from + along;
+    g.shown = reach < 0 ? -stretch(-reach) : reach;
+    g.frame ||= requestAnimationFrame(() => { g.frame = 0; holdSheet(g); });
     g.trail.push({ y: e.clientY, t: e.timeStamp });
     while (g.trail.length > 2 && e.timeStamp - g.trail[0].t > GRAB.flickWindow) g.trail.shift();
   });
@@ -3294,16 +3522,62 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   els.serScroll.addEventListener('scroll', () => { if (Math.abs(els.serScroll.scrollTop - series.revealedTop) > 1) series.touched = true; }, { passive: true });
 
   /* ── finish up: sleep timer, quit switch, slide to confirm ── */
+  const nightOpen = () => els.nightSheet.classList.contains('open') && !reduceMotion.matches;
+  // The countdown: one cell per character. Only a digit that changed rolls; a different shape (off, started, an hour gone) is laid out anew,
+  // its digits dropping in one after another.
+  function renderCountdown(text, counting) {
+    const el = els.nightValue, before = el.getAttribute('aria-label') || '';
+    if (before === text) return;
+    setAttr(el, 'aria-label', text);
+    if (before.length === text.length) {
+      [...el.children].forEach((cell, i) => { if (text[i] !== before[i]) rollCell(cell, text[i]); });
+      return;
+    }
+    el.replaceChildren(...[...text].map((char) => { const cell = createEl('span', 'cd'); cell.append(createEl('b', '', char)); return cell; }));
+    if (!nightOpen()) return;
+    [...el.children].forEach((cell, i) => cell.firstChild.animate([{ opacity: 0, transform: counting ? 'translate3d(0,-70%,0)' : 'none' }, { opacity: 1, transform: 'none' }],
+      { duration: counting ? SPRING.ms : 160, delay: counting ? i * 32 : 0, easing: counting ? SPRING.ease : EASE, fill: 'backwards' }));
+  }
+  function rollCell(cell, char) {
+    const incoming = createEl('b', '', char), outgoing = cell.firstChild;
+    cell.replaceChildren(incoming);
+    if (!nightOpen()) return;
+    cell.append(outgoing);
+    incoming.animate([{ transform: 'translate3d(0,-100%,0)' }, { transform: 'none' }], { duration: SPRING.ms, easing: SPRING.ease });
+    outgoing.animate([{ transform: 'none' }, { transform: 'translate3d(0,100%,0)' }], { duration: SPRING.ms, easing: SPRING.ease, fill: 'forwards' }).onfinish = () => outgoing.remove();
+  }
+  let nightRunTotal = 0;
+  function renderNightRun(remaining) {
+    const total = remaining ? state.status.sleepTimerTotalSec || remaining : 0, share = total ? clamp(remaining / total, 0, 1) : 0, restarted = total !== nightRunTotal;
+    const before = els.nightRun.style.transform || 'scaleX(0)';
+    nightRunTotal = total;
+    if (!total) return;
+    els.nightRun.style.transform = `scaleX(${share.toFixed(4)})`;
+    if (restarted && nightOpen()) els.nightRun.animate([{ transform: before }, { transform: els.nightRun.style.transform }], { duration: 560, easing: EASE });
+  }
+  // The lit base is one piece that slides between the four stops, stretching a little on the way; from unlit it appears in place instead.
+  function renderTimerBase(index) {
+    const wasLit = els.timerChips.classList.contains('lit');
+    setClass(els.timerChips, 'lit', index >= 0);
+    if (index < 0) return;
+    const moved = changed(els.timerChips, '--ti', index);
+    if (moved) els.timerChips.style.setProperty('--ti', String(index));
+    if (!nightOpen() || (wasLit && !moved)) return;
+    if (wasLit) { els.timerBase.animate({ scale: ['1', '1.14 .94', '1'] }, { duration: SPRING.ms, easing: 'ease-out' }); return; }
+    els.timerBase.getAnimations().forEach((a) => { if (a.transitionProperty === 'translate') a.finish(); });
+    els.timerBase.animate({ scale: ['.8', '1'] }, { duration: SPRING.ms, easing: SPRING.ease });
+  }
   function renderNight() {
     const remaining = sleepRemaining(), index = SLEEP_PRESETS.indexOf(activeSleepMinutes());
     setClass(els.nightSheet, 'timing', Boolean(remaining));
-    setText(els.nightValue, remaining ? formatDuration(remaining) : '未开启');
+    renderCountdown(remaining ? formatDuration(remaining) : '未开启', Boolean(remaining));
+    renderNightRun(remaining);
     setText(els.nightSub, remaining ? `预计 ${clockAfter(remaining / 60)} 关屏` : '');
-    setClass(els.timerChips, 'lit', index >= 0);
-    if (index >= 0 && changed(els.timerChips, '--ti', index)) els.timerChips.style.setProperty('--ti', String(index));
+    renderTimerBase(index);
     els.timerChips.querySelectorAll('button').forEach((b, i) => setAttr(b, 'aria-pressed', String(i === index)));
   }
   function openNight() {
+    lightsOn();
     armQuitOnly(false);
     resetSlide();
     renderQuitSwitch();
@@ -3328,20 +3602,44 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     toast('已关闭休眠定时');
     sleepCommand({ mode: 'cancel' });
   }
+  // The last screen of the night goes out like an old television: the picture folds onto its middle line, the line draws in to a point, and
+  // the remote comes back up out of the dark. It is only a picture: the layer is already closed and touches reach the remote throughout.
+  const LIGHTS = { foldMs: 230, outMs: 410, backMs: 260 };
+  let lights = [];
+  function lightsOn() { lights.forEach((a) => a.cancel()); lights = []; els.nightSheet.classList.remove('folding'); }
+  // Calls `after` once it is dark.
+  function lightsOut(after) {
+    if (reduceMotion.matches) return after();
+    lightsOn();
+    slideOf(els.nightSheet).glide.arrive();
+    home.arrive();
+    els.nightSheet.classList.add('folding');
+    const { foldMs, outMs, backMs } = LIGHTS, folded = foldMs / outMs;
+    const dark = els.lightsOut.animate([{ opacity: 1 }, { opacity: 1, offset: outMs / (outMs + backMs), easing: EASE }, { opacity: 0 }], { duration: outMs + backMs });
+    const picture = els.nightSheet.animate([{ visibility: 'visible', transform: 'none' }, { visibility: 'visible', transform: 'scale(1,.002)' }], { duration: foldMs, easing: EASE_OUT_FAST });
+    const line = els.lastLine.animate([{ opacity: 0, transform: 'none' }, { opacity: 0, transform: 'none', offset: folded * 0.7 }, { opacity: 1, transform: 'none', offset: folded, easing: EASE_OUT_FAST },
+      { opacity: 1, transform: 'scaleX(0)' }], { duration: outMs });
+    line.onfinish = () => { els.nightSheet.classList.remove('folding'); after(); };
+    lights = [dark, picture, line];
+  }
   function lockAndSleepDisplay(quitDouyin) {
     closeSheets();
     haptic('heavy');
     setLocalSleep(0);
-    toast(quitDouyin ? '正在退出抖音并锁屏关屏' : '正在停播并锁屏关屏');
-    sleepCommand({ mode: 'now', quitDouyin });
+    let failed = false;
+    sleepCommand({ mode: 'now', quitDouyin }).then((data) => { failed = data === null; });
+    lightsOut(() => { if (!failed) toast(quitDouyin ? '正在退出抖音并锁屏关屏' : '正在停播并锁屏关屏'); });
   }
   // Quitting Douyin alone costs a cold start, so the first tap only arms the button; a second tap within three seconds does it.
+  const QUIT_ARM_MS = 3000;
   let quitArmTimer = 0;
   function armQuitOnly(armed) {
     clearTimeout(quitArmTimer);
     els.quitOnly.classList.toggle('armed', armed);
-    els.quitOnly.firstElementChild.textContent = armed ? '再点一次，退出抖音' : '仅退出抖音';
-    if (armed) quitArmTimer = setTimeout(() => armQuitOnly(false), 3000);
+    swapText(els.quitOnly.firstElementChild, armed ? '再点一次，退出抖音' : '仅退出抖音');
+    if (!armed) return;
+    quitArmTimer = setTimeout(() => armQuitOnly(false), QUIT_ARM_MS);
+    if (!reduceMotion.matches) els.quitFuse.animate({ transform: ['scaleX(1)', 'scaleX(0)'] }, { duration: QUIT_ARM_MS, fill: 'forwards' });
   }
   async function quitDouyin() {
     if (!els.quitOnly.classList.contains('armed')) { haptic('tick'); armQuitOnly(true); return; }
@@ -3366,7 +3664,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   function placeSlide(x) {
     const fraction = slide.max ? x / slide.max : 0;
     slide.x = x;
-    els.slideKnob.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+    els.slideKnob.style.translate = `${x.toFixed(1)}px 0`;
     // The fill stops at the knob's centre, so the clear lens always shows the fill edge bending inside it.
     els.slideFill.style.transform = `translate3d(${(x - slide.max - slide.half).toFixed(1)}px,0,0)`;
     els.slideLabel.style.opacity = Math.max(0, 1 - fraction * 1.7).toFixed(3);
@@ -3390,19 +3688,28 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     };
     slide.raf = requestAnimationFrame(step);
   }
+  // The confirmation point is felt once, whether the knob is dragged past it, flicked over it or sent by a key.
+  function passConfirmPoint() {
+    if (slide.armed) return;
+    slide.armed = true;
+    haptic('detent');
+    hitstop(els.slideKnob);
+    if (!reduceMotion.matches) els.slide.animate({ scale: ['1', '1.02', '1'] }, { duration: 180, easing: 'ease-out' });
+  }
   function confirmSlide() {
     if (slide.confirming) return;
     slide.confirming = true;
     slide.pointer = null;
     placeSlide(slide.max);
-    hitstop(els.slideKnob);
+    passConfirmPoint();
+    els.slide.classList.add('fired');
     const quit = prefs.quitDouyin;
     setTimeout(() => lockAndSleepDisplay(quit), SLIDE.holdMs);
   }
   function resetSlide() {
     cancelAnimationFrame(slide.raf);
     Object.assign(slide, { pointer: null, confirming: false, armed: false });
-    els.slide.classList.remove('drag');
+    els.slide.classList.remove('drag', 'fired');
     measureSlide();
     placeSlide(0);
   }
@@ -3419,7 +3726,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (e.pointerId !== slide.pointer) return;
     const x = clamp(e.clientX - slide.grab, 0, slide.max), way = slide.max ? x / slide.max : 0;
     placeSlide(x);
-    if (!slide.armed && way >= SLIDE.threshold) { slide.armed = true; haptic('detent'); } else if (slide.armed && way < SLIDE.rearm) slide.armed = false;
+    if (way >= SLIDE.threshold) passConfirmPoint(); else if (way < SLIDE.rearm) slide.armed = false;
     slide.trail.push({ x, t: e.timeStamp });
     while (slide.trail.length > 2 && e.timeStamp - slide.trail[0].t > SLIDE.flickWindow) slide.trail.shift();
     if (slide.max && x >= slide.max) confirmSlide();
@@ -3467,6 +3774,12 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     line.classList.add('swap');
     pair.lineTimer = setTimeout(apply, 90);
   }
+  // A finished pairing draws its tick once: the button is only rebuilt when its face changes.
+  function setPairFace(button, label, done) {
+    if (!changed(button, 'face', label)) return;
+    button.replaceChildren(textNode(label));
+    if (done) button.prepend(svgNode('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [svgNode('path', { d: 'M5 12.6l4.6 4.6L19 7.4', pathLength: 1 })]));
+  }
   function renderPair() {
     const scanMode = canNativeScanQr(), manualOpen = pair.manualOpen || !scanMode, connecting = pairConnecting(), locked = connecting || pair.done;
     // Whichever button the person is looking at carries the progress; once the paste field is open, 连接 is the one primary action.
@@ -3474,10 +3787,10 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     els.pairScanBtn.hidden = !scanMode;
     els.pairScanBtn.disabled = locked || pair.cameraBusy;
     els.pairScanBtn.classList.toggle('primary', !manualOpen);
-    els.pairScanBtn.textContent = (progress === els.pairScanBtn && progressLabel) || (pair.cameraBusy ? '正在打开相机' : '扫码配对');
+    setPairFace(els.pairScanBtn, (progress === els.pairScanBtn && progressLabel) || (pair.cameraBusy ? '正在打开相机' : '扫码配对'), pair.done);
     els.pairScanBtn.classList.toggle('busy', pair.cameraBusy || (connecting && progress === els.pairScanBtn));
     els.pairScanBtn.classList.toggle('done', pair.done && progress === els.pairScanBtn);
-    els.pairSubmit.textContent = (progress === els.pairSubmit && progressLabel) || '连接';
+    setPairFace(els.pairSubmit, (progress === els.pairSubmit && progressLabel) || '连接', pair.done);
     els.pairSubmit.disabled = locked || !els.pairInput.value.trim();
     els.pairSubmit.classList.toggle('busy', connecting && progress === els.pairSubmit);
     els.pairSubmit.classList.toggle('done', pair.done && progress === els.pairSubmit);
@@ -3510,6 +3823,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { cameraBusy: false, done: false });
     els.pairInput.blur();
+    // Behind the overlay the remote steps back unseen, so it springs forward to the glass as the canvas clears.
+    if (pairOpen() && !reduceMotion.matches) { home.hold(1); sinkHome(true); sinkHome(false, { delay: 60 }); }
     els.pair.classList.remove('open');
     syncVolumeKeysIntercept();
   }
@@ -3579,8 +3894,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     renderPair();
     if (focus) els.pairInput.focus();
     if (field && !reduceMotion.matches) {
-      els.pairInput.animate({ transform: ['translate3d(0,0,0)', 'translate3d(-6px,0,0)', 'translate3d(5px,0,0)', 'translate3d(-3px,0,0)', 'translate3d(0,0,0)'] },
-        { duration: 280, easing: EASE });
+      // A plucked spring: each swing 60% of the last.
+      els.pairInput.animate([0, -9, 5.4, -3.2, 1.9, -1, 0].map((x) => ({ transform: `translate3d(${x}px,0,0)`, easing: 'ease-in-out' })), { duration: 460 });
     }
     haptic('warn');
   }
@@ -3615,11 +3930,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (!automatic) finishPairing(); else if (pairOpen() && !userIsPairing()) hidePair();
     startPolling(false);
   }
-  // The remote is already live underneath: hold "已连接" for a beat, then let the overlay fade away.
+  // The remote is already live underneath: let the tick finish drawing and hold for a beat, then let the overlay fade away.
   function finishPairing() {
     updatePair({ done: true });
     haptic('confirm');
-    pair.closeTimer = setTimeout(() => { hidePair(); maybeShowIntro(); }, 260);
+    pair.closeTimer = setTimeout(() => { hidePair(); maybeShowIntro(); }, 540);
   }
   function connectCandidate(candidate, focus = false, automatic = false) {
     const bridge = nativeBridge();
