@@ -2059,7 +2059,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   // The picture fills the stage but stops at 3× its pixels, so a sticker never turns to mush; zoom is relative to that fit, and a
   // release below restZoom settles back to it.
   const LB = { maxUpscale: 3, clip: 'inset(0px round 8px)', fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
-    pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3 };
+    pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3, topZoomSpeed: 0.004 };
   // The stylesheet's --spring as an oscillator (its damping ratio and frequency), because a release has to hand it the finger's own
   // speed and a CSS curve always starts from rest. A thrown, zoomed picture glides on a softer one; the way home is tighter, so the
   // list is back under the finger sooner.
@@ -2393,22 +2393,25 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     lbDropPeer(velocity);
   }
 
-  // The picture's own speed over the last moments of the gesture, in every channel a spring can carry on.
+  // The picture's own speed at the moment of release, in every channel a spring can carry on. Only the last moments count: a finger that
+  // stopped before lifting lets go of a picture at rest.
   function lbVelocity(trail) {
-    const last = trail[trail.length - 1], first = trail.find((sample) => last.t - sample.t <= 90) || last, span = last.t - first.t;
-    const speed = (key, limit) => (span > 0 ? clamp((last[key] - first[key]) / span, -limit, limit) : 0);
-    return { x: speed('x', LB.topSpeed), y: speed('y', LB.topSpeed), scale: speed('scale', 0.012) };
+    const now = performance.now(), recent = trail.filter((sample) => now - sample.t <= 90), first = recent[0], last = recent[recent.length - 1];
+    if (recent.length < 2 || last.t === first.t) return LB_STILL;
+    const speed = (key, limit) => clamp((last[key] - first[key]) / (last.t - first.t), -limit, limit);
+    return { x: speed('x', LB.topSpeed), y: speed('y', LB.topSpeed), scale: speed('scale', LB.topZoomSpeed) };
   }
   function lbTrack(gesture) {
     gesture.trail.push({ t: performance.now(), ...view });
     if (gesture.trail.length > 8) gesture.trail.shift();
     lbPaint();
   }
-  // Rest, or the nearest place the picture may sit. A thrown picture aims where the throw would carry it; past an edge the spring keeps
-  // the finger's speed, runs a little over and comes back.
+  // Rest, or the nearest place the picture may sit. A thrown picture aims where the throw would carry it, zoom included; past an edge the
+  // spring keeps the finger's speed, runs a little over and comes back.
   function lbSettle(velocity = LB_STILL) {
-    const resting = view.scale < LB.restZoom, scale = resting ? 1 : clamp(view.scale, 1, LB.maxZoom), limits = lbLimits(scale, lbMeasure());
-    const spring = resting || scale !== view.scale ? LB_SPRING : LB_GLIDE, carry = (2 * spring.damping / spring.omega) * 1000;
+    const carry = (2 * LB_GLIDE.damping / LB_GLIDE.omega) * 1000, thrown = view.scale > 1 ? view.scale + velocity.scale * carry : view.scale;
+    const resting = thrown < LB.restZoom, scale = resting ? 1 : clamp(thrown, 1, LB.maxZoom), limits = lbLimits(scale, lbMeasure());
+    const spring = resting || scale !== thrown ? LB_SPRING : LB_GLIDE;
     const x = resting ? 0 : lbClampAxis(limits.x, view.x + velocity.x * carry), y = resting ? 0 : lbClampAxis(limits.y, view.y + velocity.y * carry), look = lbLook();
     lbDropPeer(velocity);
     if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.clip === LB.clip) {
@@ -2448,6 +2451,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       g.kind = view.scale > 1.01 ? 'pan' : lightbox.images.length > 1 && Math.abs(dx) > Math.abs(dy) * 1.2 ? 'page' : 'dismiss';
       if (g.kind !== 'page') lbDropPeer();
       Object.assign(g, { base: { ...view }, x, y });
+      g.trail.push({ t: g.since, ...view, x: view.x - dx, y: view.y - dy }); // the slop was travel too: a flick can be over in two events
       dx = dy = 0;
     }
     if (g.kind === 'dismiss') {
@@ -2497,7 +2501,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     }
     lbTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lbTouches.size === 1) {
-      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, stage: lbMeasure(), trail: [], dim: lbDimNow() };
+      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, stage: lbMeasure(), since: performance.now(), trail: [], dim: lbDimNow() };
     } else if (lbTouches.size === 2) lbBeginPinch();
   });
   els.photoLightbox.addEventListener('pointermove', (e) => {
@@ -2511,7 +2515,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const g = lbGesture;
     if (g.kind === 'pinch' && lbTouches.size === 1) {
       const [rest] = lbTouches.values();
-      lbGesture = { kind: 'pan', x: rest.x, y: rest.y, base: { ...view }, stage: g.stage, trail: [], dim: g.dim };
+      lbGesture = { kind: 'pan', x: rest.x, y: rest.y, base: { ...view }, stage: g.stage, trail: g.trail, dim: g.dim }; // two fingers never lift together
       return;
     }
     if (lbTouches.size) return;
@@ -2519,7 +2523,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (lbFrame) lbDraw(); // the last move lands before anything reads the frame it left behind
     lbPull = null;
     if (e.type === 'pointercancel') { lbSettle(); lbRestoreBackdrop(); return; }
-    if (g.kind === 'pinch') { lbSettle(g.trail.length ? lbVelocity(g.trail) : LB_STILL); lbRestoreBackdrop(); } else lbFinish(g, e.clientX, e.clientY);
+    if (g.kind === 'pinch') { lbSettle(lbVelocity(g.trail)); lbRestoreBackdrop(); } else lbFinish(g, e.clientX, e.clientY);
   }
   els.photoLightbox.addEventListener('pointerup', lbEndTouch);
   els.photoLightbox.addEventListener('pointercancel', lbEndTouch);
