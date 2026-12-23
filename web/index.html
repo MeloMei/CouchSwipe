@@ -279,9 +279,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   body.deep #app{transform:scale(.93)}
   body.deep #backstage{opacity:1}
 }
-/* The reveal of the other palette (toggleTheme) is one circle growing over a still picture: no default cross-fade, and never in a finger's way. */
+/* Changing palette (toggleTheme): a still of the old one lies over the live page while a hole opens in it. No default fade, never in a finger's way. */
 ::view-transition{pointer-events:none}
-::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+::view-transition-old(root){animation:none;mix-blend-mode:normal}
 /* Hand-off from the menu to a sheet: the menu clears the stage in the first third, the sheet starts once it is mostly gone. */
 #moreSheet.yield .mr{transition-duration:.08s}
 #moreSheet.open.late .mr{transition-delay:.07s}
@@ -309,8 +309,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .demo.side,.demo.edge{--dy:0;--dx:1}
 .demo.edge i{left:12px;top:9px;width:3px;height:14px;border-radius:1.5px}
 .demo.list i{left:5px;top:9px;width:10px;height:1.5px;border-radius:1px;box-shadow:0 4px 0 var(--ink),0 8px 0 var(--ink),0 12px 0 var(--ink)}
-.demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 1.25px var(--mu);opacity:1;transform:scale(1.9)}
-.demo.hold::before{box-shadow:0 0 0 1.25px var(--ink)}
+.demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .65px var(--mu);opacity:1;transform:scale(1.9)}
+.demo.twice::before{box-shadow:0 0 0 .65px var(--mu),0 0 0 1.75px var(--card),0 0 0 2.4px var(--mu);transform:scale(1.55)}
+.demo.hold::before{box-shadow:0 0 0 1.2px var(--ink)}
 .demo:is(.up,.down)::before{opacity:.55;transform:translate3d(0,calc(var(--dy) * 6px),0) scale(.6)}
 .demo:is(.up,.down) i{transform:translate3d(0,calc(var(--dy) * -4px),0)}
 .demo.side::before{opacity:.55;transform:translate3d(-5px,0,0) scale(.6)}
@@ -1046,20 +1047,32 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     for (const animation of document.getAnimations()) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
     syncTheme();
   }
-  // The new palette opens as a circle from the switch that asked for it. A tap during the reveal completes it at once and starts the next.
+  // The new palette opens as a circle from the switch that asked for it. Only the old look is captured: a page captured for its new look
+  // too would be a picture until the end and lose every tap. A second tap completes the reveal at once and starts the next.
   function toggleTheme(source) {
+    const page = document.documentElement;
     theme = theme === 'dark' ? 'light' : 'dark';
     storage.set(KEY.theme, theme);
     haptic('tick');
     themeReveal?.skipTransition();
-    themeReveal = null;
+    page.style.viewTransitionName = '';
     if (!document.startViewTransition || reduceMotion.matches) return wearTheme();
     const box = source.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
-    const reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)), reveal = themeReveal = document.startViewTransition(wearTheme);
-    // A reveal that is skipped (another tap, a hidden page) rejects `ready`; the palette itself has already changed by then.
-    reveal.ready.then(() => document.documentElement.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`] },
-      { duration: 520, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' }), () => {});
-    reveal.finished.finally(() => { if (themeReveal === reveal) themeReveal = null; });
+    const reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+    const hole = (r) => `path(evenodd, "M-999 -999H9999V9999H-999Z M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z")`;
+    const reveal = themeReveal = document.startViewTransition(() => {
+      wearTheme();
+      if (themeReveal === reveal) page.style.viewTransitionName = 'none';
+    });
+    let opening = null;
+    // A reveal that is skipped (another tap, a hidden page) rejects `ready`; the palette itself has changed by then.
+    reveal.ready.then(() => {
+      opening = page.animate({ clipPath: [hole(1), hole(reach)] }, { duration: 520, easing: 'ease-in-out', fill: 'forwards', pseudoElement: '::view-transition-old(root)' });
+    }, () => {});
+    reveal.finished.finally(() => {
+      opening?.cancel();
+      if (themeReveal === reveal) { themeReveal = null; page.style.viewTransitionName = ''; }
+    });
   }
 
   /* ── liquid glass ── */
@@ -2153,9 +2166,10 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   const swallowClick = (e) => e.stopPropagation();
   const stretch = (past) => GRAB.rubber * (1 - Math.exp(-past / (2 * GRAB.rubber)));
   const unstretch = (shown) => -2 * GRAB.rubber * Math.log(1 - shown / GRAB.rubber);
-  function holdSheet({ slide, shown }) {
+  // The remote's depth follows the sheet under the finger; `lag` is how far the two were apart when it was caught mid-flight.
+  function holdSheet({ slide, shown, lag }) {
     slide.glide.hold(shown);
-    home.hold(1 - shown / slide.span);
+    home.hold(1 - shown / slide.span + lag);
   }
   function dropGrab() { if (grab) cancelAnimationFrame(grab.frame); grab = null; }
   function endGrab(e) {
@@ -2182,7 +2196,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const zone = e.target.closest('[data-sheet-grab]'), sheet = zone?.closest('.sheet');
     if (!zone || grab || !e.isPrimary || reduceMotion.matches || !sheet.classList.contains('open')) return;
     const slide = slideOf(sheet), caught = slide.glide.moving(), shown = slide.glide.value;
-    grab = { pointer: e.pointerId, slide, caught, shown, from: shown < 0 ? -unstretch(-shown) : shown, x: e.clientX, y: e.clientY, moved: false, frame: 0,
+    grab = { pointer: e.pointerId, slide, caught, shown, from: shown < 0 ? -unstretch(-shown) : shown, lag: home.value - 1 + shown / slide.span, x: e.clientX, y: e.clientY, moved: false, frame: 0,
       trail: [{ y: e.clientY, t: e.timeStamp }] };
     // A sheet at rest is left alone, so a tap on its close button costs nothing.
     if (caught) holdSheet(grab);
