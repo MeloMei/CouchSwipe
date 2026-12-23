@@ -211,21 +211,24 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 
 /* ── series: a two-part glass capsule that exists only while the video belongs to a 合集; the right edge stays free for volume ── */
 .sbar{position:absolute;left:14px;right:calc(11% + 6px);bottom:14px;z-index:3;height:52px;padding:0 4px;border-radius:26px;display:flex;align-items:center;overflow:hidden;--ra:172deg;
-  opacity:0;visibility:hidden;transform:translate3d(0,10px,0);transition:opacity .16s,transform .22s var(--ease),visibility .22s}
-.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .2s,transform .26s var(--ease),visibility 0s}
-.sbar > button{height:44px;border-radius:22px;display:flex;align-items:center;transition:transform var(--tap) var(--ease),color .15s}
+  opacity:0;visibility:hidden;transform:translate3d(0,20px,0) scale(.56,.86);transition:opacity .1s,transform .16s var(--ease),visibility 0s .16s}
+/* It floats up as a small pill and opens sideways; once the body is there the two halves slide apart from the middle and the rule draws
+   between them. Leaving is one quick fold. The slide lives on `translate`, so a press keeps `transform` to itself. */
+.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .14s,transform var(--spring-t) var(--spring),visibility 0s}
+.sbar > button{height:44px;border-radius:22px;display:flex;align-items:center;transition:transform var(--tap) var(--ease),color .15s,opacity .08s,translate 0s .1s}
+.sbar.on > button{transition:transform var(--tap) var(--ease),color .15s,opacity .2s .08s,translate var(--spring-t) var(--spring) .05s}
+.sbar:not(.on) > button{opacity:0}
+.sbar:not(.on) > .sb-open{translate:28px 0}
+.sbar:not(.on) > .sb-next{translate:-28px 0}
 .sb-open{flex:1;min-width:0;gap:9px;padding:0 10px 0 13px;font-size:15px;font-weight:500;text-align:left}
 .sb-open svg{font-size:19px;color:var(--i2)}
-/* A title that changes under a visible capsule leaves first and returns as the new one, so old and new text never overlap. */
-#seriesName{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:opacity .16s}
-#seriesName.swap{opacity:0;transition-duration:.09s}
-.sb-rule{flex:none;width:.5px;height:22px;background:var(--fill2)}
+#seriesName{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sb-rule{flex:none;width:.5px;height:22px;background:var(--fill2);transition:transform var(--spring-t) var(--spring) .12s}
+.sbar:not(.on) > .sb-rule{transform:scaleY(0);transition:none}
 .sb-next{flex:none;gap:3px;padding:0 10px 0 15px;font-size:15px;font-weight:600;white-space:nowrap}
-.sb-next svg,.sb-next .spin{font-size:15px}
-.sb-next .spin,.sb-next[aria-busy="true"] svg{display:none}
-.sb-next .spin{width:15px;height:15px;border-width:1.6px}
+.sb-next .glyph{font-size:15px}
+.sb-next .spin{width:13px;height:13px;border-width:1.6px}
 .sb-next[aria-busy="true"]{color:var(--i2)}
-.sb-next[aria-busy="true"] .spin{display:block}
 /* Hardware volume keys while a drawer covers the rail: a glass readout above every layer that never takes a touch, hung under the top capsules. */
 .vhud{position:fixed;left:50%;top:calc(var(--sa-t) + 64px);z-index:40;height:44px;min-width:156px;padding:0 16px 0 14px;border-radius:22px;display:flex;align-items:center;gap:11px;pointer-events:none;--ra:170deg;
   opacity:0;transform:translate3d(-50%,-8px,0) scale(.96);transform-origin:50% 0;transition:opacity .2s,transform .26s var(--ease)}
@@ -408,27 +411,55 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #commentSheet,#seriesSheet{--fs:19px}
 #commentSheet[data-size="s"]{--fs:16px}
 #commentSheet[data-size="l"]{--fs:22px}
+.reader{--rd-head:70px;--rd-top:var(--rd-head);--rd-x:20px}
 .reader .panel{top:auto;height:86vh;height:86dvh;max-height:calc(100% - var(--sa-t) - var(--sa-b) - 20px);padding:0;display:flex;flex-direction:column;overflow:hidden}
-.rd-head{flex:none;position:relative;padding:10px 6px 4px 20px}
+/* The list runs the full height of the card, under the header and out through the bottom edge: a short fade in the card's own colour at
+   both ends says there is more. Over the padding at either end of the list the fades cover nothing, so they never need switching. */
+.reader .panel::after{content:"";position:absolute;left:0;right:0;bottom:0;height:32px;z-index:1;pointer-events:none;background:linear-gradient(transparent,var(--card))}
+.rd-head{position:absolute;left:0;right:0;top:0;z-index:2;height:var(--rd-head);padding:10px 6px 4px 20px}
+.rd-head::before{content:"";position:absolute;inset:0 0 -16px;z-index:-1;pointer-events:none;background:linear-gradient(var(--card) var(--rd-head),transparent)}
 .rd-head .grip{margin:0 auto 6px}
-.rd-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--ru);opacity:0;transition:opacity .18s var(--ease)}
-.reader.scrolled .rd-head::after{opacity:1}
+/* Reading on folds the header into a lower bar and scrolling back unfolds it, driven by the scroll position itself on the compositor:
+   no scroll listener, no main-thread work. Without scroll timelines the header simply keeps its height. */
+@supports (animation-timeline:scroll()){@media (prefers-reduced-motion:no-preference){
+  .reader .panel{timeline-scope:--rd-scroll}
+  .rd-scroll{scroll-timeline:--rd-scroll block}
+  .rd-head,.rd-head .grip,.rd-title,.rd-count,.sr-title,.sr-sub{animation:headFold linear both;animation-timeline:--rd-scroll;animation-range:0 72px}
+  .rd-head .grip{animation-name:gripFold}
+  .rd-title,.sr-title{transform-origin:0 50%;animation-name:titleFold}
+  .rd-count,.sr-sub{animation-name:factsFold}
+}}
+@keyframes headFold{to{transform:translate3d(0,-16px,0)}}
+@keyframes gripFold{50%,to{opacity:0}}
+@keyframes titleFold{to{transform:translate3d(0,var(--fold-y,0),0) scale(.86)}}
+@keyframes factsFold{70%,to{opacity:0}}
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
 .rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
 .rd-count{font-size:15px;font-weight:500;color:var(--mu)}
-.rd-size{flex:none;display:flex;align-items:center;height:38px;margin-right:4px;border-radius:19px;background:var(--fillc)}
-.rd-size button{width:42px;height:38px;display:grid;place-items:center;color:var(--ink);font-weight:600;line-height:1;transition:opacity .15s}
-.rd-size button:first-child{font-size:13px;padding-top:2px}
-.rd-size button:last-child{font-size:19px}
-.rd-size button:disabled{opacity:.3;cursor:default}
-.rd-size i{width:1px;height:16px;background:var(--fill2)}
-.rd-scroll{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:0 20px 20px}
+/* Three sizes, one thumb: it rests under the small A, between the two, or under the large A. */
+.rd-size{flex:none;position:relative;display:flex;align-items:center;height:38px;margin-right:4px;border-radius:19px;background:var(--fillc)}
+.rd-size button{position:relative;width:46px;height:38px;display:grid;place-items:center;color:var(--ink);font-weight:600;line-height:1}
+#cmtSmaller{padding:2px 12px 0 0;font-size:13px}
+#cmtLarger{padding-left:12px;font-size:19px}
+.rd-size button:disabled{cursor:default}
+.rd-size i{position:absolute;left:3px;top:3px;width:28px;height:32px;border-radius:14px;background:var(--fill2);transform:translate3d(29px,0,0);transition:transform var(--spring-t) var(--spring)}
+[data-size="s"] .rd-size i{transform:none}
+[data-size="l"] .rd-size i{transform:translate3d(58px,0,0)}
+.rd-scroll{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:var(--rd-top) var(--rd-x) 20px}
 .cmt,.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 /* Rows away from the view skip style, layout and paint, so a reflow, an appended page or a scroll only works on what is visible; `auto`
    remembers each row's last real height. */
 #cmtFeed > .cmt{content-visibility:auto;contain-intrinsic-size:auto 140px}
 .cmt:last-child,.sk:last-child{border-bottom:0}
-.cmt.enter,.ep.enter{animation:rowIn .26s var(--ease) both}
+/* The first page takes over from the skeleton row by row; rows a scroll brings in only fade, so nothing sways under a moving thumb. */
+.cmt.arrive,.ep.arrive{animation:rowArrive var(--spring-t) var(--spring) calc(60ms + var(--i) * 26ms) backwards}
+@keyframes rowArrive{from{opacity:0;transform:translate3d(0,var(--rise,22px),0)}}
+.cmt.enter,.ep.enter{animation:fadeIn .24s var(--ease) backwards}
+/* New replies push the rows below: those start where they were, opaque, and slide off the replies like a curtain. The hem closes the
+   hairline seam between two moving rows, and the thread's own rule travels on the first of them until it lands. */
+.cmt.pushed{background:var(--card);box-shadow:0 1px var(--card)}
+.cmt.pushing{border-bottom-color:transparent}
+.cmt.pushing + .pushed{box-shadow:0 1px var(--card),0 -1px var(--ru)}
 .av{position:relative;flex:none;width:calc(var(--fs)*2);height:calc(var(--fs)*2);border-radius:50%;overflow:hidden;background:var(--fill2);color:var(--i2);display:grid;place-items:center;font:600 calc(var(--fs)*.82)/1 var(--font)}
 .av img,.c-img-btn img,.ep-cover img{opacity:0;transition:opacity .2s var(--ease)}
 .av img,.ep-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -466,23 +497,34 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--mu);text-align:center}
 .c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--mu)}
 .c-replies{margin-top:14px;padding-left:14px;border-left:2px solid var(--ru)}
-.c-replies.enter{animation:fadeIn .24s var(--ease) both}
 .c-replies .cmt{gap:10px;padding:4px 0 14px;border:0}
+.c-replies .cmt.enter{animation:rowIn var(--spring-t) var(--spring) calc(40ms + var(--i) * 34ms) backwards}
 .c-replies .cmt:last-child{padding-bottom:4px}
 .c-replies .av{width:calc(var(--fs)*1.5);height:calc(var(--fs)*1.5);font-size:calc(var(--fs)*.64)}
 .c-replies .c-body{font-size:calc(var(--fs)*.95)}
 .pill{position:relative;margin-top:12px;height:max(40px,calc(var(--fs)*2));padding:0 16px 0 14px;border-radius:99px;background:var(--fillc);color:var(--ink);display:inline-flex;align-items:center;gap:6px;font-size:max(13px,calc(var(--fs)*.74));font-weight:600}
-.pill svg{width:1.1em;height:1.1em}
+.pill .glyph{font-size:1.1em}
 .pill[aria-busy="true"]{color:var(--i2)}
 .spin{width:1em;height:1em;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+/* An icon and its spinner share one cell, so a label never shifts; a quick answer comes back before the spinner has shown at all. */
+.glyph{flex:none;display:grid;place-items:center}
+.glyph > *{grid-area:1/1}
+.glyph svg{transition:opacity .12s}
+.glyph .spin{display:none}
+[aria-busy="true"] > .glyph svg{opacity:0;transition-delay:.18s}
+[aria-busy="true"] > .glyph .spin{display:block;animation:spin .8s linear infinite,fadeIn .16s .2s backwards}
 .rd-foot{display:flex;justify-content:center;padding:14px 0 6px}
 .rd-more{height:44px;padding:0 20px;border-radius:22px;background:var(--fillc);color:var(--i2);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
 .rd-more.end{background:transparent;color:var(--mu);font-weight:500}
-.rd-skeleton{animation:pulse 1.4s ease-in-out infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+/* The pulse runs down the rows like a slow breath instead of blinking them all at once. */
+.rd-skeleton > *{animation:pulse 1.5s ease-in-out infinite}
+.rd-skeleton > :nth-child(2){animation-delay:.14s}
+.rd-skeleton > :nth-child(3){animation-delay:.28s}
+.rd-skeleton > :nth-child(4){animation-delay:.42s}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 /* A layer that is off screen keeps no clock running: visibility:hidden still ticks an infinite animation every frame (and restyles for it),
    so the spinners and pulses inside a closed drawer, the idle photo viewer, a hidden prompt or the closed pairing overlay hold still. */
-.sheet:not(.open) :is(.spin,.rd-skeleton,.icon-btn svg),#photoLightbox:not(.open):not(.leaving) .spin,#prompt:not(.on) .spin,#pair:not(.open) .opt{animation-play-state:paused}
+.sheet:not(.open) :is(.spin,.rd-skeleton > *,.icon-btn svg),#photoLightbox:not(.open):not(.leaving) .spin,#prompt:not(.on) .spin,#pair:not(.open) .opt{animation-play-state:paused}
 .sk .av,.sk-lines i,.ep-sk .ep-cover{background:var(--fillc)}
 .sk-lines{flex:1;display:flex;flex-direction:column;gap:11px;padding-top:4px}
 .sk-lines i{display:block;height:calc(var(--fs)*.78);border-radius:7px}
@@ -494,22 +536,26 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .rd-state .opt{max-width:300px}
 /* A face that gives way (skeleton, error card) lifts out of the flow and fades first; the next starts once it is mostly gone. */
 .rd-in{animation:fadeIn .2s var(--ease) .06s both}
-.rd-out{position:absolute;left:20px;right:20px;top:0;pointer-events:none;animation:fadeOut .1s var(--ease) both!important}
-.rd-note{position:absolute;bottom:calc(16px + var(--sa-b));z-index:2;max-width:86%;padding:10px 18px;font-size:14px}
-/* Series rows: covers keep their own colour, whose radius (the card's 20 minus its 12 of padding) stays concentric; the playing mark is two
-   fixed layers (a fill behind, a ring above) that fade in place, so a row changes state without being rebuilt. */
-.sr-copy{flex:1;min-width:0;line-height:1.25}
+.rd-out{position:absolute;left:var(--rd-x);right:var(--rd-x);top:var(--rd-top);pointer-events:none;animation:fadeOut .1s var(--ease) both!important}
+.rd-note{position:absolute;bottom:calc(16px + var(--sa-b));z-index:3;max-width:86%;padding:10px 18px;font-size:14px}
+/* Series rows: covers keep their own colour, whose radius (the card's 20 minus its 12 of padding) stays concentric. The playing mark is a
+   fill that fades in place and one ring that travels: while .ep-ring carries it from the old row to the new, the row's own ring waits. */
+.sr-copy{flex:1;min-width:0;line-height:1.25;--fold-y:9px}
 .sr-title{font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sr-sub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#serScroll{padding:4px 12px 20px}
+#seriesSheet{--rd-top:calc(var(--rd-head) + 4px);--rd-x:12px}
 #serList{display:flex;flex-direction:column;gap:4px}
-.ep{position:relative;isolation:isolate;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:20px;text-align:left;content-visibility:auto;contain-intrinsic-size:auto 104px}
-.ep::before,.ep::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .18s}
-.ep::before{z-index:-1;background:var(--fillc)}
-.ep::after{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ep{position:relative;isolation:isolate;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:20px;text-align:left;content-visibility:auto;contain-intrinsic-size:auto 80px}
+.ep::before,.ep::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0}
+.ep::before{z-index:-1;background:var(--fillc);transition:opacity .18s}
+.ep::after,.ep-ring{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .ep.busy::before,.ep.playing::before,.ep.playing::after{opacity:1}
-.ep.busy::after{opacity:.4}
-.ep-cover{position:relative;flex:none;width:120px;aspect-ratio:16/10;border-radius:8px;overflow:hidden;background:var(--fill2);display:grid;place-items:center;color:var(--mu);font:600 24px/1 var(--font)}
+.ep.busy::after{opacity:.4;transition:opacity .18s}
+.ring-moving .ep.playing::after{opacity:0;transition:opacity .18s}
+.ep-ring{position:absolute;left:var(--rd-x);right:var(--rd-x);top:0;border-radius:20px;pointer-events:none}
+/* The cover picked leans in while the Mac switches and drops back as the ring lands on it. */
+.ep.busy .ep-cover{transform:scale(1.06)}
+.ep-cover{position:relative;flex:none;transition:transform var(--spring-t) var(--spring);width:120px;aspect-ratio:16/10;border-radius:8px;overflow:hidden;background:var(--fill2);display:grid;place-items:center;color:var(--mu);font:600 24px/1 var(--font)}
 .ep-cover::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--ru);pointer-events:none}
 .ep-main{flex:1;min-width:0}
 .ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
@@ -526,10 +572,13 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;color:var(--lb-ink);touch-action:none;-webkit-user-select:none;user-select:none}
 #photoLightbox.open,#photoLightbox.leaving{visibility:visible;pointer-events:auto}
 .lb-scrim{position:absolute;inset:0;background:var(--lb-bg)}
-.lb-stage{position:absolute;top:calc(var(--sa-t) + 68px);bottom:calc(var(--sa-b) + 68px);left:calc(var(--sa-l) + 12px);right:calc(var(--sa-r) + 12px);display:flex;align-items:center;justify-content:center;pointer-events:none}
+.lb-stage{position:absolute;top:calc(var(--sa-t) + 68px);bottom:calc(var(--sa-b) + 68px);left:calc(var(--sa-l) + 12px);right:calc(var(--sa-r) + 12px);display:grid;grid-template:100% / 100%;place-items:center;pointer-events:none}
 #photoLightbox.multi .lb-stage{bottom:calc(var(--sa-b) + 84px)}
+/* The picture and, while paging, its neighbour share the stage's one cell; the two elements trade roles on a page turn. */
+.lb-stage > *{grid-area:1/1}
 .lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;pointer-events:auto;will-change:transform;clip-path:inset(0 round 8px);-webkit-touch-callout:none}
-.lb-stage.loading img{visibility:hidden}
+.lb-stage img.peer{pointer-events:none}
+.lb-stage.loading img:not(.peer){visibility:hidden}
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
 .lb-fail{font-size:15px;color:var(--lb-ink-2)}
@@ -539,18 +588,19 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .lb-close{position:absolute;top:calc(var(--sa-t) + 14px);right:calc(var(--sa-r) + 14px)}
 .lb-nav{position:absolute;left:0;right:0;bottom:calc(var(--sa-b) + 18px);display:flex;align-items:center;justify-content:center;gap:22px}
 .lb-count{min-width:52px;text-align:center;font-size:15px;font-weight:600;line-height:1;color:var(--lb-ink-2);letter-spacing:.04em}
+#lbIndex{display:inline-block}
 
 @media (prefers-reduced-motion:reduce){
   /* A soft 150ms fade stays; every movement and scale goes. */
   *,*::before,*::after{transition-property:opacity,visibility,background-color,color,box-shadow!important;transition-duration:.15s!important;transition-delay:0s!important}
   #toast,.rd-note,.vhud,#modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
-  .sbar,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
+  .sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
   .rail-cap,.rail-num,.sld.drag .sld-knob{scale:none!important}
   .rail-cap{translate:none!important}
-  .cmt.enter,.c-replies.enter,.rd-in,.ep.enter,#pairManualBox:not([hidden]){animation:fadeIn .15s ease both!important}
+  .cmt.arrive,.ep.arrive,.cmt.enter,.ep.enter,.rd-in,#pairManualBox:not([hidden]){animation:fadeIn .15s ease both!important}
   .rd-out{animation:fadeOut .15s ease both!important}
-  .rd-skeleton:not(.rd-out),.icon-btn.busy svg,.spin,#pair .opt.busy{animation:none!important}
+  .rd-skeleton > *,.icon-btn.busy svg,.spin,#pair .opt.busy{animation:none!important}
   .panel,.mr{transform:none!important;opacity:0}
   .sheet.open .panel,#moreSheet.open .mr{opacity:1}
   #nightSheet{transform:none!important;opacity:0;transition:opacity .15s,visibility 0s .15s!important}
@@ -633,7 +683,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       <i class="sheen"></i>
       <button class="sb-open" data-cmd="series-open" aria-controls="seriesSheet"><svg class="i" aria-hidden="true"><use href="#i-series"/></svg><span id="seriesName"></span></button>
       <i class="sb-rule" aria-hidden="true"></i>
-      <button id="seriesNext" class="sb-next" data-cmd="series-next" aria-busy="false">下一集<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg><i class="spin" aria-hidden="true"></i></button>
+      <button id="seriesNext" class="sb-next" data-cmd="series-next" aria-busy="false">下一集<span class="glyph" aria-hidden="true"><svg class="i"><use href="#i-arrow"/></svg><i class="spin"></i></span></button>
     </div>
     <div id="fx"></div>
   </main>
@@ -740,7 +790,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       <div class="rd-bar">
         <h3 id="cmtTitle" class="rd-title">评论<span id="cmtCount" class="rd-count"></span></h3>
         <div class="rd-size" role="group" aria-label="评论字号">
-          <button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><i aria-hidden="true"></i><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
+          <i aria-hidden="true"></i><button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
         </div>
         <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-cmd="close" aria-label="关闭评论"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -770,7 +820,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 <section id="seriesSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="serTitle">
   <div class="scrim" data-cmd="close"></div>
   <div class="panel">
-    <header class="rd-head">
+    <header class="rd-head" data-sheet-grab="down">
       <div class="grip"></div>
       <div class="rd-bar">
         <div class="sr-copy"><h3 id="serTitle" class="sr-title">合集</h3><span id="serSub" class="sr-sub"></span></div>
@@ -790,6 +840,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
         <h4 id="serStateTitle"></h4><p id="serStateText"></p>
         <button class="opt primary" data-cmd="series-retry">重试</button>
       </div>
+      <i id="serRing" class="ep-ring" aria-hidden="true" hidden></i>
       <div id="serList" aria-labelledby="serTitle" aria-busy="false"></div>
       <div id="serFoot" class="rd-foot" hidden><button id="serMore" class="rd-more" data-cmd="series-more"></button></div>
     </div>
@@ -801,13 +852,13 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 <section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
   <div id="lbScrim" class="lb-scrim"></div>
   <div id="lbStage" class="lb-stage">
-    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false"><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false"><img id="lbPeer" class="peer" alt="" referrerpolicy="no-referrer" draggable="false" hidden><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
   </div>
   <div id="lbChrome" class="lb-chrome">
     <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     <div id="lbNav" class="lb-nav" hidden>
       <button id="lbPrev" class="lb-btn" type="button" data-cmd="photo-prev" aria-label="上一张"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
-      <span id="lbCount" class="lb-count" aria-live="polite"></span>
+      <span class="lb-count" aria-live="polite"><span id="lbIndex"></span> / <span id="lbTotal"></span></span>
       <button id="lbNext" class="lb-btn" type="button" data-cmd="photo-next" aria-label="下一张"><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></button>
     </div>
   </div>
@@ -2000,47 +2051,90 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   // One picture element does everything: it flies between its thumbnail and the stage (transform + clip-path only), follows a finger
   // to dismiss, pinches, pans and pages. `view` is always the frame it rests on; a gesture or a flight in progress is adopted from the
   // screen (lbGrab), so any new touch takes over from where the picture is right now.
-  const lightbox = { open: false, phase: 'closed', token: 0, images: [], index: 0, commentId: '', url: '', fit: null, returnFocus: null, pendingBack: false, turning: false };
+  const lightbox = { open: false, phase: 'closed', token: 0, images: [], index: 0, commentId: '', url: '', fit: null, returnFocus: null, pendingBack: false, side: 0, depth: null }; // side: where the neighbour on stage sits, 0 without one
   // From the tap on a thumbnail until the picture is home again the viewer owns the frame budget: the reader's background paging waits.
   const photoShowing = () => lightbox.phase !== 'closed';
   const view = { scale: 1, x: 0, y: 0 }, lbTouches = new Map();
   let lbGesture = null, lbLastTap = null;
   // The picture fills the stage but stops at 3× its pixels, so a sticker never turns to mush; zoom is relative to that fit, and a
   // release below restZoom settles back to it.
-  const LB = { maxUpscale: 3, clip: 'inset(0px round 8px)', flyMs: 260, fadeMs: 200, ease: 'cubic-bezier(0.22, 1, 0.36, 1)', maxZoom: 4,
-    tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4, rubber: 0.33, restZoom: 1.12 };
+  const LB = { maxUpscale: 3, clip: 'inset(0px round 8px)', fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
+    pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3 };
+  // The stylesheet's --spring as an oscillator (its damping ratio and frequency), because a release has to hand it the finger's own
+  // speed and a CSS curve always starts from rest. A thrown, zoomed picture glides on a softer one; the way home is tighter, so the
+  // list is back under the finger sooner.
+  const LB_SPRING = { damping: 0.78, omega: 18.2, ms: SPRING.ms }, LB_GLIDE = { damping: 0.86, omega: 10.5, ms: 720 }, LB_HOME = { damping: 0.9, omega: 24, ms: 300 };
+  const LB_STILL = { x: 0, y: 0, scale: 0 };
   const loadedImages = new Set(), failedImages = new Set();
 
   const lbTransform = (scale, x, y) => `translate3d(${x}px,${y}px,0) scale(${scale})`;
-  const lbAnimations = () => [els.lbImg, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations());
+  const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations());
   const lbOpacity = (node) => Number(getComputedStyle(node).opacity);
   // The frame on screen right now, running animations included.
-  function lbLook() {
-    const style = getComputedStyle(els.lbImg), m = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+  function lbLook(img = els.lbImg) {
+    const style = getComputedStyle(img), m = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
     return { scale: m.a, x: m.e, y: m.f, clip: style.clipPath === 'none' ? LB.clip : style.clipPath, opacity: Number(style.opacity) };
   }
+  const lbWrite = (img, frame) => Object.assign(img.style, { transform: lbTransform(frame.scale, frame.x, frame.y), clipPath: frame.clip, opacity: frame.opacity });
   function lbCommit(frame) {
-    Object.assign(els.lbImg.style, { transform: lbTransform(frame.scale, frame.x, frame.y), clipPath: frame.clip, opacity: frame.opacity });
+    lbWrite(els.lbImg, frame);
     Object.assign(view, { scale: frame.scale, x: frame.x, y: frame.y });
   }
   // Adopts whatever is on screen as the resting frame, so a touch can continue it.
   function lbGrab() {
-    const look = lbLook(), scrim = lbOpacity(els.lbScrim), chrome = lbOpacity(els.lbChrome);
+    const look = lbLook(), beside = lbLook(els.lbPeer), scrim = lbOpacity(els.lbScrim), chrome = lbOpacity(els.lbChrome), depth = lbDepthNow();
     lbAnimations().forEach((a) => a.cancel());
     lbCommit(look);
+    lbWrite(els.lbPeer, beside);
+    lbHoldDepth(depth);
     els.lbScrim.style.opacity = scrim;
     els.lbChrome.style.opacity = chrome;
   }
-  // Flies the picture from the frame on screen (or `from`, when the caller just set it) to `to`; resolves false if something else
-  // took over first. Reduced motion keeps the end frame and only cross-fades.
-  function lbFly(to, { duration = LB.flyMs, easing = LB.ease, from = lbLook() } = {}) {
-    els.lbImg.getAnimations().forEach((a) => a.cancel());
-    const frame = { scale: 1, x: 0, y: 0, clip: LB.clip, opacity: 1, ...to }, reduced = reduceMotion.matches;
-    const end = { transform: lbTransform(frame.scale, frame.x, frame.y), clipPath: frame.clip, opacity: frame.opacity };
-    const start = reduced ? { ...end, opacity: from.opacity } : { transform: lbTransform(from.scale, from.x, from.y), clipPath: from.clip, opacity: from.opacity };
-    const animation = els.lbImg.animate([start, end], { duration: reduced ? 150 : duration, easing: reduced ? 'ease-out' : easing, fill: 'both' });
-    return animation.finished.then(() => { lbCommit(frame); animation.cancel(); return true; }, () => false);
+  // Where a spring released at `from` with `speed` (per ms) stands after `t` seconds on its way to `to`.
+  function springAt({ damping, omega }, from, to, speed, t) {
+    const offset = from - to, decay = damping * omega, ringing = omega * Math.sqrt(1 - damping * damping);
+    return to + Math.exp(-decay * t) * (offset * Math.cos(ringing * t) + ((speed * 1000 + decay * offset) / ringing) * Math.sin(ringing * t));
   }
+  // One spring per channel, sampled once per frame and handed to the compositor, so a landing never waits for script.
+  function springFrames(spring, from, to, velocity) {
+    const count = Math.round(spring.ms / 16);
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const at = (key) => (i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000)));
+      return lbTransform(at('scale'), at('x'), at('y'));
+    });
+  }
+  // Moves a picture element from the frame on screen (or `from`, when the caller just set it) to `to`; resolves false if something
+  // else took over first. Reduced motion keeps the end frame and only cross-fades.
+  function flyPicture(img, to, { velocity = LB_STILL, spring = LB_SPRING, from = lbLook(img) } = {}) {
+    img.getAnimations().forEach((a) => a.cancel());
+    const frame = { scale: 1, x: 0, y: 0, clip: LB.clip, opacity: 1, ...to }, reduced = reduceMotion.matches;
+    lbWrite(img, frame);
+    const tracks = reduced ? [] : [img.animate({ transform: springFrames(spring, from, frame, velocity) }, { duration: spring.ms })];
+    if (!reduced && from.clip !== frame.clip) tracks.push(img.animate({ clipPath: [from.clip, frame.clip] }, { duration: spring.ms, easing: SPRING.ease }));
+    if (from.opacity !== frame.opacity) tracks.push(img.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
+    return Promise.all(tracks.map((track) => track.finished)).then(() => true, () => false);
+  }
+  function lbFly(to, options) {
+    const flight = flyPicture(els.lbImg, to, options);
+    Object.assign(view, { scale: to.scale ?? 1, x: to.x ?? 0, y: to.y ?? 0 });
+    return flight;
+  }
+
+  // The reader steps back while a picture is up and comes forward as it leaves. `scale` is a property of its own, so the sheet's
+  // transform (opening, closing, following a finger) is never touched.
+  const readerPanel = els.commentSheet.querySelector('.panel');
+  const lbDepthNow = () => parseFloat(getComputedStyle(readerPanel).scale) || 1;
+  function lbHoldDepth(scale) {
+    lightbox.depth?.cancel();
+    lightbox.depth = null;
+    readerPanel.style.scale = scale === 1 ? '' : scale;
+  }
+  function lbMoveDepth(scale, from = lbDepthNow()) {
+    lbHoldDepth(scale);
+    if (from !== scale) lightbox.depth = readerPanel.animate({ scale: [from, scale] }, { duration: SPRING.ms, easing: SPRING.ease });
+  }
+  const lbRecede = () => { if (!reduceMotion.matches) lbMoveDepth(LB.recede); };
+
   function lbFade(scrim, chrome, { duration = LB.fadeMs, chromeDuration = duration, chromeDelay = 0, from = null } = {}) {
     const reduced = reduceMotion.matches;
     const tracks = [[els.lbScrim, scrim, duration, 0, from?.scrim], [els.lbChrome, chrome, chromeDuration, chromeDelay, from?.chrome]];
@@ -2051,17 +2145,32 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       animation.finished.then(() => { node.style.opacity = to; animation.cancel(); }, () => {});
     }
   }
-  const lbPaint = () => { els.lbImg.style.transform = lbTransform(view.scale, view.x, view.y); };
-  // While a drag pulls the picture away the stage lets go of its backdrop and controls.
+  // Fingers only write numbers; one paint per frame puts them on screen, however many touch events the frame carried.
+  let lbFrame = 0, lbPull = null;
+  const lbPaint = () => { lbFrame ||= requestAnimationFrame(lbDraw); };
+  function lbDraw() {
+    cancelAnimationFrame(lbFrame);
+    lbFrame = 0;
+    els.lbImg.style.transform = lbTransform(view.scale, view.x, view.y);
+    if (lightbox.side) { const beside = pageFrame(view.x + lightbox.side * lbPageSpan()); els.lbPeer.style.transform = lbTransform(beside.scale, beside.x, 0); }
+    if (lbPull) lbDim(lbPull.progress, lbPull.ceiling);
+  }
+  // While a drag pulls the picture away the stage lets go of its backdrop and controls, and the reader behind comes forward.
   function lbDim(progress, ceiling) {
     els.lbScrim.style.opacity = Math.min(ceiling.scrim, 1 - 0.9 * progress);
     els.lbChrome.style.opacity = Math.min(ceiling.chrome, clamp(1 - progress * 4, 0, 1));
+    lbHoldDepth(Math.max(ceiling.depth, LB.recede + (1 - LB.recede) * progress));
   }
-  const lbCenter = () => { const box = els.lbStage.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
+  // Read once when a gesture starts: nothing on the stage changes size while a finger is down.
+  function lbMeasure() {
+    const box = els.lbStage.getBoundingClientRect();
+    return { centre: { x: box.left + box.width / 2, y: box.top + box.height / 2 }, width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight,
+      screenWidth: els.photoLightbox.clientWidth, screenHeight: els.photoLightbox.clientHeight };
+  }
   // How far a zoomed picture may sit from its resting centre while still covering the screen; a smaller one stays centred.
-  function lbLimits(scale) {
-    const centre = lbCenter(), axis = (size, middle, screen) => (size <= screen ? [0, 0] : [screen - middle - size / 2, size / 2 - middle]);
-    return { x: axis(els.lbImg.offsetWidth * scale, centre.x, els.photoLightbox.clientWidth), y: axis(els.lbImg.offsetHeight * scale, centre.y, els.photoLightbox.clientHeight) };
+  function lbLimits(scale, { centre, width, height, screenWidth, screenHeight }) {
+    const axis = (size, middle, screen) => (size <= screen ? [0, 0] : [screen - middle - size / 2, size / 2 - middle]);
+    return { x: axis(width * scale, centre.x, screenWidth), y: axis(height * scale, centre.y, screenHeight) };
   }
   const lbClampAxis = ([low, high], value) => clamp(value, low, high);
   const lbRubberAxis = ([low, high], value) => (value < low ? low + (value - low) * LB.rubber : value > high ? high + (value - high) * LB.rubber : value);
@@ -2075,8 +2184,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   // Where a thumbnail sits on screen: layout size and centre, because a thumbnail just pressed is still scaled by its press feedback.
   function thumbBox(btn) {
     if (!btn?.isConnected) return null;
-    const box = btn.getBoundingClientRect(), list = els.cmtScroll.getBoundingClientRect();
-    return { cx: box.left + box.width / 2, cy: box.top + box.height / 2, height: box.height, visible: Math.min(box.bottom, list.bottom) - Math.max(box.top, list.top),
+    const box = btn.getBoundingClientRect(), list = els.cmtScroll.getBoundingClientRect(), top = headerEdge(COMMENT_VIEW);
+    return { cx: box.left + box.width / 2, cy: box.top + box.height / 2, height: box.height, visible: Math.min(box.bottom, list.bottom) - Math.max(box.top, top),
       width: btn.offsetWidth, layoutHeight: btn.offsetHeight, radius: parseFloat(getComputedStyle(btn).borderTopLeftRadius) || 12 };
   }
   // The stage picture (`picture` px, resting on `centre`) as a frame that exactly covers that thumbnail (object-fit: cover), or null
@@ -2087,7 +2196,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const insetX = Math.max(0, (picture.width - thumb.width / scale) / 2), insetY = Math.max(0, (picture.height - thumb.layoutHeight / scale) / 2);
     return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, clip: `inset(${insetY}px ${insetX}px ${insetY}px ${insetX}px round ${thumb.radius / scale}px)` };
   }
-  const lbThumbFrame = (btn) => coverFrame(thumbBox(btn), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbCenter());
+  const lbThumbFrame = (btn) => coverFrame(thumbBox(btn), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
 
   // Loads the current picture onto the stage; resolves true once it is decoded and fitted, false when it failed.
   function renderPhoto() {
@@ -2096,7 +2205,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     lightbox.fit = null;
     els.photoLightbox.classList.toggle('multi', images.length > 1);
     els.lbNav.hidden = images.length < 2;
-    els.lbCount.textContent = `${index + 1} / ${images.length}`;
+    paintText(els.lbIndex, String(index + 1), lightbox.phase !== 'opening');
+    setText(els.lbTotal, String(images.length));
     els.lbPrev.disabled = index === 0;
     els.lbNext.disabled = index === images.length - 1;
     els.lbFail.hidden = !failed;
@@ -2110,7 +2220,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       img.onload = () => {
         if (lightbox.url !== url) return resolve(false);
         loadedImages.add(url);
-        lightbox.fit = fitPhoto();
+        lightbox.fit = fitPhoto(img);
         els.lbStage.classList.remove('loading');
         resolve(true);
       };
@@ -2119,16 +2229,16 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
         failedImages.add(url);
         resolve(renderPhoto());
       };
-      img.src = url;
-      // A photo already shown in the list comes straight from the memory cache, so it is ready in this same frame.
+      if (img.getAttribute('src') !== url) img.src = url;
+      // A photo already shown in the list, or beside the last one, comes straight from memory, so it is ready in this same frame.
       const ready = img.complete && img.naturalWidth > 0;
-      if (ready) { lightbox.fit = fitPhoto(); resolve(true); }
+      if (ready) { lightbox.fit = fitPhoto(img); resolve(true); }
       els.lbStage.classList.toggle('loading', !ready);
     });
   }
-  // Sizes the picture to the stage and returns that size with the stage centre, measured in the same read, so callers need no other.
-  function fitPhoto() {
-    const img = els.lbImg, { naturalWidth: width, naturalHeight: height } = img, stage = els.lbStage.getBoundingClientRect();
+  // Sizes a picture to the stage and returns that size with the stage centre, measured in the same read, so callers need no other.
+  function fitPhoto(img) {
+    const { naturalWidth: width, naturalHeight: height } = img, stage = els.lbStage.getBoundingClientRect();
     if (!width || !height || !stage.width || !stage.height) return null;
     const scale = Math.min(stage.width / width, stage.height / height, LB.maxUpscale);
     const fit = { width: Math.round(width * scale), height: Math.round(height * scale), centre: { x: stage.left + stage.width / 2, y: stage.top + stage.height / 2 } };
@@ -2136,7 +2246,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     return fit;
   }
   // Rotation and the multi-photo nav both resize the stage.
-  new ResizeObserver(() => { if (lightbox.open) lightbox.fit = fitPhoto(); }).observe(els.lbStage);
+  new ResizeObserver(() => { if (lightbox.open) { lightbox.fit = fitPhoto(els.lbImg); fitPhoto(els.lbPeer); } }).observe(els.lbStage);
   const pushPhotoHistory = () => { if (!nativeBridge() && history.state?.sheet && !history.state.photo) history.pushState({ sheet: true, photo: true }, ''); };
 
   function openPhoto(btn) {
@@ -2148,7 +2258,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     // Reads first, while the tap left layout clean; then the picture is written and fitted (the one layout the opening costs), and
     // every frame below starts from values already known instead of reading computed styles back.
     const thumb = reduceMotion.matches ? null : thumbBox(btn);
-    Object.assign(lightbox, { open: true, phase: 'opening', turning: false, images: item.images, commentId: item.id, returnFocus: btn, pendingBack: false,
+    Object.assign(lightbox, { open: true, phase: 'opening', side: 0, images: item.images, commentId: item.id, returnFocus: btn, pendingBack: false,
       index: clamp(Number(btn.dataset.index) || 0, 0, item.images.length - 1) });
     renderPhoto();
     const ready = lightbox.fit && !els.lbStage.classList.contains('loading') && !failedImages.has(lightbox.url);
@@ -2160,12 +2270,18 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     els.photoLightbox.setAttribute('aria-hidden', 'false');
     els.lbClose.focus({ preventScroll: true });
     lbFade(1, 1, { chromeDelay: 90, from: { scrim: 0, chrome: 0 } });
+    lbRecede();
     lbFly({}, { from: start }).then((landed) => { if (landed && token === lightbox.token) lightbox.phase = 'open'; });
     haptic('tick');
   }
   function teardownPhoto() {
+    cancelAnimationFrame(lbFrame);
+    lbFrame = 0;
+    lbPull = null;
     lbAnimations().forEach((a) => a.cancel());
-    Object.assign(els.lbImg.style, { transform: '', clipPath: '', opacity: '' });
+    for (const img of [els.lbImg, els.lbPeer]) Object.assign(img.style, { transform: '', clipPath: '', opacity: '' });
+    els.lbPeer.hidden = true;
+    lbHoldDepth(1);
     els.lbScrim.style.opacity = els.lbChrome.style.opacity = '';
     els.photoLightbox.classList.remove('open', 'leaving');
     liftThumb(null);
@@ -2173,7 +2289,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     lbTouches.clear();
     lbGesture = lbLastTap = null;
     const back = lightbox.returnFocus;
-    Object.assign(lightbox, { phase: 'closed', turning: false, url: '', returnFocus: null });
+    Object.assign(lightbox, { phase: 'closed', side: 0, url: '', returnFocus: null });
     if (back?.isConnected) back.focus({ preventScroll: true });
   }
   // Silent teardown shared by the sheet's own close paths; closePhoto adds the flight home and the history bookkeeping.
@@ -2183,29 +2299,33 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     els.photoLightbox.setAttribute('aria-hidden', 'true');
     teardownPhoto();
   }
-  function closePhoto(fromHistory) {
+  function closePhoto(fromHistory, velocity) {
     if (!lightbox.open) return false;
     lightbox.open = false;
     lightbox.pendingBack = !fromHistory && !nativeBridge();
     els.photoLightbox.setAttribute('aria-hidden', 'true');
     haptic('tick');
-    returnPhoto();
+    returnPhoto(velocity);
     return true;
   }
-  // The picture flies back to its thumbnail while the backdrop lets go; if that thumbnail has scrolled away it just fades. The thumbnail
-  // takes over at the last frame and the picture dissolves over it, so the pixels never jump.
-  function returnPhoto() {
-    const token = ++lightbox.token, thumb = thumbButton(), target = reduceMotion.matches ? null : lbThumbFrame(thumb);
+  // The picture flies back to its thumbnail, still carrying the speed it was thrown with, while the backdrop lets go; if that thumbnail
+  // has scrolled away it just fades. The thumbnail takes over at the last frame and the picture dissolves over it, so nothing jumps.
+  function returnPhoto(velocity) {
+    const token = ++lightbox.token, thumb = thumbButton(), depth = lbDepthNow();
+    lbHoldDepth(1); // the thumbnail is measured where it will be once the reader has come forward
+    const target = reduceMotion.matches ? null : lbThumbFrame(thumb);
     lightbox.phase = 'closing';
     els.photoLightbox.classList.replace('open', 'leaving');
     liftThumb(target ? thumb : null);
     lbFade(0, 0, { chromeDuration: 120 });
-    const landing = target || { scale: reduceMotion.matches ? view.scale : view.scale * 0.92, x: view.x, y: view.y, clip: lbLook().clip, opacity: 0 };
-    lbFly(landing).then(async (landed) => {
+    lbMoveDepth(1, depth);
+    lbDropPeer();
+    const look = lbLook(), landing = target || { scale: reduceMotion.matches ? look.scale : look.scale * 0.92, x: look.x, y: look.y, clip: look.clip, opacity: 0 };
+    lbFly(landing, { velocity, spring: LB_HOME, from: look }).then(async (landed) => {
       if (!landed || token !== lightbox.token) return;
       if (target) {
         liftThumb(null);
-        await lbFly({ ...target, opacity: 0 }, { duration: 110, easing: 'linear' });
+        await els.lbImg.animate({ opacity: [1, 0] }, { duration: 110, fill: 'forwards' }).finished.catch(() => {});
         if (token !== lightbox.token) return;
       }
       const goBack = lightbox.pendingBack && history.state?.photo;
@@ -2223,120 +2343,161 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     pushPhotoHistory();
     liftThumb(thumbButton());
   }
-  // The old picture leaves in the first stretch and the new one only arrives once it is gone.
-  async function stepPhoto(direction) {
+  // Pages sit side by side one screen and a gap apart; a page shrinks as it leaves the middle, which gives the strip its depth.
+  const lbPageSpan = () => innerWidth + LB.pageGap;
+  const pageFrame = (offset) => ({ scale: 1 - LB.pageShrink * Math.min(1, Math.abs(offset) / innerWidth), x: offset, y: 0, clip: LB.clip, opacity: 1 });
+  // Puts the neighbour on that side (1 next, -1 previous) next to the current picture; `side` stays 0 when there is none to show.
+  function lbSeatPeer(side) {
+    const image = lightbox.images[lightbox.index + side], img = els.lbPeer, usable = image && !failedImages.has(image.url);
+    lightbox.side = usable ? side : 0;
+    img.hidden = !usable;
+    if (!usable) return;
+    img.getAnimations().forEach((a) => a.cancel());
+    img.onload = () => fitPhoto(img);
+    if (img.getAttribute('src') !== image.url) { img.style.width = img.style.height = ''; img.src = image.url; }
+    fitPhoto(img);
+    lbWrite(img, pageFrame(view.x + side * lbPageSpan()));
+  }
+  // The neighbour goes back to its place off the edge, in step with the picture beside it.
+  function lbDropPeer(velocity) {
+    if (!lightbox.side) return;
+    const side = lightbox.side, img = els.lbPeer;
+    lightbox.side = 0;
+    flyPicture(img, pageFrame(side * lbPageSpan()), { velocity }).then((gone) => { if (gone && img === els.lbPeer && !lightbox.side) img.hidden = true; });
+  }
+  // A page turn is settled the moment it is asked for: the neighbour becomes the current picture at once and both glide on from where
+  // they are at the finger's speed, so the next touch or turn takes over in mid-flight instead of waiting.
+  function stepPhoto(direction, velocity = LB_STILL) {
     const next = clamp(lightbox.index + direction, 0, lightbox.images.length - 1);
-    if (!lightbox.open || lightbox.turning || next === lightbox.index) return;
-    const token = ++lightbox.token, exit = direction > 0 ? -1 : 1, width = els.photoLightbox.clientWidth;
-    lightbox.turning = true;
+    if (!lightbox.open || next === lightbox.index) return;
+    lbGrab();
+    lbSeatPeer(direction);
+    const leaving = lbLook(), beside = pageFrame(view.x + direction * lbPageSpan());
+    [els.lbImg, els.lbPeer] = [els.lbPeer, els.lbImg];
+    els.lbImg.classList.remove('peer');
+    els.lbPeer.classList.add('peer');
+    els.lbPeer.alt = '';
+    Object.assign(lightbox, { index: next, side: -direction, phase: 'open', token: lightbox.token + 1 });
     haptic('detent');
-    try {
-      await lbFly({ x: exit * width * 0.5, opacity: 0 }, { duration: 130, easing: EASE_OUT_FAST });
-      if (token !== lightbox.token) return;
-      lightbox.index = next;
-      liftThumb(thumbButton());
-      lbCommit({ scale: 1, x: -exit * width * 0.18, y: 0, clip: LB.clip, opacity: 0 });
-      await renderPhoto();
-      if (token !== lightbox.token) return;
-      await lbFly({}, { duration: 220 });
-    } finally {
-      if (token === lightbox.token) lightbox.turning = false;
+    liftThumb(thumbButton());
+    lbCommit(beside);
+    renderPhoto();
+    if (reduceMotion.matches) {
+      els.lbPeer.hidden = true;
+      lightbox.side = 0;
+      lbFly({}, { from: { ...beside, opacity: 0 } });
+      return;
     }
+    lbWrite(els.lbPeer, leaving);
+    lbFly({}, { velocity, from: beside });
+    lbDropPeer(velocity);
   }
 
-  const lbVelocity = (samples) => {
-    const last = samples[samples.length - 1], first = samples.find((sample) => last.t - sample.t <= 90) || last, span = last.t - first.t;
-    return span > 0 ? { x: (last.x - first.x) / span, y: (last.y - first.y) / span } : { x: 0, y: 0 };
-  };
-  // Rest, or the nearest place the picture may sit; a flick carries the finger's speed into the glide (the easing starts at about
-  // 4.5× its average speed).
-  function lbSettle({ vx = 0, vy = 0, duration = LB.flyMs } = {}) {
-    const resting = view.scale < LB.restZoom, scale = resting ? 1 : clamp(view.scale, 1, LB.maxZoom), limits = lbLimits(scale), glide = duration / 4.5;
-    const x = resting ? 0 : lbClampAxis(limits.x, view.x + vx * glide), y = resting ? 0 : lbClampAxis(limits.y, view.y + vy * glide), look = lbLook();
+  // The picture's own speed over the last moments of the gesture, in every channel a spring can carry on.
+  function lbVelocity(trail) {
+    const last = trail[trail.length - 1], first = trail.find((sample) => last.t - sample.t <= 90) || last, span = last.t - first.t;
+    const speed = (key, limit) => (span > 0 ? clamp((last[key] - first[key]) / span, -limit, limit) : 0);
+    return { x: speed('x', LB.topSpeed), y: speed('y', LB.topSpeed), scale: speed('scale', 0.012) };
+  }
+  function lbTrack(gesture) {
+    gesture.trail.push({ t: performance.now(), ...view });
+    if (gesture.trail.length > 8) gesture.trail.shift();
+    lbPaint();
+  }
+  // Rest, or the nearest place the picture may sit. A thrown picture aims where the throw would carry it; past an edge the spring keeps
+  // the finger's speed, runs a little over and comes back.
+  function lbSettle(velocity = LB_STILL) {
+    const resting = view.scale < LB.restZoom, scale = resting ? 1 : clamp(view.scale, 1, LB.maxZoom), limits = lbLimits(scale, lbMeasure());
+    const spring = resting || scale !== view.scale ? LB_SPRING : LB_GLIDE, carry = (2 * spring.damping / spring.omega) * 1000;
+    const x = resting ? 0 : lbClampAxis(limits.x, view.x + velocity.x * carry), y = resting ? 0 : lbClampAxis(limits.y, view.y + velocity.y * carry), look = lbLook();
+    lbDropPeer(velocity);
     if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.clip === LB.clip) {
       lbCommit({ scale, x, y, clip: LB.clip, opacity: 1 });
-      return Promise.resolve(true);
+      return;
     }
-    return lbFly({ scale, x, y }, { duration });
+    lbFly({ scale, x, y }, { velocity, spring, from: look });
   }
-  function lbRestoreBackdrop() { if (lbOpacity(els.lbScrim) < 1 || lbOpacity(els.lbChrome) < 1) lbFade(1, 1, { duration: 160 }); }
+  function lbRestoreBackdrop() { if (lbOpacity(els.lbScrim) < 1 || lbOpacity(els.lbChrome) < 1) { lbFade(1, 1, { duration: 160 }); lbRecede(); } }
   function lbZoomAt(px, py) {
-    const centre = lbCenter(), scale = view.scale > 1.2 ? 1 : LB.tapZoom, limits = lbLimits(scale);
+    const stage = lbMeasure(), { centre } = stage, scale = view.scale > 1.2 ? 1 : LB.tapZoom, limits = lbLimits(scale, stage);
     const localX = (px - centre.x - view.x) / view.scale, localY = (py - centre.y - view.y) / view.scale;
     haptic('tick');
-    return lbFly({ scale, x: scale === 1 ? 0 : lbClampAxis(limits.x, px - centre.x - scale * localX), y: scale === 1 ? 0 : lbClampAxis(limits.y, py - centre.y - scale * localY) });
+    lbFly({ scale, x: scale === 1 ? 0 : lbClampAxis(limits.x, px - centre.x - scale * localX), y: scale === 1 ? 0 : lbClampAxis(limits.y, py - centre.y - scale * localY) });
   }
-  const lbDimNow = () => ({ scrim: lbOpacity(els.lbScrim), chrome: lbOpacity(els.lbChrome) });
+  const lbDimNow = () => ({ scrim: lbOpacity(els.lbScrim), chrome: lbOpacity(els.lbChrome), depth: lbDepthNow() });
   function lbBeginPinch() {
-    const [a, b] = [...lbTouches.values()], centre = lbCenter(), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    lbGesture = { kind: 'pinch', dim: lbGesture ? lbGesture.dim : lbDimNow(), span: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: view.scale,
+    const [a, b] = [...lbTouches.values()], stage = lbMeasure(), { centre } = stage, mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    lbDropPeer();
+    lbGesture = { kind: 'pinch', stage, trail: [], dim: lbGesture ? lbGesture.dim : lbDimNow(), span: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: view.scale,
       local: { x: (mid.x - centre.x - view.x) / view.scale, y: (mid.y - centre.y - view.y) / view.scale } };
   }
   function lbMovePinch() {
-    const [a, b] = [...lbTouches.values()], centre = lbCenter(), scale = lbRubberScale(lbGesture.scale * Math.hypot(a.x - b.x, a.y - b.y) / lbGesture.span);
-    const limits = lbLimits(scale);
+    const [a, b] = [...lbTouches.values()], { stage } = lbGesture, { centre } = stage, scale = lbRubberScale(lbGesture.scale * Math.hypot(a.x - b.x, a.y - b.y) / lbGesture.span);
+    const limits = lbLimits(scale, stage);
     view.scale = scale;
     view.x = lbRubberAxis(limits.x, (a.x + b.x) / 2 - centre.x - scale * lbGesture.local.x);
     view.y = lbRubberAxis(limits.y, (a.y + b.y) / 2 - centre.y - scale * lbGesture.local.y);
-    lbPaint();
+    lbTrack(lbGesture);
   }
   // The first few pixels only decide what the touch is (touch slop); the picture starts moving from there, so it never jumps.
   function lbMoveSingle(x, y) {
     const g = lbGesture;
-    g.samples.push({ t: performance.now(), x, y });
-    if (g.samples.length > 8) g.samples.shift();
     let dx = x - g.x, dy = y - g.y;
     if (g.kind === 'pending') {
       if (Math.hypot(dx, dy) < TAP_SLOP) return;
       g.kind = view.scale > 1.01 ? 'pan' : lightbox.images.length > 1 && Math.abs(dx) > Math.abs(dy) * 1.2 ? 'page' : 'dismiss';
-      Object.assign(g, { base: { x: view.x, y: view.y }, x, y });
+      if (g.kind !== 'page') lbDropPeer();
+      Object.assign(g, { base: { ...view }, x, y });
       dx = dy = 0;
     }
     if (g.kind === 'dismiss') {
       const distance = Math.hypot(dx, dy), progress = clamp(distance / (innerHeight * 0.4), 0, 1);
-      Object.assign(view, { x: dx, y: dy, scale: 1 - 0.22 * progress });
-      lbDim(progress, g.dim);
+      Object.assign(view, { x: g.base.x + dx, y: g.base.y + dy, scale: g.base.scale * (1 - 0.22 * progress) });
+      lbPull = { progress, ceiling: g.dim };
       // Crossing the point of no return is a small detent; backing off re-arms it (hysteresis).
       if (!g.armed && distance > LB.dismissPx) { g.armed = true; haptic('detent'); } else if (g.armed && distance < LB.dismissPx * 0.8) g.armed = false;
     } else if (g.kind === 'page') {
-      const atEdge = (lightbox.index === 0 && dx > 0) || (lightbox.index === lightbox.images.length - 1 && dx < 0);
-      Object.assign(view, { x: atEdge ? dx * LB.rubber : dx, y: 0 });
+      const offset = g.base.x + dx, side = offset > 0 ? -1 : 1, beyond = !lightbox.images[lightbox.index + side];
+      Object.assign(view, pageFrame(beyond ? offset * LB.rubber : offset));
+      if (lightbox.side !== side) lbSeatPeer(side);
     } else {
-      const limits = lbLimits(view.scale);
+      const limits = lbLimits(view.scale, g.stage);
       Object.assign(view, { x: lbRubberAxis(limits.x, g.base.x + dx), y: lbRubberAxis(limits.y, g.base.y + dy) });
     }
-    lbPaint();
+    lbTrack(g);
   }
   function lbFinish(g, x, y) {
-    const v = lbVelocity(g.samples);
     if (g.kind === 'pending') {
       if (!g.onPicture) { closePhoto(false); return; }
       const now = performance.now(), doubled = lbLastTap && now - lbLastTap.t < 300 && Math.hypot(x - lbLastTap.x, y - lbLastTap.y) < 40;
       lbLastTap = doubled ? null : { t: now, x, y };
       if (doubled) lbZoomAt(x, y); else lbSettle();
-    } else if (g.kind === 'dismiss') {
+      lbRestoreBackdrop();
+      return;
+    }
+    const v = lbVelocity(g.trail);
+    if (g.kind === 'dismiss') {
       // Speed along the way out; negative means the finger was already coming back, which cancels the dismissal.
       const distance = Math.hypot(view.x, view.y), outward = distance > 0 ? (v.x * view.x + v.y * view.y) / distance : 0;
-      if ((distance > LB.dismissPx && outward > -0.15) || outward > LB.dismissSpeed) { closePhoto(false); return; }
-      lbSettle();
+      if ((distance > LB.dismissPx && outward > -0.15) || outward > LB.dismissSpeed) { closePhoto(false, v); return; }
     } else if (g.kind === 'page') {
       const reversed = Math.abs(v.x) > 0.12 && Math.sign(v.x) !== Math.sign(view.x), direction = view.x < 0 ? 1 : -1;
-      const commit = !reversed && (Math.abs(v.x) > LB.pageSpeed || Math.abs(view.x) > els.photoLightbox.clientWidth * 0.2);
-      if (commit && lightbox.index + direction >= 0 && lightbox.index + direction < lightbox.images.length) { lbRestoreBackdrop(); stepPhoto(direction); return; }
-      lbSettle();
-    } else lbSettle({ vx: v.x, vy: v.y, duration: 420 });
+      const commit = !reversed && (Math.abs(v.x) > LB.pageSpeed || Math.abs(view.x) > innerWidth * 0.2);
+      if (commit && lightbox.images[lightbox.index + direction]) { lbRestoreBackdrop(); stepPhoto(direction, v); return; }
+    }
+    lbSettle(v);
     lbRestoreBackdrop();
   }
 
   els.photoLightbox.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button') || lightbox.turning || (!lightbox.open && lightbox.phase !== 'closing')) return;
+    if (e.target.closest('button') || (!lightbox.open && lightbox.phase !== 'closing')) return;
     if (!lbTouches.size) {
       lbGrab();
       if (lightbox.phase === 'closing') reclaimPhoto(); else lightbox.phase = 'open';
     }
     lbTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lbTouches.size === 1) {
-      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, samples: [{ t: performance.now(), x: e.clientX, y: e.clientY }], dim: lbDimNow() };
+      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, stage: lbMeasure(), trail: [], dim: lbDimNow() };
     } else if (lbTouches.size === 2) lbBeginPinch();
   });
   els.photoLightbox.addEventListener('pointermove', (e) => {
@@ -2350,12 +2511,15 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const g = lbGesture;
     if (g.kind === 'pinch' && lbTouches.size === 1) {
       const [rest] = lbTouches.values();
-      lbGesture = { kind: 'pan', x: rest.x, y: rest.y, base: { x: view.x, y: view.y }, samples: [{ t: performance.now(), x: rest.x, y: rest.y }], dim: g.dim };
+      lbGesture = { kind: 'pan', x: rest.x, y: rest.y, base: { ...view }, stage: g.stage, trail: [], dim: g.dim };
       return;
     }
     if (lbTouches.size) return;
     lbGesture = null;
-    if (g.kind === 'pinch' || e.type === 'pointercancel') { lbSettle(); lbRestoreBackdrop(); } else lbFinish(g, e.clientX, e.clientY);
+    if (lbFrame) lbDraw(); // the last move lands before anything reads the frame it left behind
+    lbPull = null;
+    if (e.type === 'pointercancel') { lbSettle(); lbRestoreBackdrop(); return; }
+    if (g.kind === 'pinch') { lbSettle(g.trail.length ? lbVelocity(g.trail) : LB_STILL); lbRestoreBackdrop(); } else lbFinish(g, e.clientX, e.clientY);
   }
   els.photoLightbox.addEventListener('pointerup', lbEndTouch);
   els.photoLightbox.addEventListener('pointercancel', lbEndTouch);
@@ -2367,25 +2531,60 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 
   /* ── reader drawers: comments and series share their faces, paging, notes and snapshot requests ── */
   const MORE_GAP_MS = 900, MORE_STALL_LIMIT = 2, NOTE_MS = 1800;
-  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only rows whose version moved rebuild.
-  // `rows` is [{ key, version, build }] in display order; `nodes` maps key → { el, version } across renders.
+  // A short text that changes in place: the old one scrolls up and out, the new one follows from below, so the two never overlap.
+  // Values that arrive while it is leaving simply become what comes back.
+  function rollText(node, text) {
+    node._next = text;
+    if (node._leaving) return;
+    const away = (y) => ({ opacity: 0, ...(reduceMotion.matches ? {} : { transform: `translate3d(0,${y}%,0)` }) });
+    node._leaving = node.animate([{}, away(-60)], { duration: 110, easing: EASE_OUT_FAST, fill: 'forwards' });
+    node._leaving.finished.then(() => {
+      node.textContent = node._next;
+      node._leaving.cancel();
+      node._leaving = null;
+      node.animate([away(60), {}], { duration: SPRING.ms, easing: SPRING.ease });
+    });
+  }
+  function paintText(node, text, animate) {
+    if (!changed(node, 'text', text)) return;
+    if (animate && node.textContent && text) rollText(node, text); else node.textContent = node._next = text;
+  }
+  // An icon that turns into a spinner while its button waits, both in one cell.
+  function glyph(svg) {
+    const cell = createEl('span', 'glyph');
+    cell.setAttribute('aria-hidden', 'true');
+    cell.append(svg, createEl('i', 'spin'));
+    return cell;
+  }
+  // Where the header ends on screen right now, folded or not: below it is what can be read.
+  const headerEdge = (view) => view.header.getBoundingClientRect().bottom;
+  // Keyed reconcile: untouched rows keep their DOM (and loaded images); only rows whose version moved rebuild, and `paint` refreshes the
+  // facts that change under a standing row. `rows` is [{ key, version, build, paint }] in display order; `nodes` maps key → { el, version }.
   function reconcileRows(container, nodes, rows, animateNew) {
     const live = new Set();
-    let previous = null;
-    for (const { key, version, build } of rows) {
+    let previous = null, entered = 0;
+    for (const { key, version, build, paint } of rows) {
       live.add(key);
       let node = nodes.get(key);
       if (!node || node.version !== version) {
         const row = build();
-        if (node) node.el.replaceWith(row); else if (animateNew) row.classList.add('enter');
+        if (node) node.el.replaceWith(row); else if (animateNew) { row.classList.add('enter'); row.style.setProperty('--i', entered++); }
         nodes.set(key, node = { el: row, version });
       }
+      paint?.(node.el, animateNew);
       const slot = previous ? previous.nextSibling : container.firstChild;
       if (slot !== node.el) container.insertBefore(node.el, slot);
       previous = node.el;
     }
     for (const [key, node] of nodes) if (!live.has(key)) { node.el.remove(); nodes.delete(key); }
   }
+  // The first page lands row by row, from the first row in view: enough rows to fill the tallest screen at the smallest type, with the
+  // wave itself capped so the last ones never feel late.
+  const ARRIVING_ROWS = 14, ARRIVING_WAVE = 7;
+  function arriveRows(rows) {
+    rows.slice(0, ARRIVING_ROWS).forEach((row, i) => { row.classList.add('arrive'); row.style.setProperty('--i', Math.min(i, ARRIVING_WAVE)); });
+  }
+  const forgetEntrance = (e) => { if (/^(rowArrive|rowIn|fadeIn)$/.test(e.animationName)) e.target.classList.remove('arrive', 'enter'); };
   // A face that gives way lifts out of the flow and fades first; the next one only starts once it is mostly gone.
   function revealView(node, visible) {
     if (Boolean(node.revealed ?? !node.hidden) === visible) return;
@@ -2407,7 +2606,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     const hasItems = model.items.length > 0, face = hasItems ? 'list' : model.loading ? 'loading' : 'problem';
     revealView(view.skeleton, face === 'loading');
     revealView(view.problem, face === 'problem');
-    revealView(view.list, face === 'list');
+    setHidden(view.list, face !== 'list');
     setHidden(view.foot, footHidden ?? !hasItems);
     if (face === 'problem') {
       const problem = model.problem || describeProblem({}, view.copy);
@@ -2466,7 +2665,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
         haptic('warn');
       }
       d.render(!firstLoad);
-      d.afterFirst?.();
+      d.afterFirst?.(firstLoad);
       if (model.footVisible) more(false);
     }
     async function more(manual) {
@@ -2486,8 +2685,8 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       d.render(true);
       if (!model.exhausted && model.footVisible) setTimeout(() => { if (session === model.session) more(false); }, MORE_GAP_MS);
     }
-    // Once the list leaves the top a hairline separates it from the fixed header; its foot coming near asks for the next page.
-    view.scroller.addEventListener('scroll', () => setClass(view.sheet, 'scrolled', view.scroller.scrollTop > 2), { passive: true });
+    view.list.addEventListener('animationend', forgetEntrance);
+    // The foot coming near asks for the next page.
     new IntersectionObserver((entries) => {
       model.footVisible = entries.some((entry) => entry.isIntersecting);
       if (model.footVisible) more(false);
@@ -2500,9 +2699,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   const EXPAND_PREFIX_CHARS = 24;
   // Opening waits up to ~2s for the big-screen panel; expanding replies up to ~4.2s on the Mac. One budget covers every action.
   const COMMENT_PANEL = { field: 'comments', read: (raw) => readSnapshot(raw), fallback: 'Mac 端没能读取评论', timeout: 6000 };
-  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'images', 'text', 'meta', 'likes', 'tags', 'expandLabel'];
+  // What a comment says is fixed: a change there rebuilds its row. Likes, age and the expand label move on their own and are repainted
+  // in place, so neither a refresh nor new replies ever rebuild a row the reader is looking at.
+  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'images', 'text', 'tags'], COMMENT_FACTS = ['meta', 'likes', 'expandLabel'];
   const COMMENT_VIEW = {
-    sheet: els.commentSheet, scroller: els.cmtScroll, footMargin: 520, skeleton: els.cmtSkeleton, problem: els.cmtState, list: els.cmtFeed,
+    header: els.commentSheet.querySelector('.rd-head'), scroller: els.cmtScroll, footMargin: 520, skeleton: els.cmtSkeleton, problem: els.cmtState, list: els.cmtFeed,
     foot: els.cmtFoot, more: els.cmtMore, refresh: els.cmtRefresh, title: els.cmtStateTitle, text: els.cmtStateText, legacy: els.cmtLegacy,
     note: els.cmtNote, live: els.cmtLive,
     moreCopy: { loading: '正在加载更多…', end: '已显示当前全部 · 点此重试加载', more: '加载更多评论' },
@@ -2553,12 +2754,10 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     return null;
   }
   function updateComment(known, next) {
-    let moved = false;
-    for (const key of COMMENT_FIELDS) if (JSON.stringify(known[key]) !== JSON.stringify(next[key])) { known[key] = next[key]; moved = true; }
-    const replies = mergeComments(known.replies, next.replies);
-    if (replies.added || replies.changed) moved = true;
-    if (moved) known.rev++;
-    return moved;
+    const take = (fields) => fields.filter((key) => JSON.stringify(known[key]) !== JSON.stringify(next[key]) && (known[key] = next[key], true)).length > 0;
+    const rewritten = take(COMMENT_FIELDS), facts = take(COMMENT_FACTS), replies = mergeComments(known.replies, next.replies);
+    if (rewritten) known.rev++;
+    return rewritten || facts || replies.added > 0 || replies.changed;
   }
   // Douyin recycles rows that scroll away, so each snapshot is only a window onto the list: refresh what it shows in place, slot unseen
   // rows next to their on-screen neighbours, keep everything else.
@@ -2659,10 +2858,6 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     return media;
   }
   const icon = (d) => svgNode('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [svgNode('path', { d })]);
-  function fillExpandButton(button, label, busy) {
-    button.replaceChildren(busy ? createEl('i', 'spin') : icon('M7 10l5 5 5-5'), textNode(busy ? '正在展开…' : label));
-    button.setAttribute('aria-busy', String(busy));
-  }
   // Identity tags (作者, 置顶, 热评) sit by the name; interaction marks (作者赞过, 作者回复过, 朋友赞过…) say what happened to the
   // comment and sit by the time.
   const isStatusTag = (tag) => /回复过|赞过|很赞|喜欢/.test(tag);
@@ -2671,39 +2866,54 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     row.dataset.id = item.id;
     head.appendChild(createEl('span', 'c-name', item.author || '抖音用户'));
     for (const tag of item.tags) if (!isStatusTag(tag)) head.appendChild(createEl('span', tag === '作者' ? 'c-tag author' : 'c-tag', tag));
-    if (item.likes && item.likes !== '0') {
-      const likes = head.appendChild(createEl('span', 'c-likes'));
-      likes.append(icon('M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z'), textNode(item.likes));
-      likes.setAttribute('aria-label', `${item.likes} 赞`);
-    }
+    const likes = head.appendChild(createEl('span', 'c-likes')), likeCount = createEl('span');
+    likes.append(icon('M12 19.6s-7.2-4.4-7.2-9.6A4.1 4.1 0 0 1 12 7.5a4.1 4.1 0 0 1 7.2 2.5c0 5.2-7.2 9.6-7.2 9.6z'), likeCount);
     if (item.segments.length) main.appendChild(buildBody(item, isReply));
     if (item.images.length) main.appendChild(buildMedia(item));
-    const statusTags = item.tags.filter(isStatusTag);
-    if (item.meta || statusTags.length) {
-      const meta = main.appendChild(createEl('div', 'c-meta'));
-      if (item.meta) meta.appendChild(createEl('span', 'c-when', item.meta));
-      for (const tag of statusTags) meta.appendChild(createEl('span', 'c-tag status', tag));
-    }
-    if (!isReply && item.replies.length) main.appendChild(createEl('div', 'c-replies')).append(...item.replies.map((reply) => buildComment(reply, true)));
-    if (!isReply && item.expandLabel) {
-      const button = main.appendChild(createEl('button', 'pill'));
-      Object.assign(button.dataset, { cmd: 'reader-expand', id: item.id });
-      fillExpandButton(button, item.expandLabel, reader.expanding.has(item.id));
-    }
+    const meta = main.appendChild(createEl('div', 'c-meta')), when = meta.appendChild(createEl('span', 'c-when'));
+    meta.append(...item.tags.filter(isStatusTag).map((tag) => createEl('span', 'c-tag status', tag)));
+    const thread = isReply ? null : main.appendChild(createEl('div', 'c-replies'));
+    row._live = { likes, likeCount, meta, when, main, thread, replies: new Map(), pill: null, pillLabel: null };
     const avatar = createEl('span', 'av', (Array.from(item.author)[0] || '·').toUpperCase()); // the initial stands in until the face loads
     avatar.setAttribute('aria-hidden', 'true');
     row.append(attachPicture(avatar, item.avatarUrl), main);
     return row;
   }
+  // The parts of a standing row that move: likes, age, the replies under it and the button that asks for more of them.
+  function paintComment(row, item, animate) {
+    const live = row._live, liked = item.likes !== '' && item.likes !== '0';
+    setHidden(live.likes, !liked);
+    if (liked) { paintText(live.likeCount, item.likes, animate); setAttr(live.likes, 'aria-label', `${item.likes} 赞`); }
+    setHidden(live.meta, !item.meta && live.meta.childElementCount === 1);
+    setHidden(live.when, !item.meta);
+    setText(live.when, item.meta);
+    if (!live.thread) return;
+    setHidden(live.thread, !item.replies.length);
+    reconcileRows(live.thread, live.replies, item.replies.map((reply) => ({ key: reply.id, version: reply.rev, build: () => buildComment(reply, true),
+      paint: (node, moving) => paintComment(node, reply, moving) })), animate);
+    paintExpandButton(live, item);
+  }
+  function paintExpandButton(live, item) {
+    if (!item.expandLabel) { live.pill?.remove(); live.pill = null; return; }
+    if (!live.pill) {
+      live.pill = live.main.appendChild(createEl('button', 'pill'));
+      Object.assign(live.pill.dataset, { cmd: 'reader-expand', id: item.id });
+      live.pillLabel = createEl('span');
+      live.pill.append(glyph(icon('M7 10l5 5 5-5')), live.pillLabel);
+    }
+    setText(live.pillLabel, item.expandLabel);
+    setAttr(live.pill, 'aria-busy', String(reader.expanding.has(item.id)));
+  }
   function renderFeed(animateNew) {
     if (photoShowing()) { reader.feedDeferred = true; return; }
     reader.feedDeferred = false;
-    reconcileRows(els.cmtFeed, reader.nodes, reader.items.map((item) => ({ key: item.id, version: item.rev, build: () => buildComment(item, false) })), animateNew);
+    reconcileRows(els.cmtFeed, reader.nodes, reader.items.map((item) => ({ key: item.id, version: item.rev, build: () => buildComment(item, false),
+      paint: (row, animate) => paintComment(row, item, animate) })), animateNew);
   }
   function renderReader(animateNew = false) {
     renderFeed(animateNew);
     renderDrawerView(COMMENT_VIEW, reader);
-    setText(els.cmtCount, reader.total);
+    paintText(els.cmtCount, reader.total, reader.open);
   }
   function absorb({ snapshot: snap, error }) {
     reader.bigOpen = snap && !snap.error && !error ? Boolean(snap.open) : null;
@@ -2715,10 +2925,30 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   const commentPager = createPager(reader, COMMENT_VIEW, {
     openAction: 'comments_open', moreAction: 'comments_more', request: commentRequest, absorb, render: renderReader,
     canPage: () => !photoShowing(), // from the tap on a photo until it is home again the viewer owns the frame budget
+    afterFirst: (firstLoad) => { if (firstLoad) arriveRows([...els.cmtFeed.children]); },
   });
   function setExpandBusy(id) {
-    const button = reader.nodes.get(id)?.el.querySelector(':scope > .c-main > .pill'), item = reader.items.find((entry) => entry.id === id);
-    if (button && item?.expandLabel) fillExpandButton(button, item.expandLabel, reader.expanding.has(id));
+    const row = reader.nodes.get(id)?.el, item = reader.items.find((entry) => entry.id === id);
+    if (row && item) paintExpandButton(row._live, item);
+  }
+  // Runs `change` on a row and moves what lies below it by transform: every row on screen starts from where it stood (or from where an
+  // earlier push had it) and slides to its new place on top of the replies it uncovers.
+  const PUSHED_ROWS = 9;
+  function pushBelow(row, change) {
+    const before = row.offsetHeight;
+    change();
+    const grown = row.offsetHeight - before, below = [];
+    if (!grown || reduceMotion.matches) return;
+    for (let next = row.nextElementSibling; next && below.length < PUSHED_ROWS; next = next.nextElementSibling) below.push(next);
+    if (below.length < PUSHED_ROWS) below.push(els.cmtFoot);
+    row.classList.add('pushing');
+    const offsets = below.map((node) => (node._push ? new DOMMatrixReadOnly(getComputedStyle(node).transform).m42 : 0));
+    below.forEach((node, i) => {
+      node._push?.cancel();
+      node.classList.add('pushed');
+      const push = node._push = node.animate({ transform: [`translate3d(0,${offsets[i] - grown}px,0)`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
+      push.finished.then(() => { node._push = null; node.classList.remove('pushed'); row.classList.remove('pushing'); }, () => {});
+    });
   }
   async function expandReplies(id) {
     const item = reader.items.find((entry) => entry.id === id);
@@ -2732,11 +2962,13 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (session !== reader.session) return;
     reader.expanding.delete(id);
     absorb(result);
-    renderFeed(true);
+    const row = reader.nodes.get(id)?.el;
+    if (row) pushBelow(row, () => renderFeed(true)); else renderFeed(true);
     setExpandBusy(id);
     if (item.replies.length > before.replies || item.expandLabel !== before.label) {
       haptic('confirm');
-      reader.nodes.get(id)?.el.querySelector('.c-replies')?.classList.add('enter');
+      // The button, if one is left, reappears under the new replies once they stand; it never slides through their text.
+      row?._live.pill?.animate({ opacity: [0, 1] }, { duration: 200, delay: 180, easing: 'ease-out', fill: 'backwards' });
     } else {
       haptic('warn');
       readerNote(result.offline ? '连不上 Mac' : (result.error || '没能展开，请再点一次'));
@@ -2787,21 +3019,32 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     els.cmtScroll.scrollTop = 0;
     renderReader();
   }
-  // Type size keeps the comment being read in place: the row at the top of the view stays put, and so does how far into it you were.
-  // Every read happens first on clean layout (a hit test finds the top row without touching rows skipped off screen), then every
-  // write, so the reflow that measures the anchor again is the only layout it costs.
+  // Type size keeps the comment being read in place: the row under the header stays put, and so does how far into it you were. Every read
+  // happens first on clean layout (a hit test finds that row without touching rows skipped off screen), then every write, so the
+  // reflow that measures the anchor again is the only layout it costs. The new lines then grow out of the old letter size around that
+  // spot: the glyphs never jump, only the line breaks change, and those change while the text is half-lit.
+  const readerPx = () => parseFloat(getComputedStyle(els.commentSheet).getPropertyValue('--fs'));
+  let sizeGrowth = null;
   function applyReaderSize(size, keepPlace) {
-    const scroller = els.cmtScroll, box = keepPlace ? scroller.getBoundingClientRect() : null;
-    const anchor = box && document.elementFromPoint(box.left + box.width / 2, box.top + 1)?.closest('#cmtFeed > .cmt');
-    const before = anchor?.getBoundingClientRect(), gap = before ? Math.max(0, before.top - box.top) : 0;
-    const read = before ? Math.max(0, box.top - before.top) / before.height : 0;
+    const scroller = els.cmtScroll, feed = els.cmtFeed, previous = keepPlace ? readerPx() : 0;
+    const running = sizeGrowth ? new DOMMatrixReadOnly(getComputedStyle(feed).transform).a : 1;
+    sizeGrowth?.cancel();
+    sizeGrowth = null;
+    const box = keepPlace ? scroller.getBoundingClientRect() : null, line = box ? headerEdge(COMMENT_VIEW) : 0;
+    const anchor = box && document.elementFromPoint(box.left + box.width / 2, line + 1)?.closest('#cmtFeed > .cmt');
+    const before = anchor?.getBoundingClientRect(), gap = before ? Math.max(0, before.top - line) : 0;
+    const read = before ? Math.max(0, line - before.top) / before.height : 0;
     els.commentSheet.dataset.size = size;
     els.cmtSmaller.disabled = size === READER_SIZES[0];
     els.cmtLarger.disabled = size === READER_SIZES[READER_SIZES.length - 1];
     if (!anchor) return;
     const after = anchor.getBoundingClientRect();
-    scroller.scrollTop += after.top + read * after.height - box.top - gap;
-    scroller.animate({ opacity: [0.45, 1] }, { duration: 180, easing: 'ease-out' }); // the reflow is one step: the text fades up from half-lit
+    scroller.scrollTop += after.top + read * after.height - line - gap;
+    feed.animate({ opacity: [0.35, 1] }, { duration: 220, easing: 'ease-out' });
+    if (reduceMotion.matches) return;
+    feed.style.transformOrigin = `0 ${line - feed.getBoundingClientRect().top}px`;
+    const growth = sizeGrowth = feed.animate({ transform: [`scale(${(running * previous) / readerPx()})`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
+    growth.finished.then(() => { sizeGrowth = null; feed.style.transformOrigin = ''; }, () => {});
   }
   function stepReaderSize(direction) {
     const next = READER_SIZES[clamp(READER_SIZES.indexOf(els.commentSheet.dataset.size) + direction, 0, READER_SIZES.length - 1)];
@@ -2815,7 +3058,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   /* ── series: the 合集 capsule on the pad and the big-type episode drawer ── */
   const SERIES_PANEL = { field: 'series', read: (raw) => readSeries(raw), fallback: 'Mac 端没能读取合集', timeout: 6000 };
   const SERIES_VIEW = {
-    sheet: els.seriesSheet, scroller: els.serScroll, footMargin: 360, skeleton: els.serSkeleton, problem: els.serState, list: els.serList,
+    header: els.seriesSheet.querySelector('.rd-head'), scroller: els.serScroll, footMargin: 360, skeleton: els.serSkeleton, problem: els.serState, list: els.serList,
     foot: els.serFoot, more: els.serMore, refresh: els.serRefresh, title: els.serStateTitle, text: els.serStateText, note: els.serNote, live: els.serLive,
     moreCopy: { loading: '正在加载更多分集…', end: '已显示当前全部分集 · 点此重试加载', more: '加载更多分集' },
     copy: { error: '没读到合集', closed: { title: '大屏没打开合集面板', text: '这条视频可能已不在合集里，可以点重试再看看' },
@@ -2823,7 +3066,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   };
   // A capsule appears only after a short dwell counted from the last moment the video had none, so a quick run of swipes never flashes
   // one per video. After a pick lands the row shows its playing mark for a beat before the drawer lets go.
-  const SERIES_BAR_DWELL_MS = 320, SERIES_TITLE_SWAP_MS = 90, SERIES_PICK_HOLD_MS = 420;
+  const SERIES_BAR_DWELL_MS = 320, SERIES_PICK_HOLD_MS = 420;
   const series = {
     session: 0, open: false, forTitle: '', title: '', totalText: '', // forTitle: the status seriesTitle this list was read for
     items: [], nodes: new Map(), loading: false, loadingMore: false, // episodes in index order, merged by key
@@ -2831,7 +3074,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     stalls: 0, exhausted: false, lastMoreAt: 0, footVisible: false, problem: null,
     revealedKey: '', revealedTop: 0, touched: false, // the playing episode last scrolled to, where that left the list, and whether it moved since
   };
-  const bar = { shown: false, wanted: false, title: '', absentAt: -Infinity, hiddenAt: -Infinity, showTimer: 0, swapTimer: 0 };
+  const bar = { shown: false, wanted: false, absentAt: -Infinity, showTimer: 0 };
   const seriesRequest = (action, extra) => snapshotRequest(action, extra, SERIES_PANEL);
   const seriesNote = (message) => drawerNote(SERIES_VIEW, message);
   const episodeKey = (ep) => ep.id || `#${ep.index}`;
@@ -2900,23 +3143,49 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     if (ep.playing) meta.appendChild(createEl('span', 'ep-tag', '播放中'));
     if (facts) meta.appendChild(textNode(facts));
   }
+  // The ring leaves the row that was playing and lands on the one that is: one element travels, nothing blinks off here and on there.
+  // From a row far off screen it enters from just past the edge.
+  function moveRing(from, to) {
+    const reach = els.serScroll.clientHeight, distance = clamp(from.offsetTop - to.offsetTop, -reach, reach), ring = els.serRing;
+    ring.getAnimations().forEach((a) => a.cancel());
+    Object.assign(ring.style, { height: to.offsetHeight + 'px', transform: `translate3d(0,${to.offsetTop}px,0)` });
+    ring.hidden = false;
+    const flight = ring.animate({ transform: [`translate3d(0,${to.offsetTop + distance}px,0) scaleY(${from.offsetHeight / to.offsetHeight})`, `translate3d(0,${to.offsetTop}px,0)`] }, { duration: SPRING.ms, easing: SPRING.ease });
+    flight.finished.then(landRing, () => {});
+  }
+  function landRing() {
+    els.serRing.getAnimations().forEach((a) => a.cancel());
+    els.serRing.hidden = true;
+    els.serList.classList.remove('ring-moving');
+  }
   function renderSeries(animateNew = false) {
-    const hasItems = series.items.length > 0;
+    const hasItems = series.items.length > 0, wasPlaying = els.serList.querySelector('.ep.playing');
     renderDrawerView(SERIES_VIEW, series, !hasItems || seriesComplete());
     setText(els.serTitle, series.title || series.forTitle || '合集');
     setText(els.serSub, series.totalText || (hasItems ? `已载入 ${series.items.length} 集` : ''));
     reconcileRows(els.serList, series.nodes, series.items.map((ep) => ({
       key: episodeKey(ep), version: `${ep.index}|${ep.title}|${ep.duration}|${ep.coverUrl}`, build: () => buildEpisode(ep) })), animateNew);
-    for (const ep of series.items) paintEpisode(series.nodes.get(episodeKey(ep)).el, ep, series.selecting === episodeKey(ep));
+    const rowOf = (ep) => series.nodes.get(episodeKey(ep)).el, playing = series.items.find((ep) => ep.playing), nowPlaying = playing && rowOf(playing);
+    const moves = series.open && !reduceMotion.matches && wasPlaying?.isConnected && nowPlaying && wasPlaying !== nowPlaying;
+    if (moves) els.serList.classList.add('ring-moving'); // before the marks change, so the new row never flashes a ring of its own
+    for (const ep of series.items) paintEpisode(rowOf(ep), ep, series.selecting === episodeKey(ep));
+    if (moves) moveRing(wasPlaying, nowPlaying);
   }
-  // Opening lands with the episode before the playing one flush under the header: where you are, and what is next.
-  function revealPlaying() {
-    const playing = series.items.find((ep) => ep.playing), key = playing && episodeKey(playing);
-    if (!playing || series.touched || series.revealedKey === key || !series.nodes.has(key)) return;
-    const before = series.nodes.get(episodeKey(series.items[Math.max(0, series.items.indexOf(playing) - 1)]));
-    series.revealedKey = key;
-    els.serScroll.scrollTop = before.el.offsetTop - 4;
-    series.revealedTop = els.serScroll.scrollTop;
+  // Opening lands with the episode before the playing one flush under the header: where you are, and what is next. The first page comes
+  // up already in place, its rows rising from further down when there is list above them; a list on screen glides the last stretch.
+  function revealPlaying(firstLoad) {
+    const playing = series.items.find((ep) => ep.playing), key = playing && episodeKey(playing), scroller = els.serScroll;
+    if (playing && !series.touched && series.revealedKey !== key && series.nodes.has(key)) {
+      const before = series.nodes.get(episodeKey(series.items[Math.max(0, series.items.indexOf(playing) - 1)])), from = scroller.scrollTop;
+      series.revealedKey = key;
+      const top = before.el.offsetTop - parseFloat(getComputedStyle(scroller).paddingTop);
+      scroller.scrollTop = top > 0 ? top + 12 : 0; // past the row's own padding, so the folded header leaves no sliver of the row above
+      series.revealedTop = scroller.scrollTop;
+      const glide = clamp(series.revealedTop - from, -140, 140);
+      if (firstLoad) els.serList.style.setProperty('--rise', glide ? '56px' : '22px');
+      else if (glide && firstLoad === false && !reduceMotion.matches) els.serList.animate({ transform: [`translate3d(0,${glide}px,0)`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
+    }
+    if (firstLoad) arriveRows([...els.serList.children].filter((row) => row.offsetTop + row.offsetHeight > scroller.scrollTop));
   }
   const seriesPager = createPager(series, SERIES_VIEW, {
     openAction: 'series_open', moreAction: 'series_more', request: seriesRequest, absorb: absorbSeries, render: renderSeries,
@@ -2930,27 +3199,16 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
     renderSeriesNext();
     if (!wanted) { bar.absentAt = performance.now(); clearTimeout(bar.showTimer); showSeriesBar(false); return; }
     const title = cleanText(state.status.seriesTitle) || '合集';
-    if (bar.shown) { paintSeriesTitle(title, true); return; }
+    if (bar.shown) { paintText(els.seriesName, title, true); return; }
     const wait = SERIES_BAR_DWELL_MS - (performance.now() - bar.absentAt);
     clearTimeout(bar.showTimer);
     if (wait > 0) { bar.showTimer = setTimeout(() => renderSeriesBar(bar.wanted), wait); return; }
-    paintSeriesTitle(title, performance.now() - bar.hiddenAt < 260); // a title arriving while the last capsule fades replaces it as it goes
+    paintText(els.seriesName, title, false);
     showSeriesBar(true);
-  }
-  // A title that changes under a visible capsule leaves first and returns as the new one, so old and new text never overlap.
-  function paintSeriesTitle(title, animate) {
-    if (title === bar.title) return;
-    bar.title = title;
-    clearTimeout(bar.swapTimer);
-    const land = () => { els.seriesName.textContent = title; els.seriesName.classList.remove('swap'); };
-    if (!animate) return land();
-    els.seriesName.classList.add('swap');
-    bar.swapTimer = setTimeout(land, SERIES_TITLE_SWAP_MS);
   }
   function showSeriesBar(shown) {
     if (bar.shown === shown) return;
     bar.shown = shown;
-    if (!shown) bar.hiddenAt = performance.now();
     els.seriesBar.classList.toggle('on', shown);
     els.seriesBar.setAttribute('aria-hidden', String(!shown));
     els.seriesBar.inert = !shown;
@@ -2986,19 +3244,28 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
       toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
     }, SERIES_PICK_HOLD_MS);
   }
+  // The arrow leaves the way the series goes and, once the Mac has answered, comes back round from behind.
+  function launchArrow() {
+    const arrow = els.seriesNext.querySelector('svg'), aside = (x) => ({ opacity: 0, ...(reduceMotion.matches ? {} : { transform: `translate3d(${x}px,0,0)` }) });
+    const leave = arrow.animate([{}, aside(13)], { duration: 150, easing: EASE_OUT_FAST, fill: 'forwards' });
+    return () => leave.finished.then(() => { leave.cancel(); arrow.animate([aside(-13), {}], { duration: SPRING.ms, easing: SPRING.ease }); });
+  }
   async function nextEpisode() {
     if (series.nexting) return;
+    const landArrow = launchArrow();
     series.nexting = true;
     haptic('tick');
     renderSeriesNext();
     const result = await seriesRequest('series_next');
     series.nexting = false;
     renderSeriesNext();
+    landArrow();
     if (result.offline) return reportFailure({ kind: 'network' });
     if (result.error) { haptic('warn'); toast(result.error, 'warn'); return; }
     if (series.forTitle === cleanText(state.status?.seriesTitle)) absorbSeries(result);
     forgetComments();
     haptic('confirm');
+    if (bar.shown) rollText(els.seriesName, cleanText(state.status?.seriesTitle) || '合集'); // the name turns over once, even when it stays the same
     const playing = result.snapshot?.episodes.find((ep) => ep.playing);
     toast(playing?.index ? `已切到第 ${playing.index} 集` : '已切到下一集');
   }
@@ -3014,6 +3281,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
   }
   function onSeriesHidden() {
     Object.assign(series, { open: false, session: series.session + 1, loading: false, loadingMore: false, selecting: '', landed: false });
+    landRing();
     dismissDrawerNote(SERIES_VIEW);
     renderSeries();
     // An open request may still land on the Mac after a client-side timeout, so close unless the Mac is known to be unreachable.
