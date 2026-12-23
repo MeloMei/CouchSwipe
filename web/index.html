@@ -30,7 +30,6 @@
      16%. Sampled from a damped oscillator; pair each with its --*-t duration. Transform and opacity only, so a new target interrupts cleanly. */
   --spring:linear(0,.08,.251,.443,.618,.759,.864,.935,.98,1.005,1.016,1.02,1.019,1.016,1.012,1.008,1.005,1.003,1);--spring-t:.45s;
   --bounce:linear(0,.069,.237,.449,.662,.849,.994,1.092,1.146,1.163,1.153,1.127,1.092,1.057,1.026,1.002,.986,.977,.973,.975,.979,.985,.99,.995,1);--bounce-t:.6s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
-  --noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
   /* The glass level (15 clear → 95 frosted) is the only input: script writes --glass, every optic below derives from it. */
   --glass:50;--n:calc((var(--glass) - 15) / 80);--ga:calc(.08 + .84 * var(--n));--gb:calc(3px + 33px * var(--n));--gn:calc(.02 + .09 * var(--n));
   color-scheme:light;--cv:#F2F2F4;--card:#FFFFFF;--card2:#F7F7F9;--fillc:rgb(0 0 0/.05);--fill2:rgb(0 0 0/.1);--ru:rgb(0 0 0/.075);
@@ -95,8 +94,10 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .lg::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
   background:linear-gradient(var(--ra,165deg),rgb(var(--rim)/var(--grim)) 0%,rgb(var(--rim)/calc(var(--grim) * .3)) 24%,rgb(var(--rim)/calc(var(--grim) * .06)) 52%,rgb(var(--rim)/calc(var(--grim) * .18)) 78%,rgb(var(--rim)/calc(var(--grim) * .55)) 100%);
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
-/* Frost grain grows with the level and breaks up 8-bit banding in the blur. */
-.lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:var(--gn);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
+/* Frost grain grows with the level and breaks up 8-bit banding in the blur. The tile is written out here rather than kept in a token: a url()
+   that arrives through var() becomes a new image at every restyle, so a control repainted its whole body on each frame that moved it. */
+.lg::after,i.grain{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+.lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:var(--gn);mix-blend-mode:var(--grain-blend)}
 .cap.conn > *,.cap.duo button,.gb,#modeChip > *,#prompt > *,.sbar > button,.sb-rule,.rail-num > *,.vhud > *,.nt-x > *,.rowsw > *,.sec > *{position:relative;z-index:3}
 /* A press slides one soft highlight under the pressed icon of a shared glass body. */
 .sheen{position:absolute;left:0;top:50%;width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:50%;pointer-events:none;z-index:1;opacity:0;
@@ -1051,6 +1052,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const POWER_TIMEOUT_MS = 35000; // finishing up can wait for a cold launch, a graceful quit and display sleep
   const INTRO_MS = 4500, SAY_MS = 1100, LENS_LEAVE_MS = 150, SLEEP_PRESETS = [15, 30, 45, 60];
   const NIGHT_ROLLOVER_HOURS = 5; // a night runs until 5 a.m., so a session across midnight is still one evening
+  const storage = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable: memory only */ } },
+  };
+  // Glass level 15–95: three named stops with a ±2 magnet, kept per device. CSS derives every optic from --glass, so it is on the root before
+  // anything below reads a computed style: written later, it would restyle the whole page a second time before the first paint.
+  const GLASS = { min: 15, max: 95, fallback: 50, magnet: 2, presets: [['清透', 25], ['标准', 50], ['磨砂', 80]] };
+  const savedGlass = Number(storage.get(KEY.glass));
+  let glassLevel = Number.isInteger(savedGlass) && savedGlass >= GLASS.min && savedGlass <= GLASS.max ? savedGlass : GLASS.fallback;
+  const applyGlassLevel = () => document.documentElement.style.setProperty('--glass', String(glassLevel));
+  applyGlassLevel();
   const EASE = 'cubic-bezier(.22,1,.36,1)', EASE_OUT_FAST = 'cubic-bezier(.4,0,1,1)', SVG_NS = 'http://www.w3.org/2000/svg';
   // The springs live in the stylesheet (--spring, --bounce); script animations read the same curves so both stay one source.
   const rootStyle = getComputedStyle(document.documentElement);
@@ -1061,10 +1073,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   for (const el of document.querySelectorAll('[id]')) els[el.id] = el;
   const themeColor = document.querySelector('meta[name="theme-color"]');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const storage = {
-    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable: memory only */ } },
-  };
   // Status renders run on every reply and tick: each value is remembered on its element, so an unchanged one never touches the DOM.
   const changed = (el, key, value) => { const seen = el._seen || (el._seen = {}); if (seen[key] === value) return false; seen[key] = value; return true; };
   const setText = (el, v) => { if (changed(el, 'text', v)) el.textContent = v; };
@@ -1228,43 +1236,49 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     ctx.putImageData(image, 0, 0);
     return { href: canvas.toDataURL(), scale };
   }
-  // A control inside a closed layer stays out of the boot frame: it is baked once the page goes idle after first paint, or when its
-  // layer opens first, so neither the first paint nor the first open of a sheet waits on a map.
+  // A control nobody can see yet stays out of the boot frame: it is baked once the page goes idle after first paint, or when its layer opens
+  // first, so neither the first paint nor the first open of a sheet waits on a map.
   let idleBake = 0;
   const bakeWhenIdle = () => { idleBake ||= requestIdleCallback(() => { idleBake = 0; refractPending(document, true); }, { timeout: 3000 }); };
-  function refract(el, bakeHidden = false) {
-    if (!RF_OK || reduceMotion.matches) { el._rf = ''; el.style.removeProperty('--rf'); return; }
-    el._rfPending = !bakeHidden && Boolean(el.closest('.sheet:not(.open)'));
-    if (el._rfPending) return bakeWhenIdle();
-    const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-    if (!w || !h) return;
-    const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, strength = RF_STRENGTH[el.dataset.rf] || RF_STRENGTH.cap;
-    const key = `${w}x${h}r${radius}s${strength}`;
+  const isUnseen = (el) => Boolean(el.closest('.sheet:not(.open)')) || (!el._rf && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  function measureRefraction(el, bakeHidden) {
+    el._rfPending = !bakeHidden && isUnseen(el);
+    const width = Math.round(el.offsetWidth), height = Math.round(el.offsetHeight);
+    if (el._rfPending || !width || !height) return null;
+    return { width, height, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, strength: RF_STRENGTH[el.dataset.rf] || RF_STRENGTH.cap };
+  }
+  function refractionFilter({ width, height, radius, strength }) {
+    const key = `${width}x${height}r${radius}s${strength}`;
     let id = rfFilters.get(key);
-    if (!id) {
-      const map = createRefractionMap(w, h, radius, strength);
-      if (!map) return;
-      id = 'rf' + rfFilters.size;
-      rfFilters.set(key, id);
-      const box = { x: 0, y: 0, width: w, height: h };
-      els.rfDefs.appendChild(svgNode('filter', { id, ...box, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, [
-        svgNode('feImage', { href: map.href, ...box, preserveAspectRatio: 'none', result: 'map' }),
-        svgNode('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: map.scale, xChannelSelector: 'R', yChannelSelector: 'G' }),
-      ]));
-    }
-    if (el._rf !== id) { el._rf = id; el.style.setProperty('--rf', `url(#${id})`); }
+    if (id) return id;
+    const map = createRefractionMap(width, height, radius, strength);
+    if (!map) return '';
+    id = 'rf' + rfFilters.size;
+    rfFilters.set(key, id);
+    const box = { x: 0, y: 0, width, height };
+    els.rfDefs.appendChild(svgNode('filter', { id, ...box, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, [
+      svgNode('feImage', { href: map.href, ...box, preserveAspectRatio: 'none', result: 'map' }),
+      svgNode('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: map.scale, xChannelSelector: 'R', yChannelSelector: 'G' }),
+    ]));
+    return id;
+  }
+  // Every control is measured before the first filter is written: interleaved, each one would restyle the page for the next to read.
+  function refract(elements, bakeHidden = false) {
+    if (!RF_OK || reduceMotion.matches) { for (const el of elements) { el._rf = ''; el.style.removeProperty('--rf'); } return; }
+    const shapes = elements.map((el) => measureRefraction(el, bakeHidden));
+    elements.forEach((el, i) => {
+      const id = shapes[i] && refractionFilter(shapes[i]);
+      if (id && el._rf !== id) { el._rf = id; el.style.setProperty('--rf', `url(#${id})`); }
+    });
+    if (elements.some((el) => el._rfPending)) bakeWhenIdle();
   }
   // One observer covers first layout, size changes (a timer joining the capsule) and elements leaving display:none.
-  const rfObserver = new ResizeObserver((entries) => entries.forEach((entry) => refract(entry.target)));
-  const refractPending = (layer, bakeHidden = false) => layer.querySelectorAll('[data-rf]').forEach((el) => { if (el._rfPending) refract(el, bakeHidden); });
-  reduceMotion.addEventListener('change', () => document.querySelectorAll('[data-rf]').forEach((el) => refract(el)));
+  const rfObserver = new ResizeObserver((entries) => refract(entries.map((entry) => entry.target)));
+  const refractPending = (layer, bakeHidden = false) => refract([...layer.querySelectorAll('[data-rf]')].filter((el) => el._rfPending), bakeHidden);
+  reduceMotion.addEventListener('change', () => refract([...document.querySelectorAll('[data-rf]')]));
 
-  // Glass level 15–95: three named stops with a ±2 magnet, kept per device. CSS derives every optic from --glass.
-  const GLASS = { min: 15, max: 95, fallback: 50, magnet: 2, presets: [['清透', 25], ['标准', 50], ['磨砂', 80]] };
   const glassName = (g) => (g < 38 ? '清透' : g < 66 ? '标准' : '磨砂');
   const glassFraction = (g) => (g - GLASS.min) / (GLASS.max - GLASS.min);
-  const savedGlass = Number(storage.get(KEY.glass));
-  let glassLevel = Number.isInteger(savedGlass) && savedGlass >= GLASS.min && savedGlass <= GLASS.max ? savedGlass : GLASS.fallback;
   function buildGlassControl() {
     for (const [name, value] of GLASS.presets) {
       const left = (glassFraction(value) * 100).toFixed(2) + '%', detent = createEl('i', 'dt'), button = createEl('button', '', name);
@@ -1277,7 +1291,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
   function renderGlass() {
     const text = `${glassName(glassLevel)} ${glassLevel}%`;
-    document.documentElement.style.setProperty('--glass', String(glassLevel));
     els.glassOut.textContent = text;
     els.glassRange.style.setProperty('--p', glassFraction(glassLevel).toFixed(4));
     els.glassRange.setAttribute('aria-valuenow', String(glassLevel));
@@ -1292,6 +1305,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (level === glassLevel) return;
     glassLevel = level;
     storage.set(KEY.glass, String(level));
+    applyGlassLevel();
     renderGlass();
     if (!GLASS.presets.some(([, p]) => p === level)) return;
     haptic('detent');
