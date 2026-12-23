@@ -136,6 +136,8 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #zone > *{pointer-events:none}
 #zone > button,#prompt.on .pt-btn,#zone > .sbar.on{pointer-events:auto}
 .swp{position:absolute;inset:0}
+/* The air and the receipt ride every swipe: kept as layers so a swipe moves them instead of rebuilding the full-screen backdrop each time. */
+.air,.swp{will-change:transform}
 /* Touch light: one soft pool of light that stays under the finger, so the empty pad answers wherever it is touched. */
 .glow{position:absolute;left:0;top:0;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;background:var(--sheen);opacity:0;transition:opacity .42s ease-out}
 .glow.on{opacity:.8;will-change:transform;transition-duration:.12s}
@@ -406,6 +408,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
   opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
+/* The menu keeps its raster while closed (the closed sheet is inert, so it takes no focus): opening moves a ready layer instead of painting glass mid-spring. */
+#moreSheet .mr{visibility:visible;will-change:transform}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
@@ -855,7 +859,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 </div>
 
 <i id="backstage" aria-hidden="true"></i><i id="nightDim" class="scrim" aria-hidden="true"></i>
-<section id="moreSheet" class="sheet" aria-hidden="true" aria-label="更多">
+<section id="moreSheet" class="sheet" aria-hidden="true" inert aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
   <div class="mr lg" data-rf="menu">
     <div class="mr-scroll scroll-y" data-rise="16">
@@ -2421,6 +2425,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     sheet.classList.remove('leaving');
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
+    sheet.inert = false;
     slide?.glide.send(0, { delay });
     sinkHome(Boolean(slide), { delay });
     if (fresh) riseRows(sheet, delay);
@@ -2443,6 +2448,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       const slide = slideOf(s), spring = keep ? YIELD : LEAVE;
       s.classList.remove('open');
       s.setAttribute('aria-hidden', 'true');
+      s.inert = true;
       if (slide) {
         s.classList.add('leaving');
         slide.glide.send(slide.span, { speed, spring, done: () => s.classList.remove('leaving') });
