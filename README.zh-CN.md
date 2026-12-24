@@ -127,6 +127,7 @@ CouchSwipe/
 ├── android/         # 原生 Android 客户端与免 Gradle 构建脚本
 ├── ios/             # 原生 iOS 客户端（SwiftUI）
 ├── scripts/         # Mac 打包、签名证书生成
+├── tools/icon/      # 从 web/icon.svg 画出 Mac 和 iOS 的 App 图标
 ├── tools/preview/   # 网页端预览工具：模拟 Mac 服务 + 无头 Pixel 截图
 ├── docs/            # README 截图
 ├── install.sh       # macOS 一键编译、打包与签名
@@ -162,3 +163,5 @@ macOS 对大多数 HDMI / DisplayPort 数字音频输出不提供系统音量控
 ## License
 
 基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 MeloMei。
+
+界面图标来自 [Kubai Icons](https://github.com/kubai087/kubai-icons)（Line 风格），MIT 许可，Copyright (c) 2026 Kubai087 and the Kubai Icons contributors。
