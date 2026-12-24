@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Same paths as web/icon.svg; its 512px plate maps to the 72dp a launcher shows. -->
+    <group android:translateX="22.32" android:translateY="22.32" android:scaleX="0.12375" android:scaleY="0.12375">
+        <path android:pathData="M160 116H352A50 50 0 0 1 402 166V310H110V166A50 50 0 0 1 160 116Z" android:strokeWidth="3">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="116" android:endX="0" android:endY="310">
+                    <item android:offset="0" android:color="#5CFFFFFF" />
+                    <item android:offset="1" android:color="#1FFFFFFF" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="116" android:endX="0" android:endY="310">
+                    <item android:offset="0" android:color="#B3FFFFFF" />
+                    <item android:offset="1" android:color="#0DFFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M220 175.4A13 13 0 0 1 239.4 164.1L296.8 196.7A13 13 0 0 1 296.8 219.3L239.4 251.9A13 13 0 0 1 220 240.6Z" android:fillColor="#FFFFFF" />
+        <!-- The seat's shadow on the back: vectors have no blur, so it is a fade. -->
+        <path android:pathData="M148 262H364V298H148Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="262" android:endX="0" android:endY="298">
+                    <item android:offset="0" android:color="#00000000" />
+                    <item android:offset="1" android:color="#66000000" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M60 258A44 44 0 0 1 148 258V284A14 14 0 0 0 162 298H350A14 14 0 0 0 364 284V258A44 44 0 0 1 452 258V352A44 44 0 0 1 408 396H104A44 44 0 0 1 60 352Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="214" android:endX="0" android:endY="396">
+                    <item android:offset="0" android:color="#FFFFFF" />
+                    <item android:offset="1" android:color="#CFCFD5" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M162 346H350" android:strokeColor="#21000000" android:strokeWidth="6" android:strokeLineCap="round" />
+    </group>
+</vector>

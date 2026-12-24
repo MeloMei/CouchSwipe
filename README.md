@@ -129,6 +129,7 @@ CouchSwipe/
 ├── android/         # Native Android client & Gradle-free build scripts
 ├── ios/             # Native iOS client (SwiftUI)
 ├── scripts/         # Mac packaging, signing identity setup
+├── tools/icon/      # Draws the Mac and iOS app icons from web/icon.svg
 ├── tools/preview/   # Web UI preview: stand-in Mac service + headless Pixel screenshots
 ├── docs/            # README screenshots
 ├── install.sh       # One-command macOS compile, bundle & sign
@@ -164,3 +165,5 @@ In `~/Library/Application Support/CouchSwipe/config.json` (mode `0600`), port `1
 ## License
 
 Licensed under the [MIT License](LICENSE). Copyright (c) 2026 MeloMei.
+
+Interface icons are from [Kubai Icons](https://github.com/kubai087/kubai-icons) (Line style), MIT License, Copyright (c) 2026 Kubai087 and the Kubai Icons contributors.

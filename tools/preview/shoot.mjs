@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startMockMac, DEFAULT_TOKEN } from './mock_mac.mjs';
 
-const CHROME = process.env.COUCHSWIPE_CHROME
+export const CHROME = process.env.COUCHSWIPE_CHROME
   || path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 
 export const PIXEL_9 = { width: 412, height: 915, deviceScaleFactor: 2.625 };
