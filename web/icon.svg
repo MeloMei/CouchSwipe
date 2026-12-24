@@ -1,23 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Source of every app icon: tools/icon/render.mjs draws the Mac and iOS files from it; android/res/drawable repeats the sofa's paths. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FF6E59"/>
-      <stop offset="1" stop-color="#FF9A3E"/>
-    </linearGradient>
-    <linearGradient id="sofa" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFD08A"/>
-      <stop offset="1" stop-color="#F7B45C"/>
-    </linearGradient>
+    <path id="plate" d="M0 160C0 36.5 36.5 0 160 0H352C475.5 0 512 36.5 512 160V352C512 475.5 475.5 512 352 512H160C36.5 512 0 475.5 0 352Z"/>
+    <clipPath id="inside"><use href="#plate"/></clipPath>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#36363B"/><stop offset=".55" stop-color="#1D1D20"/><stop offset="1" stop-color="#121214"/></linearGradient>
+    <radialGradient id="light" cx=".5" cy="0" r=".8"><stop offset="0" stop-color="#FFF" stop-opacity=".16"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF" stop-opacity=".42"/><stop offset=".3" stop-color="#FFF" stop-opacity=".06"/><stop offset="1" stop-color="#FFF" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF" stop-opacity=".36"/><stop offset="1" stop-color="#FFF" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="glassEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF" stop-opacity=".7"/><stop offset="1" stop-color="#FFF" stop-opacity=".05"/></linearGradient>
+    <linearGradient id="porcelain" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#CFCFD5"/></linearGradient>
+    <filter id="soft" x="-20%" y="-30%" width="140%" height="180%"><feGaussianBlur stdDeviation="12"/></filter>
+    <path id="seat" d="M60 258A44 44 0 0 1 148 258V284A14 14 0 0 0 162 298H350A14 14 0 0 0 364 284V258A44 44 0 0 1 452 258V352A44 44 0 0 1 408 396H104A44 44 0 0 1 60 352Z"/>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <path d="M118 210a36 36 0 0 1 36-36h204a36 36 0 0 1 36 36v54H118z" fill="url(#sofa)"/>
-  <rect x="86" y="250" width="70" height="132" rx="35" fill="url(#sofa)"/>
-  <rect x="356" y="250" width="70" height="132" rx="35" fill="url(#sofa)"/>
-  <rect x="132" y="282" width="248" height="100" rx="30" fill="url(#sofa)"/>
-  <rect x="146" y="282" width="220" height="40" rx="20" fill="#FFE1AE"/>
-  <path d="M300 96v150" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round"/>
-  <path d="M300 96c34 6 66 30 70 74" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round"/>
-  <ellipse cx="258" cy="262" rx="58" ry="44" fill="#FFFFFF"/>
-  <path d="M112 156a118 118 0 0 1 96-74" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round" opacity=".92"/>
-  <path d="M146 166a72 72 0 0 1 58-44" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round" opacity=".92"/>
+  <g clip-path="url(#inside)">
+    <use href="#plate" fill="url(#ink)"/>
+    <use href="#plate" fill="url(#light)"/>
+    <!-- .88 keeps the sofa inside the circle a launcher may mask to. -->
+    <g transform="translate(30.72 30.72) scale(.88)">
+      <path d="M160 116H352A50 50 0 0 1 402 166V310H110V166A50 50 0 0 1 160 116Z" fill="url(#glass)" stroke="url(#glassEdge)" stroke-width="3"/>
+      <path d="M220 175.4A13 13 0 0 1 239.4 164.1L296.8 196.7A13 13 0 0 1 296.8 219.3L239.4 251.9A13 13 0 0 1 220 240.6Z" fill="#FFF"/>
+      <use href="#seat" transform="translate(0 12)" opacity=".5" filter="url(#soft)"/>
+      <use href="#seat" fill="url(#porcelain)"/>
+      <path d="M162 346H350" stroke="#000" stroke-opacity=".13" stroke-width="6" stroke-linecap="round"/>
+    </g>
+    <use id="rim" href="#plate" fill="none" stroke="url(#edge)" stroke-width="5"/>
+  </g>
 </svg>
