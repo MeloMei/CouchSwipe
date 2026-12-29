@@ -400,10 +400,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .demo.down{--dy:-1}
 .demo.side,.demo.edge{--dy:0;--dx:1}
 .demo.edge i{left:12px;top:9px;width:3px;height:14px;border-radius:1.5px}
-.demo.list i{left:5px;top:9px;width:10px;height:1.5px;border-radius:1px;box-shadow:0 4px 0 var(--ink),0 8px 0 var(--ink),0 12px 0 var(--ink)}
 .demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .65px var(--mu);opacity:1;transform:scale(1.9)}
 .demo.twice::before{box-shadow:0 0 0 .65px var(--mu),0 0 0 1.75px var(--card),0 0 0 2.4px var(--mu);transform:scale(1.55)}
-.demo.hold::before{box-shadow:0 0 0 1.2px var(--ink)}
+.demo.hold::before{box-shadow:0 0 0 .8px var(--i2)}
 .demo:is(.up,.down)::before{opacity:.55;transform:translate3d(0,calc(var(--dy) * 6px),0) scale(.6)}
 .demo:is(.up,.down) i{transform:translate3d(0,calc(var(--dy) * -4px),0)}
 .demo.side::before{opacity:.55;transform:translate3d(-5px,0,0) scale(.6)}
@@ -417,7 +416,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .demo.twice{--times:2;--span:.32s}
 .demo.hold{--act:demoTap;--span:1.1s}
 .demo.side{--act:demoSide;--span:1s}
-.demo.edge,.demo.list{--act:demoDrag;--span:1s}
+.demo.edge{--act:demoDrag;--span:1s}
 @keyframes demoSwipe{0%{opacity:0;transform:translate3d(0,calc(var(--dy) * 9px),0)}25%{opacity:1;transform:translate3d(0,calc(var(--dy) * 9px),0)}}
 @keyframes demoTap{0%{transform:scale(1.7);opacity:0}45%{transform:scale(.8);opacity:1}}
 @keyframes demoRing{0%,30%{transform:scale(.9);opacity:0}}
@@ -929,12 +928,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   <div class="scrim" data-cmd="close"></div>
   <div class="panel" data-sheet-grab="down">
     <div class="grip"></div>
-    <div class="head"><h3 id="helpTitle">手势</h3></div>
+    <div class="head"><h3 id="helpTitle">手势说明</h3></div>
     <ul class="gestures">
       <li><i class="demo up" style="--row:0" aria-hidden="true"><i></i></i><b>上滑</b><span>下一条</span></li><li><i class="demo down" style="--row:1" aria-hidden="true"><i></i></i><b>下滑</b><span>上一条</span></li>
       <li><i class="demo tap" style="--row:2" aria-hidden="true"><i></i></i><b>轻点</b><span>播放 / 暂停</span></li><li><i class="demo twice" style="--row:3" aria-hidden="true"><i></i></i><b>双击</b><span>点赞</span></li>
       <li><i class="demo hold" style="--row:4" aria-hidden="true"><i></i></i><b>长按不放</b><span>2.0× 倍速，松开恢复</span></li><li><i class="demo side" style="--row:5" aria-hidden="true"><i></i></i><b>左滑 / 右滑</b><span>快退 / 快进</span></li>
-      <li><i class="demo edge" style="--row:6" aria-hidden="true"><i></i></i><b>右侧边缘上下拖</b><span>Mac 音量</span></li><li><i class="demo list" style="--row:7" aria-hidden="true"><i></i></i><b>评论模式上下拖</b><span>滚动评论</span></li>
+      <li><i class="demo edge" style="--row:6" aria-hidden="true"><i></i></i><b>右侧边缘上下拖</b><span>Mac 音量</span></li>
     </ul>
     <button class="cancel" data-cmd="close">知道了</button>
   </div>
