@@ -1682,7 +1682,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (immediate) { statusRev = null; pollDue(0); } else pollDue(holdUnsupported || statusRev === null ? POLL_MS : 0);
   }
   function stopPolling() { pollRun = 0; clearTimeout(pollTimer); pollTimer = 0; supersedeStatusRequest(); }
-  window.addEventListener('online', () => { if (state.link === 'off') startPolling(); });
+  // A request held on the network just left would only time out, so what it was waiting for is asked again on the new one.
+  window.addEventListener('online', () => startPolling());
 
   function sleepRemaining() {
     const s = state.status;
@@ -4618,7 +4619,9 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (!live) { state.baseUrl = endpoint?.baseUrl || ''; state.token = token; return; }
     if (!endpoint) return;
     if (pairAttempt) return pairAttempt.discoveryTimeout ? verifyPairing(pairAttempt, endpoint) : undefined;
-    if (!token || (endpoint.baseUrl === state.baseUrl && token === state.token)) return;
+    if (!token) return;
+    // The Mac is back where it was: no reason to sit out the rest of the retry backoff.
+    if (endpoint.baseUrl === state.baseUrl && token === state.token) { if (state.link === 'off') startPolling(); return; }
     if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return;
     return connectCandidate({ ...endpoint, token, isLocal: false }, false, true);
   }
