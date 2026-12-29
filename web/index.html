@@ -580,11 +580,12 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .rd-head::before{content:"";position:absolute;inset:0 0 -16px;z-index:-1;pointer-events:none;background:linear-gradient(var(--card) var(--rd-head),transparent)}
 .rd-head .grip{margin:0 auto 6px}
 /* Reading on folds the header into a lower bar and scrolling back unfolds it, driven by the scroll position itself on the compositor:
-   no scroll listener, no main-thread work. Without scroll timelines the header simply keeps its height. */
+   no scroll listener, no main-thread work. Without scroll timelines the header simply keeps its height. The fold is counted from where the
+   list landed (--fold-from), so a list that opens further down still greets with its whole header. */
 @supports (animation-timeline:scroll()){@media (prefers-reduced-motion:no-preference){
   .reader .panel{timeline-scope:--rd-scroll}
   .rd-scroll{scroll-timeline:--rd-scroll block}
-  .rd-head,.rd-head .grip,.rd-title,.rd-count,.sr-title,.sr-sub{animation:headFold linear both;animation-timeline:--rd-scroll;animation-range:0 72px}
+  .rd-head,.rd-head .grip,.rd-title,.rd-count,.sr-title,.sr-sub{animation:headFold linear both;animation-timeline:--rd-scroll;animation-range:var(--fold-from,0px) calc(var(--fold-from,0px) + 72px)}
   .rd-head .grip{animation-name:gripFold}
   .rd-title,.sr-title{transform-origin:0 50%;animation-name:titleFold}
   .rd-count,.sr-sub{animation-name:factsFold}
@@ -3634,11 +3635,16 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (snap.totalText) series.totalText = snap.totalText;
     return snap.episodes.length ? { added: mergeEpisodes(snap.episodes) } : null;
   }
+  function landList(top) {
+    els.serScroll.scrollTop = top;
+    series.revealedTop = els.serScroll.scrollTop;
+    els.seriesSheet.style.setProperty('--fold-from', `${series.revealedTop}px`);
+  }
   function forgetSeries(title) {
     series.nodes.forEach((node) => node.el.remove());
     series.nodes.clear();
-    Object.assign(series, { forTitle: title, title: '', totalText: '', items: [], stalls: 0, exhausted: false, problem: null, revealedTop: 0 });
-    els.serScroll.scrollTop = 0;
+    Object.assign(series, { forTitle: title, title: '', totalText: '', items: [], stalls: 0, exhausted: false, problem: null });
+    landList(0);
   }
   // A row is built once per episode; playing and busy repaint it in place, so the mark fades instead of the row being swapped.
   function buildEpisode(ep) {
@@ -3700,9 +3706,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (playing && !series.touched && series.revealedKey !== key && series.nodes.has(key)) {
       const before = series.nodes.get(episodeKey(series.items[Math.max(0, series.items.indexOf(playing) - 1)])), from = scroller.scrollTop;
       series.revealedKey = key;
-      const top = before.el.offsetTop - parseFloat(getComputedStyle(scroller).paddingTop);
-      scroller.scrollTop = top > 0 ? top + 12 : 0; // past the row's own padding, so the folded header leaves no sliver of the row above
-      series.revealedTop = scroller.scrollTop;
+      landList(before.el.offsetTop - parseFloat(getComputedStyle(scroller).paddingTop));
       const glide = clamp(series.revealedTop - from, -140, 140);
       if (firstLoad) els.serList.style.setProperty('--rise', glide ? '56px' : '22px');
       else if (glide && firstLoad === false && !reduceMotion.matches) els.serList.animate({ transform: [`translate3d(0,${glide}px,0)`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
