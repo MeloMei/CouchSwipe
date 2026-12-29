@@ -21,6 +21,7 @@ jobs:
     outputs:
       mac: ${{ steps.scope.outputs.mac }}
       android: ${{ steps.scope.outputs.android }}
+      web: ${{ steps.scope.outputs.web }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,16 +35,20 @@ jobs:
           set -euo pipefail
           mac=true
           android=true
+          web=true
           # web/ is bundled into both apps.
           mac_paths='^(Sources/|web/|Assets/|install\.sh$|scripts/package_mac\.sh$|VERSION$|\.github/workflows/ci\.yml$)'
           android_paths='^(android/|web/|VERSION$|\.github/actions/setup-android/|\.github/workflows/ci\.yml$)'
+          web_paths='^(web/|tools/preview/|\.github/workflows/ci\.yml$)'
           # Without a usable base (manual run, first push, unknown commit), build everything.
           if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] && changed=$(git diff --name-only "$BASE_SHA" HEAD); then
             grep -Eq "$mac_paths" <<< "$changed" || mac=false
             grep -Eq "$android_paths" <<< "$changed" || android=false
+            grep -Eq "$web_paths" <<< "$changed" || web=false
           fi
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
 
   mac:
     needs: changes
@@ -72,3 +77,18 @@ jobs:
       - uses: ./.github/actions/setup-android
       - name: Build unsigned APK
         run: bash android/build_local.sh --unsigned
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Node and Chrome both come with the runner image.
+      - name: Drive the phone UI by touch
+        env:
+          COUCHSWIPE_CHROME: /usr/bin/google-chrome
+        run: node --test tools/preview/flows.test.mjs
