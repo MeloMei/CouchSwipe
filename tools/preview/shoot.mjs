@@ -279,15 +279,18 @@ export class Phone {
     this.finger = null;
   }
 
+  // Touches leave on the gesture's own clock and are answered later: waiting for each answer makes a short swipe last long enough on a
+  // busy machine for the page to read it as a hold.
   async swipe(from, to, { ms = 240, steps = Math.max(4, Math.round(ms / 16)), release = true } = {}) {
     const [start, end] = [await this.resolvePoint(from), await this.resolvePoint(to)];
-    await this.touchDown(start);
+    const began = performance.now(), touches = [this.touchDown(start)];
     for (let i = 1; i <= steps; i++) {
       const k = i / steps;
-      await this.touchMove([start[0] + (end[0] - start[0]) * k, start[1] + (end[1] - start[1]) * k], ms / steps);
-      await sleep(ms / steps);
+      touches.push(this.touchMove([start[0] + (end[0] - start[0]) * k, start[1] + (end[1] - start[1]) * k], ms / steps));
+      await sleep(began + ms * k - performance.now());
     }
-    if (release) await this.touchUp();
+    if (release) touches.push(this.touchUp());
+    await Promise.all(touches);
   }
 
   async hold(target, ms = 600, { release = true } = {}) {
