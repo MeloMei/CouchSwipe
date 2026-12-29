@@ -32,8 +32,10 @@
   --bounce:linear(0,.069,.237,.449,.662,.849,.994,1.092,1.146,1.163,1.153,1.127,1.092,1.057,1.026,1.002,.986,.977,.973,.975,.979,.985,.99,.995,1);--bounce-t:.6s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
   /* The glass level (15 clear → 95 frosted) is the only input: script writes --glass, every optic below derives from it. */
   --glass:50;--n:calc((var(--glass) - 15) / 80);--ga:calc(.08 + .84 * var(--n));--gb:calc(3px + 33px * var(--n));--gn:calc(.02 + .09 * var(--n));
+  /* --mark fills large areas that stay lit (volume, switches, the playing episode): solid ink on light, dimmed glass on dark, where a white
+     block would glare in an unlit room. A knob resting on it is --mark-ink. */
   color-scheme:light;--cv:#F2F2F4;--card:#FFFFFF;--card2:#F7F7F9;--fillc:rgb(0 0 0/.05);--fill2:rgb(0 0 0/.1);--ru:rgb(0 0 0/.075);
-  --ink:#111113;--i2:rgb(17 17 19/.7);--mu:rgb(17 17 19/.62);--inv:#FFFFFF;--gt:255 255 255;--rim:255 255 255;
+  --ink:#111113;--i2:rgb(17 17 19/.7);--mu:rgb(17 17 19/.62);--inv:#FFFFFF;--mark:var(--ink);--mark-ink:var(--inv);--gt:255 255 255;--rim:255 255 255;
   --gbr:calc(1.06 - .04 * var(--n));--grim:calc(.95 - .25 * var(--n));--edge:rgb(0 0 0/calc(.05 + var(--n) * .06));
   --drop:0 12px 30px -12px rgb(20 20 28/.22),0 2px 6px -2px rgb(0 0 0/.08);--shadow:0 14px 36px rgb(20 20 28/.14),0 1px 2px rgb(0 0 0/.06);
   --kb:#FFFFFF;--kbsh:0 0 0 .5px rgb(0 0 0/.14),0 1px 4px rgb(0 0 0/.18);--scrim:rgb(20 20 24/.22);
@@ -44,7 +46,7 @@
 }
 :root[data-theme="dark"]{
   color-scheme:dark;--cv:#0F0F11;--card:#1B1B1E;--card2:#26262A;--fillc:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.15);--ru:rgb(255 255 255/.08);
-  --ink:#F2F2F4;--i2:rgb(242 242 244/.72);--mu:rgb(242 242 244/.58);--inv:#111113;--gt:52 52 57;--gbr:calc(1.26 - .2 * var(--n));--grim:calc(.55 - .33 * var(--n));
+  --ink:#F2F2F4;--i2:rgb(242 242 244/.72);--mu:rgb(242 242 244/.58);--inv:#111113;--mark:#85858A;--mark-ink:#F2F2F4;--gt:52 52 57;--gbr:calc(1.26 - .2 * var(--n));--grim:calc(.55 - .33 * var(--n));
   --edge:rgb(0 0 0/.55);--drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);--shadow:0 16px 40px rgb(0 0 0/.5);--scrim:rgb(6 6 8/.55);
   --kb:#F5F5F7;--kbsh:0 0 0 .5px rgb(0 0 0/.4),0 1px 4px rgb(0 0 0/.45);--grain:.05;--grain-blend:overlay;--dark-only:block;--light-only:none;
   --sheen:radial-gradient(closest-side,rgb(255 255 255/.22),rgb(255 255 255/.06) 60%,transparent);
@@ -256,10 +258,10 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 #rail.stretch .rail-cap{transition:opacity .1s,transform var(--bounce-t) var(--bounce)}
 /* A hairline every ten: the rungs above the level are the only scale the capsule needs. */
 #rail .well{position:absolute;inset:6px;z-index:3;border-radius:18px;background:repeating-linear-gradient(to top,transparent 0 calc(10% - 1px),var(--ru) calc(10% - 1px) 10%),var(--fillc);overflow:hidden}
-#rail .fill{position:absolute;inset:0;background:var(--ink);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);transition:transform var(--spring-t) var(--spring)}
+#rail .fill{position:absolute;inset:0;background:var(--mark);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);transition:transform var(--spring-t) var(--spring)}
 /* Only the visible hairline keeps a layer at rest; the capsule's parts get theirs while it is open. */
 #rail.on .fill{will-change:transform}
-#rail.muted .fill{opacity:.3}
+#rail.muted .fill{opacity:.35}
 #rail.step .fill{opacity:0}
 #rail.step .well{background:repeating-linear-gradient(to bottom,var(--fillc) 0 10px,var(--fill2) 10px 12px)}
 /* The readout rides the level by `translate`; `scale` stays free for its entrance, so the two never fight. Under a finger level and
@@ -518,8 +520,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;overflow:hidden;transition:background-color .2s}
 .switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:12px;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);scale:1;transition:translate var(--bounce-t) var(--bounce),scale var(--spring-t) var(--spring),background-color .2s}
 @media (prefers-reduced-motion:no-preference){.press > .switch::after{scale:1.14 1;transition-duration:.1s}}
-[aria-checked="true"] > .switch{background:var(--ink)}
-[aria-checked="true"] > .switch::after{translate:20px 0;background:var(--inv)}
+[aria-checked="true"] > .switch{background:var(--mark)}
+[aria-checked="true"] > .switch::after{translate:20px 0;background:var(--mark-ink)}
 .sec{flex:none;height:58px;border-radius:29px;font-size:16px;font-weight:500}
 /* Armed: the button lights up and a fuse burns down the three seconds a second tap has. */
 #quitOnly{transition:transform var(--tap) var(--ease),background-color .2s,color .2s}
@@ -721,7 +723,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .ep{position:relative;isolation:isolate;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:20px;text-align:left;content-visibility:auto;contain-intrinsic-size:auto 80px}
 .ep::before,.ep::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0}
 .ep::before{z-index:-1;background:var(--fillc);transition:opacity .18s}
-.ep::after,.ep-ring{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ep::after,.ep-ring{box-shadow:inset 0 0 0 1.5px var(--mark)}
 .ep.busy::before,.ep.playing::before,.ep.playing::after{opacity:1}
 .ep.busy::after{opacity:.4;transition:opacity .18s}
 .ring-moving .ep.playing::after{opacity:0;transition:opacity .18s}
@@ -734,6 +736,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
 .ep-meta{margin-top:8px;display:flex;align-items:center;gap:8px;min-height:22px;font-size:14px;line-height:1.2;color:var(--mu);white-space:nowrap}
 .ep-tag{flex:none;height:22px;padding:0 9px;border-radius:11px;background:var(--ink);color:var(--inv);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center}
+:root[data-theme="dark"] .ep-tag{background:var(--fill2);color:var(--ink)}
 .ep.busy .ep-meta{color:var(--ink);font-weight:500}
 .ep-sk{display:flex;align-items:center;gap:12px;padding:12px}
 .ep-sk .ep-cover::after{display:none}
