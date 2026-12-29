@@ -128,8 +128,6 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .tmr svg{font-size:14px}
 .cap.duo{flex:none;padding:0 3px;overflow:hidden}
 .cap.duo button{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
-#axBanner{flex:none;position:relative;z-index:3;align-self:center;max-width:calc(100% - 28px);margin-top:10px;padding:9px 14px;border-radius:14px;background:var(--fillc);color:var(--ink);font-size:13px;display:flex;align-items:center;gap:8px}
-#axBanner svg{font-size:16px}
 /* The remote settles in once per launch: capsules, counter, dock, each a step behind the last. Only the glass itself may fade; an opacity on
    a parent would cut the glass off from the page it bends. */
 #app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:arrive var(--spring-t) var(--spring) backwards}
@@ -216,6 +214,11 @@ body.mode-comment #ticks{opacity:1;will-change:transform}
 #modeChip svg{font-size:16px}
 #modeChip .x{font-size:14px;color:var(--mu)}
 body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
+/* Accessibility is off on the Mac: a glass capsule hung under the top ones. It floats over the pad, so nothing below it ever moves. */
+#axBanner{position:absolute;top:10px;left:50%;z-index:3;width:max-content;max-width:calc(100% - 28px);height:40px;padding:0 16px 0 13px;border-radius:20px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;white-space:nowrap;--ra:170deg;
+  opacity:0;visibility:hidden;transform:translate3d(-50%,-8px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
+#axBanner.on{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .2s,transform var(--spring-t) var(--spring),visibility 0s}
+#axBanner svg{font-size:18px}
 /* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
 #prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 56px),356px);min-height:72px;padding:10px 10px 10px 24px;border-radius:36px;display:flex;align-items:center;gap:12px;
   opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
@@ -329,6 +332,9 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
 .gb{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px}
 .gb.on{background:var(--fillc)}
+/* The Mac is gone: the keys that need it go dim and only More stays lit. */
+.gb > svg{transition:opacity .2s}
+#dock.lost .gb:not(#moreBtn) > svg{opacity:.36}
 /* An icon changes face at the bottom of its pop: a lit outline simply fills in, a different glyph waits for the old one to go. */
 .gb .dual use{transition:opacity .06s}
 .gb .solid{fill:currentColor}
@@ -753,6 +759,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   *,*::before,*::after{transition-property:opacity,visibility,background-color,color,box-shadow!important;transition-duration:.15s!important;transition-delay:0s!important}
   #toast,.rd-note,.vhud,#modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
+  #axBanner{transform:translate3d(-50%,0,0)!important}
   .sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
   .rail-cap,.rail-num,.sld.drag .sld-knob{scale:none!important}
   .rail-cap{translate:none!important}
@@ -810,7 +817,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       <button data-cmd="night-sheet" aria-label="收工与定时息屏" aria-controls="nightSheet"><svg class="i" aria-hidden="true"><use href="#i-power"/></svg></button>
     </div>
   </header>
-  <p id="axBanner" hidden><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>请在 Mac「躺刷」窗口中授权辅助功能</span></p>
 
   <main id="zone" aria-label="触控板">
     <i id="glow" class="glow"></i>
@@ -838,6 +844,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     <button id="modeChip" class="lg" data-rf="cap" data-cmd="comment" aria-label="退出评论滚屏">
       <svg class="i" aria-hidden="true"><use href="#i-updown"/></svg><span>评论滚屏</span><svg class="i x" aria-hidden="true"><use href="#i-close"/></svg>
     </button>
+    <p id="axBanner" class="lg" role="status"><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>在 Mac「躺刷」窗口授权辅助功能</span></p>
     <div id="prompt" class="lg" data-rf="prompt" role="status" aria-hidden="true">
       <span class="pt-copy"><span id="promptTitle"></span><span id="promptSub"></span></span>
       <button id="promptBtn" class="pt-btn"><span id="promptLabel"></span><i class="spin" aria-hidden="true"></i></button>
@@ -1641,7 +1648,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const macName = (s.host || 'Mac').replace(/\.local$/i, ''); // ".local" is the network's suffix, not the Mac's name
     setText(els.conn, online ? macName : link === 'auth' ? '未配对' : link === 'off' ? (nativeBridge() ? '正在寻找 Mac' : '未连接') : '连接中');
     setAttr(els.connCap, 'aria-label', online ? `已连接 ${macName} · 打开收工与定时息屏` : link === 'auth' ? '未配对 · 点按配对' : '未连接 · 点按刷新连接');
-    setHidden(els.axBanner, !(online && s.accessibility === false));
+    setClass(els.axBanner, 'on', online && s.accessibility === false);
+    setClass(els.dock, 'lost', link === 'off');
     setClass(els.muteBtn, 'on', state.muted);
     setAttr(els.muteBtn, 'aria-pressed', String(state.muted));
     setAttr(els.muteBtn, 'aria-label', state.muted ? '已静音，点按取消' : '静音');
