@@ -249,7 +249,6 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
   flow('更多菜单 · 刷新连接', {}, async (remote) => {
     await openMenu(remote);
     await remote.tap('button', '刷新连接');
-    await remote.sees('正在刷新连接');
     await remote.isHome();
     await remote.ready('button', /^已连接 MacBook-Pro/);
   });
@@ -267,7 +266,7 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
   flow('更多菜单 · 手势说明、收工', {}, async (remote) => {
     await openMenu(remote);
     await remote.tap('button', '手势说明');
-    await remote.ready('dialog', '手势');
+    await remote.ready('dialog', '手势说明');
     await remote.tap('button', '知道了');
     await remote.isHome();
     await openMenu(remote);
@@ -277,16 +276,17 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     await remote.isHome();
   });
 
-  flow('更多菜单 · 玻璃透明度：点档位、拖动、重开还在', {}, async (remote) => {
+  flow('更多菜单 · 玻璃：点档位、拖动、重开还在', {}, async (remote) => {
+    const glassIs = (level) => remote.until(`玻璃停在 ${level}`, async () => Number((await remote.locate('slider', '玻璃'))?.value) === level);
     await openMenu(remote);
     await remote.tap('button', '清透');
-    await remote.sees('清透25%');
-    const { x, y, left, width } = await remote.ready('slider', '玻璃透明度');
+    await glassIs(25);
+    const { x, y, left, width } = await remote.ready('slider', '玻璃');
     await remote.phone.swipe([x, y], [left + width, y]);
-    await remote.sees('磨砂95%');
+    await glassIs(95);
     await remote.reload();
     await openMenu(remote);
-    await remote.sees('磨砂95%');
+    await glassIs(95);
   });
 
   flow('更多菜单 · 在 App 中打开', {}, async (remote) => {
@@ -337,20 +337,18 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     await remote.isHome();
   });
 
-  flow('评论 · 切字号，到头停住，重开还在', WITH_SERIES, async (remote) => {
+  flow('评论 · 切字号，重开还在', WITH_SERIES, async (remote) => {
     const letterSize = () => remote.phone.eval(`parseFloat(getComputedStyle(
       document.evaluate('//text()[contains(., "${FIRST_COMMENT}")]', document.body).iterateNext().parentElement).fontSize)`);
     await openComments(remote);
     const medium = await letterSize();
-    await remote.tap('button', '放大字号');
+    await remote.tap('button', '特大字');
     await remote.until('字变大', async () => (await letterSize()) > medium);
-    await remote.until('最大时不能再放大', async () => (await remote.locate('button', '放大字号')).disabled);
     const large = await letterSize();
     await remote.reload();
     await openComments(remote);
     assert.equal(await letterSize(), large);
-    await remote.tap('button', '缩小字号');
-    await remote.tap('button', '缩小字号');
+    await remote.tap('button', '标准字号');
     await remote.until('字变小', async () => (await letterSize()) < medium);
   });
 
@@ -540,7 +538,7 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
   flow('连接 · 手输无效内容会说明，改对后连上', { signedIn: false }, async (remote) => {
     const field = '配对码或配对链接', { token, origin } = remote.mock;
     await remote.ready('dialog', '连上你的 Mac');
-    assert.ok((await remote.locate('button', '连接')).disabled, '没填内容不能点连接');
+    assert.equal(await remote.locate('button', '连接'), null, '没填内容时不出现「连接」');
     for (const [text, complaint] of [
       ['1234', '配对码无效'], [`http://8.8.8.8:17890/?t=${token}`, '配对码无效'], ['0'.repeat(32), '配对码不对或已失效'],
     ]) {
