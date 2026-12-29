@@ -32,6 +32,9 @@
   --bounce:linear(0,.069,.237,.449,.662,.849,.994,1.092,1.146,1.163,1.153,1.127,1.092,1.057,1.026,1.002,.986,.977,.973,.975,.979,.985,.99,.995,1);--bounce-t:.6s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
   /* The glass level (15 clear → 95 frosted) is the only input: script writes --glass, every optic below derives from it. */
   --glass:50;--n:calc((var(--glass) - 15) / 80);--ga:calc(.08 + .84 * var(--n));--gb:calc(3px + 33px * var(--n));--gn:calc(.02 + .09 * var(--n));
+}
+/* A palette dresses whatever carries data-theme: the page, or one control while a change of palette is on its way across (toggleTheme). */
+:root,[data-theme="light"]{
   color-scheme:light;--cv:#F2F2F4;--card:#FFFFFF;--card2:#F7F7F9;--fillc:rgb(0 0 0/.05);--fill2:rgb(0 0 0/.1);--ru:rgb(0 0 0/.075);
   --ink:#111113;--i2:rgb(17 17 19/.7);--mu:rgb(17 17 19/.62);--inv:#FFFFFF;--gt:255 255 255;--rim:255 255 255;
   --gbr:calc(1.06 - .04 * var(--n));--grim:calc(.95 - .25 * var(--n));--edge:rgb(0 0 0/calc(.05 + var(--n) * .06));
@@ -42,7 +45,7 @@
   --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.9),transparent 74%),radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.6),transparent 74%),
     radial-gradient(74% 9% at 50% 90%,rgb(0 0 0/.08),transparent 78%),linear-gradient(180deg,#F2F2F4,#EDEDF0 40%,#E9E9EC 78%,#F2F2F4);
 }
-:root[data-theme="dark"]{
+[data-theme="dark"]{
   color-scheme:dark;--cv:#0F0F11;--card:#1B1B1E;--card2:#26262A;--fillc:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.15);--ru:rgb(255 255 255/.08);
   --ink:#F2F2F4;--i2:rgb(242 242 244/.72);--mu:rgb(242 242 244/.58);--inv:#111113;--gt:52 52 57;--gbr:calc(1.26 - .2 * var(--n));--grim:calc(.55 - .33 * var(--n));
   --edge:rgb(0 0 0/.55);--drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);--shadow:0 16px 40px rgb(0 0 0/.5);--scrim:rgb(6 6 8/.55);
@@ -54,6 +57,7 @@
 /* Asked for less transparency: the glass turns nearly solid, whatever the level says. */
 @media (prefers-reduced-transparency:reduce){:root{--ga:.94;--gb:18px}}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+[data-theme]{color:var(--ink)}
 [hidden]{display:none!important}
 html,body{height:100%;background:var(--cv);color:var(--ink);overflow:hidden;overscroll-behavior:none;touch-action:none;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font:400 14px/1.4 var(--font);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
@@ -107,6 +111,10 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 /* ── shell ── */
 #app{position:absolute;inset:0;display:flex;flex-direction:column}
 .air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none}
+/* The other palette's air, seen through a disc that opens from the theme key (toggleTheme). The disc scales and the air inside is scaled back
+   by as much, so it stands still; it lies under the glass, which bends the rim on its way past. */
+.wave{position:absolute;left:calc(var(--x) - var(--r));top:calc(var(--y) - var(--r));z-index:0;width:calc(var(--r) * 2);height:calc(var(--r) * 2);border-radius:50%;overflow:hidden;pointer-events:none}
+.wave .air{left:calc(var(--r) - var(--x));top:calc(var(--r) - var(--y) - 60px);right:auto;bottom:auto;width:100vw;height:calc(100dvh + 120px);transform-origin:var(--x) calc(var(--y) + 60px);outline:2px solid var(--cv)}
 .grain{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
 #top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
@@ -349,9 +357,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   body.deep #app{transform:scale(.93)}
   body.deep #backstage{opacity:1}
 }
-/* Changing palette (toggleTheme): a still of the old one lies over the live page while a hole opens in it. No default fade, never in a finger's way. */
-::view-transition{pointer-events:none}
-::view-transition-old(root){animation:none;mix-blend-mode:normal}
 /* Hand-off from the menu to a sheet: the menu clears the stage in the first third, the sheet starts once it is mostly gone. */
 #moreSheet.yield .mr{transition-duration:.08s}
 #moreSheet.open.late .mr{transition-delay:.07s}
@@ -788,7 +793,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 </svg>
 
 <div id="app" class="arrive">
-  <i class="air" id="air"></i><i class="grain"></i>
+  <i class="air" id="air"></i><i class="wave" id="wave" hidden><i class="air"></i></i><i class="grain"></i>
   <header id="top">
     <button id="connCap" class="cap conn lg" data-rf="cap" data-cmd="conn">
       <i id="lamp" class="lamp hollow wait"></i><span id="conn">连接中</span>
@@ -1163,49 +1168,64 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 
   /* ── theme ── */
   const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' }; // equal to --cv and MainActivity BG_DARK / BG_LIGHT
-  const isDark = () => document.documentElement.dataset.theme === 'dark';
+  // `theme` is the palette asked for; the page itself puts it on once the wave has crossed it.
+  const page = document.documentElement;
+  let theme = page.dataset.theme, wave = null;
   function syncTheme() {
-    const dark = isDark();
-    themeColor.setAttribute('content', dark ? CANVAS.dark : CANVAS.light);
-    callBridge('setSystemBarStyle', dark);
-    callBridge('setThemePreference', dark ? 'dark' : 'light');
+    themeColor.setAttribute('content', CANVAS[theme]);
+    callBridge('setSystemBarStyle', theme === 'dark');
+    callBridge('setThemePreference', theme);
   }
-  // `theme` is the palette asked for; the page may take a frame to wear it, so a second tap always flips the request, never the screen.
-  let theme = isDark() ? 'dark' : 'light', themeReveal = null;
-  function wearTheme() {
-    if (document.documentElement.dataset.theme === theme) return;
-    const running = new Set(document.getAnimations());
-    document.documentElement.dataset.theme = theme;
-    // One atomic swap: colour transitions the new palette starts land at once instead of restyling every frame for 200ms.
-    for (const animation of document.getAnimations()) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
-    syncTheme();
+  // Puts a palette on the page or on one control, or (without one) hands the control back to the page's. One atomic swap: colour transitions
+  // it starts land at once instead of restyling every frame for 200ms.
+  function dress(el, palette) {
+    const running = new Set(el.getAnimations({ subtree: true }));
+    if (palette) el.dataset.theme = palette; else delete el.dataset.theme;
+    for (const animation of el.getAnimations({ subtree: true })) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
   }
-  // The new palette opens as a circle from the switch that asked for it. Only the old look is captured: a page captured for its new look
-  // too would be a picture until the end and lose every tap. A second tap completes the reveal at once and starts the next.
+  // The new palette opens as a circle from the key that asked for it: its air spreads under the glass on the compositor, and every control
+  // changes the moment the rim gets to it. Nothing is a picture, so nothing stops answering; another tap turns the wave round where it is.
+  const WAVE = { ms: 520, stepMs: 8, fromPx: 22, leadMs: 20, parts: '#app > .grain, .cap, #axBanner, #zone > :not(.swp), .swp > *, #dock' };
+  function startWave(source) {
+    const centre = (el) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
+    const { x, y } = centre(source), reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+    const radius = (ms) => WAVE.fromPx + (reach - WAVE.fromPx) * (1 - Math.cos(Math.PI * clamp(ms / WAVE.ms, 0, 1))) / 2;
+    const parts = [...els.app.querySelectorAll(WAVE.parts)].map((el) => { const at = centre(el); return { el, away: Math.hypot(at.x - x, at.y - y), crossed: false }; });
+    const scales = Array.from({ length: WAVE.ms / WAVE.stepMs + 1 }, (_, i) => radius(i * WAVE.stepMs) / reach), palette = theme;
+    for (const [name, value] of Object.entries({ x, y, r: reach })) els.wave.style.setProperty('--' + name, value + 'px');
+    els.wave.dataset.theme = palette;
+    els.wave.hidden = false;
+    const layers = [[els.wave, (scale) => scale], [els.wave.firstElementChild, (scale) => 1 / scale]].map(([el, at]) => el.animate(
+      scales.map((scale) => ({ transform: `scale(${at(scale).toFixed(5)})` })), { duration: WAVE.ms, fill: 'both' }));
+    const disc = layers[0];
+    let frame = 0;
+    // The rim is drawn by the compositor a frame or two before script can repaint a control, hence the lead.
+    const follow = () => {
+      const rim = radius(disc.currentTime + disc.playbackRate * WAVE.leadMs);
+      for (const part of parts) if (part.crossed !== part.away <= rim) { part.crossed = !part.crossed; dress(part.el, part.crossed ? palette : ''); }
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    disc.onfinish = () => landWave();
+    return {
+      turn() { for (const layer of layers) layer.reverse(); },
+      clear() { cancelAnimationFrame(frame); for (const layer of layers) layer.cancel(); for (const part of parts) delete part.el.dataset.theme; els.wave.hidden = true; },
+    };
+  }
+  // The page takes the palette over from the wave and the controls it dressed: same pixels, so where the wave has passed nothing changes.
+  function landWave() {
+    const crossed = wave;
+    wave = null;
+    if (page.dataset.theme !== theme) dress(page, theme);
+    crossed?.clear();
+  }
   function toggleTheme(source) {
-    const page = document.documentElement;
     theme = theme === 'dark' ? 'light' : 'dark';
     storage.set(KEY.theme, theme);
     haptic('tick');
-    themeReveal?.skipTransition();
-    page.style.viewTransitionName = '';
-    if (!document.startViewTransition || reduceMotion.matches) return wearTheme();
-    const box = source.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
-    const reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
-    const hole = (r) => `path(evenodd, "M-999 -999H9999V9999H-999Z M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z")`;
-    const reveal = themeReveal = document.startViewTransition(() => {
-      wearTheme();
-      if (themeReveal === reveal) page.style.viewTransitionName = 'none';
-    });
-    let opening = null;
-    // A reveal that is skipped (another tap, a hidden page) rejects `ready`; the palette itself has changed by then.
-    reveal.ready.then(() => {
-      opening = page.animate({ clipPath: [hole(1), hole(reach)] }, { duration: 520, easing: 'ease-in-out', fill: 'forwards', pseudoElement: '::view-transition-old(root)' });
-    }, () => {});
-    reveal.finished.finally(() => {
-      opening?.cancel();
-      if (themeReveal === reveal) { themeReveal = null; page.style.viewTransitionName = ''; }
-    });
+    syncTheme();
+    if (reduceMotion.matches) return landWave();
+    if (wave) wave.turn(); else wave = startWave(source);
   }
 
   /* ── liquid glass ── */
@@ -2412,6 +2432,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
 
   function openSheet(sheet) {
+    if (wave) landWave(); // a sheet comes up in one palette
     const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet), delay = leaving.length ? HANDOFF_MS : 0;
     if (!openSheetEl() && !nativeBridge()) history.pushState({ sheet: true }, '');
     hideSheets(sheet);
