@@ -21,7 +21,7 @@
   catch (e) { document.documentElement.dataset.theme = 'dark'; }
 </script>
 <style>
-/* ── tokens: zero chroma, two faces; --cv equals MainActivity BG_LIGHT / BG_DARK, so the system bars never show a seam ── */
+/* ── tokens: zero chroma, two faces; --cv equals bg_light / bg_dark in the Android colors.xml, so the system bars never show a seam ── */
 :root{
   --sa-t:env(safe-area-inset-top,0px);--sa-b:env(safe-area-inset-bottom,0px);--dock-h:66px;
   /* Critically damped: fast, no overshoot, safe to interrupt. A press sinks at once (.press shortens --tap) and eases back. */
@@ -32,8 +32,13 @@
   --bounce:linear(0,.069,.237,.449,.662,.849,.994,1.092,1.146,1.163,1.153,1.127,1.092,1.057,1.026,1.002,.986,.977,.973,.975,.979,.985,.99,.995,1);--bounce-t:.6s;--font:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Roboto",sans-serif;
   /* The glass level (15 clear → 95 frosted) is the only input: script writes --glass, every optic below derives from it. */
   --glass:50;--n:calc((var(--glass) - 15) / 80);--ga:calc(.08 + .84 * var(--n));--gb:calc(3px + 33px * var(--n));--gn:calc(.02 + .09 * var(--n));
+}
+/* A palette dresses whatever carries data-theme: the page, or one control while a change of palette is on its way across (toggleTheme). */
+:root,[data-theme="light"]{
+  /* --mark fills large areas that stay lit (volume, switches, the playing episode): solid ink on light, dimmed glass on dark, where a white
+     block would glare in an unlit room. A knob resting on it is --mark-ink. */
   color-scheme:light;--cv:#F2F2F4;--card:#FFFFFF;--card2:#F7F7F9;--fillc:rgb(0 0 0/.05);--fill2:rgb(0 0 0/.1);--ru:rgb(0 0 0/.075);
-  --ink:#111113;--i2:rgb(17 17 19/.7);--mu:rgb(17 17 19/.62);--inv:#FFFFFF;--gt:255 255 255;--rim:255 255 255;
+  --ink:#111113;--i2:rgb(17 17 19/.7);--mu:rgb(17 17 19/.62);--inv:#FFFFFF;--mark:var(--ink);--mark-ink:var(--inv);--gt:255 255 255;--rim:255 255 255;
   --gbr:calc(1.06 - .04 * var(--n));--grim:calc(.95 - .25 * var(--n));--edge:rgb(0 0 0/calc(.05 + var(--n) * .06));
   --drop:0 12px 30px -12px rgb(20 20 28/.22),0 2px 6px -2px rgb(0 0 0/.08);--shadow:0 14px 36px rgb(20 20 28/.14),0 1px 2px rgb(0 0 0/.06);
   --kb:#FFFFFF;--kbsh:0 0 0 .5px rgb(0 0 0/.14),0 1px 4px rgb(0 0 0/.18);--scrim:rgb(20 20 24/.22);
@@ -42,9 +47,9 @@
   --air:radial-gradient(84% 13% at 50% 21%,rgb(255 255 255/.9),transparent 74%),radial-gradient(70% 22% at 50% 48%,rgb(255 255 255/.6),transparent 74%),
     radial-gradient(74% 9% at 50% 90%,rgb(0 0 0/.08),transparent 78%),linear-gradient(180deg,#F2F2F4,#EDEDF0 40%,#E9E9EC 78%,#F2F2F4);
 }
-:root[data-theme="dark"]{
+[data-theme="dark"]{
   color-scheme:dark;--cv:#0F0F11;--card:#1B1B1E;--card2:#26262A;--fillc:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.15);--ru:rgb(255 255 255/.08);
-  --ink:#F2F2F4;--i2:rgb(242 242 244/.72);--mu:rgb(242 242 244/.58);--inv:#111113;--gt:52 52 57;--gbr:calc(1.26 - .2 * var(--n));--grim:calc(.55 - .33 * var(--n));
+  --ink:#F2F2F4;--i2:rgb(242 242 244/.72);--mu:rgb(242 242 244/.58);--inv:#111113;--mark:#85858A;--mark-ink:#F2F2F4;--gt:52 52 57;--gbr:calc(1.26 - .2 * var(--n));--grim:calc(.55 - .33 * var(--n));
   --edge:rgb(0 0 0/.55);--drop:0 14px 34px -12px rgb(0 0 0/.75),0 2px 6px -2px rgb(0 0 0/.4);--shadow:0 16px 40px rgb(0 0 0/.5);--scrim:rgb(6 6 8/.55);
   --kb:#F5F5F7;--kbsh:0 0 0 .5px rgb(0 0 0/.4),0 1px 4px rgb(0 0 0/.45);--grain:.05;--grain-blend:overlay;--dark-only:block;--light-only:none;
   --sheen:radial-gradient(closest-side,rgb(255 255 255/.22),rgb(255 255 255/.06) 60%,transparent);
@@ -54,6 +59,7 @@
 /* Asked for less transparency: the glass turns nearly solid, whatever the level says. */
 @media (prefers-reduced-transparency:reduce){:root{--ga:.94;--gb:18px}}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+[data-theme]{color:var(--ink)}
 [hidden]{display:none!important}
 html,body{height:100%;background:var(--cv);color:var(--ink);overflow:hidden;overscroll-behavior:none;touch-action:none;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font:400 14px/1.4 var(--font);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
@@ -96,7 +102,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 /* Frost grain grows with the level and breaks up 8-bit banding in the blur. The tile is written out here rather than kept in a token: a url()
    that arrives through var() becomes a new image at every restyle, so a control repainted its whole body on each frame that moved it. */
-.lg::after,i.grain{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+.lg::after,.air::after{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
 .lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:var(--gn);mix-blend-mode:var(--grain-blend)}
 .cap.conn > *,.cap.duo button,.gb,#modeChip > *,#prompt > *,.sbar > button,.sb-rule,.rail-num > *,.vhud > *,.nt-x > *,.rowsw > *,.sec > *{position:relative;z-index:3}
 /* A press slides one soft highlight under the pressed icon of a shared glass body. */
@@ -105,9 +111,18 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .pressing > .sheen{opacity:1;transform:translate3d(var(--sx,0px),0,0) scale(1);transition:opacity .08s,transform .18s var(--ease)}
 
 /* ── shell ── */
-#app{position:absolute;inset:0;display:flex;flex-direction:column}
+/* Always a layer of its own: becoming one only while a sheet is up made every control and the air rasterise again on the first and the last
+   frame of each opening and closing. */
+#app{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;will-change:transform}
+/* The grain is baked into the air it lies on. As a blended layer over it, it made the whole remote an off-screen group on every frame. */
 .air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none}
-.grain{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
+.air::after{content:"";position:absolute;inset:0;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-position:0 60px}
+/* The other palette's air, seen through a disc that opens from the theme key (toggleTheme). The disc scales and the air inside is scaled back
+   by as much, so it stands still; it lies under the glass, which bends the rim on its way past. */
+.wave{position:absolute;left:calc(var(--x) - var(--r));top:calc(var(--y) - var(--r));z-index:0;width:calc(var(--r) * 2);height:calc(var(--r) * 2);border-radius:50%;overflow:hidden;pointer-events:none}
+.wave .air{left:calc(var(--r) - var(--x));top:calc(var(--r) - var(--y) - 60px);right:auto;bottom:auto;width:100vw;height:calc(100dvh + 120px);transform-origin:var(--x) calc(var(--y) + 60px);outline:2px solid var(--cv)}
+/* The grain's average tone stands in for the grain: this air is rasterised at the scale it starts from, where noise would cost the first frame. */
+.wave .air::after{background:rgb(128 128 128/.1)}
 #top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
 .cap.conn{min-width:0;padding:0 16px 0 15px;gap:9px;font-size:15px;font-weight:500}
@@ -116,20 +131,31 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 /* Disconnected reads by shape, not colour: the solid dot becomes a hollow ring. */
 .lamp.hollow{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink)}
 .lamp.wait{opacity:.5}
+/* Connected says itself once, on the lamp: the dot lands and one ring leaves it. */
+.lamp::after{content:"";position:absolute;inset:-8px;border-radius:50%;box-shadow:inset 0 0 0 1.25px var(--ink);opacity:0}
+@media (prefers-reduced-motion:no-preference){
+  .lamp:not(.hollow){animation:lampLand var(--bounce-t) var(--bounce)}
+  .lamp:not(.hollow)::after{animation:lampEcho .7s var(--ease) .06s}
+}
+@keyframes lampLand{from{transform:scale(.5)}}
+@keyframes lampEcho{from{opacity:.75;transform:scale(.34)}to{opacity:0;transform:none}}
 .tmr{flex:none;display:flex;align-items:center;gap:5px;margin-left:1px;padding-left:10px;border-left:1px solid var(--ru);color:var(--i2);font-weight:500}
 .tmr svg{font-size:14px}
 .cap.duo{flex:none;padding:0 3px;overflow:hidden}
 .cap.duo button{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
-#axBanner{flex:none;position:relative;z-index:3;align-self:center;max-width:calc(100% - 28px);margin-top:10px;padding:9px 14px;border-radius:14px;background:var(--fillc);color:var(--ink);font-size:13px;display:flex;align-items:center;gap:8px}
-#axBanner svg{font-size:16px}
 /* The remote settles in once per launch: capsules, counter, dock, each a step behind the last. Only the glass itself may fade; an opacity on
-   a parent would cut the glass off from the page it bends. */
+   a parent would cut the glass off from the page it bends. No control starts further off than half its height, so a tap aimed at where it
+   will rest already lands on it. */
 #app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:arrive var(--spring-t) var(--spring) backwards}
 #app.arrive .cap{--from:-18px}
 #app.arrive .quiet{--from:22px;animation-delay:.025s}
-#app.arrive #dock{--from:34px;animation-delay:.05s}
+#app.arrive #dock{--from:20px;animation-delay:.05s}
 @keyframes arrive{from{opacity:0;transform:translate3d(0,var(--from),0)}}
 @media (prefers-reduced-motion:reduce){#app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:fadeIn .15s both}}
+/* Glass nobody can see yet sits out the launch, unless a touch calls for it: even at opacity 0 it is painted, and WebView compiles every
+   shader afresh on each cold start, with the first frame waiting for all of them. Script lets it in piece by piece afterwards. */
+#rail:not(.on) .standby,.lens.standby:not(.blip),.vhud.standby:not(.on),.sheet:not(.open) .standby,#nightSheet.standby:not(.open){visibility:hidden}
+body:is(.charging,.holding) .lens.standby{visibility:visible}
 
 /* ── touchpad: no card, just air ── */
 #zone{position:relative;z-index:2;flex:1;min-height:0;overflow:hidden;touch-action:none}
@@ -143,7 +169,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .glow.on{opacity:.8;will-change:transform;transition-duration:.12s}
 :root[data-theme="dark"] .glow.on{opacity:.42}
 /* A gesture's receipt is one large light word in the middle, then the pad falls quiet again. */
-.say{position:absolute;left:0;right:11%;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transform:scale(.92);transition:opacity .22s,transform 0s .22s}
+.say{position:absolute;left:0;right:0;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transform:scale(.92);transition:opacity .22s,transform 0s .22s}
 body.saying .say{opacity:1;transform:none;transition:opacity .16s,transform var(--spring-t) var(--spring)}
 body.saying .say.armed{opacity:.42}
 body.holding .say,#rail.on ~ .swp .say{opacity:0!important}
@@ -157,19 +183,19 @@ body.saying .say.armed + .quiet{opacity:.35}
 .wheel > i{font-style:normal;height:1em}
 .wheel i i{display:block;font-style:normal;height:1em}
 /* Seek: three chevrons run the way the video jumps, above the word. */
-.seek{position:absolute;left:0;right:11%;top:38%;margin-top:-84px;display:flex;justify-content:center;font-size:36px}
+.seek{position:absolute;left:0;right:0;top:38%;margin-top:-84px;display:flex;justify-content:center;font-size:36px}
 .seek.back{transform:scaleX(-1)}
 .seek svg{margin:0 -7px;opacity:0;stroke-width:1.4}
 /* The counter yields at once when the series capsule arrives, but drops back only after the capsule has mostly faded. */
 body.has-series .quiet{transform:translate3d(0,-64px,0)}
 body:not(.has-series) .quiet{transition-delay:0s,.14s}
-#intro{position:absolute;left:0;right:11%;top:16%;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
+#intro{position:absolute;left:0;right:0;top:16%;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
 body.intro #intro{opacity:1}
-#intro p{font-size:13.5px;color:var(--i2);white-space:nowrap}
+#intro p{font-size:15px;color:var(--i2);white-space:nowrap}
 #intro b{font-weight:600;color:var(--ink)}
 /* Hold lens: a glass circle charges while a ring closes around it (faint at first, so a tap that lifts early never flashes it); at 2.0× the
    ring bursts outward and the lens snaps to size. A tap throws the play and pause halves of its glyph apart in the same lens. */
-.lens{position:absolute;left:44.5%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.86);transition:opacity .16s,transform .2s var(--ease);--ra:150deg}
+.lens{position:absolute;left:50%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.86);transition:opacity .16s,transform .2s var(--ease);--ra:150deg}
 .lens > *{grid-area:1/1;position:relative;z-index:3;transition:opacity .15s}
 .lens .ring{position:absolute;inset:-8px;opacity:0;transition:opacity .15s}
 /* Two clipped halves, each turning a half circle into view: a progress ring that only ever rotates. */
@@ -203,15 +229,20 @@ body.holding .run svg{animation:run 1.05s ease-in-out infinite}
   background:linear-gradient(to bottom,transparent 22px,var(--ru) 22px) 50% 0/54% 23px repeat-y,linear-gradient(to bottom,transparent 114px,var(--fill2) 114px) 0 0/100% 115px repeat-y;
   -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
 body.mode-comment #ticks{opacity:1;will-change:transform}
-#modeChip{position:absolute;top:8px;left:44.5%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
+#modeChip{position:absolute;top:8px;left:50%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
   opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
 #modeChip svg{font-size:16px}
 #modeChip .x{font-size:14px;color:var(--mu)}
 body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
+/* Accessibility is off on the Mac: a glass capsule hung under the top ones. It floats over the pad, so nothing below it ever moves. */
+#axBanner{position:absolute;top:10px;left:50%;z-index:3;width:max-content;max-width:calc(100% - 28px);height:40px;padding:0 16px 0 13px;border-radius:20px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;white-space:nowrap;--ra:170deg;
+  opacity:0;visibility:hidden;transform:translate3d(-50%,-8px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
+#axBanner.on{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .2s,transform var(--spring-t) var(--spring),visibility 0s}
+#axBanner svg{font-size:18px}
 /* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
-#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 32px),380px);min-height:72px;padding:10px 10px 10px 22px;border-radius:36px;display:flex;align-items:center;gap:12px;
+#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 56px),356px);min-height:72px;padding:10px 10px 10px 24px;border-radius:36px;display:flex;align-items:center;gap:12px;
   opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
-#prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s,transform .24s var(--ease),visibility 0s}
+#prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s .05s,transform .24s var(--ease),visibility 0s}
 .pt-copy{flex:1;min-width:0}
 #promptTitle{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #promptSub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -245,10 +276,10 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 #rail.stretch .rail-cap{transition:opacity .1s,transform var(--bounce-t) var(--bounce)}
 /* A hairline every ten: the rungs above the level are the only scale the capsule needs. */
 #rail .well{position:absolute;inset:6px;z-index:3;border-radius:18px;background:repeating-linear-gradient(to top,transparent 0 calc(10% - 1px),var(--ru) calc(10% - 1px) 10%),var(--fillc);overflow:hidden}
-#rail .fill{position:absolute;inset:0;background:var(--ink);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);transition:transform var(--spring-t) var(--spring)}
+#rail .fill{position:absolute;inset:0;background:var(--mark);opacity:.9;transform-origin:50% 100%;transform:scaleY(0);transition:transform var(--spring-t) var(--spring)}
 /* Only the visible hairline keeps a layer at rest; the capsule's parts get theirs while it is open. */
 #rail.on .fill{will-change:transform}
-#rail.muted .fill{opacity:.3}
+#rail.muted .fill{opacity:.35}
 #rail.step .fill{opacity:0}
 #rail.step .well{background:repeating-linear-gradient(to bottom,var(--fillc) 0 10px,var(--fill2) 10px 12px)}
 /* The readout rides the level by `translate`; `scale` stays free for its entrance, so the two never fight. Under a finger level and
@@ -273,7 +304,7 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
   opacity:0;visibility:hidden;transform:translate3d(0,20px,0) scale(.56,.86);transition:opacity .1s,transform .16s var(--ease),visibility 0s .16s}
 /* It floats up as a small pill and opens sideways; once the body is there the two halves slide apart from the middle and the rule draws
    between them. Leaving is one quick fold. The slide lives on `translate`, so a press keeps `transform` to itself. */
-.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .14s,transform var(--spring-t) var(--spring),visibility 0s}
+.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .14s .05s,transform var(--spring-t) var(--spring),visibility 0s}
 .sbar > button{height:44px;border-radius:22px;display:flex;align-items:center;transition:transform var(--tap) var(--ease),color .15s,opacity .08s,translate 0s .1s}
 .sbar.on > button{transition:transform var(--tap) var(--ease),color .15s,opacity .2s .08s,translate var(--spring-t) var(--spring) .05s}
 .sbar:not(.on) > button{opacity:0}
@@ -309,22 +340,31 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .burst .spark{width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--ink)}
 #toast,.rd-note{left:50%;padding:11px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:15px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
-#toast{position:fixed;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px)}
+/* Always just above tonight's counter, so neither ever covers the other. A long line wraps after a
+   comma instead of losing its end. */
+#toast{position:fixed;bottom:calc(var(--sa-b) + var(--dock-h) + 74px);z-index:45;width:max-content;max-width:min(calc(100% - 40px),300px);line-height:1.4;text-align:center;text-wrap:balance;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 #toast.on,.rd-note.on{opacity:1;transform:translate3d(-50%,0,0)}
 #toast.warn{font-weight:600}
-/* With the series capsule up a toast rides above it instead of covering the button just pressed; over the finish-up layer it sits in the
-   empty air under the title, clear of every control. */
-body.has-series #toast{bottom:calc(var(--sa-b) + 26px + var(--dock-h) + 112px)}
+/* The series capsule lifts the counter by 64px and the toast with it; over the finish-up layer the toast sits in the empty air under the
+   title, clear of every control. */
+body.has-series #toast{bottom:calc(var(--sa-b) + var(--dock-h) + 138px)}
 body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
 .gb{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px}
 .gb.on{background:var(--fillc)}
+/* The Mac is gone: the keys that need it go dim and only More stays lit. */
+.gb > svg{transition:opacity .2s}
+#dock.lost .gb:not(#moreBtn) > svg{opacity:.36}
 /* An icon changes face at the bottom of its pop: a lit outline simply fills in, a different glyph waits for the old one to go. */
 .gb .dual use{transition:opacity .06s}
 .gb .solid{fill:currentColor}
 .gb.lit .solid{opacity:1}
 .gb.on > .dual .f{transition-delay:.05s}
-#moreBtn svg{transition:transform var(--spring-t) var(--spring)}
+/* Muting draws the sound back into the speaker, outermost wave first; unmuting lets it out again from the inside. */
+#muteBtn .wave{transform-origin:9.6px 12px;transition:opacity .12s var(--wait-out),transform .3s var(--ease) var(--wait-out)}
+#muteBtn.on .wave{opacity:0;transform:scale(.3);transition:opacity .1s var(--wait-in),transform .16s var(--ease) var(--wait-in)}
+#muteBtn.on > .dual :is(.o,.f){transition-delay:.13s}
+#moreBtn > svg{transition:transform var(--spring-t) var(--spring)}
 body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
@@ -339,19 +379,20 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   transform:translate3d(0,110%,0);will-change:transform}
 .sheet.open .panel{transform:none}
+/* A closed sheet waits just past its edge with its raster kept (it is inert, so it takes no focus), and each row that rises on arrival is a
+   layer before and after: an opening only moves what is already drawn. Until its turn comes after launch it is on .standby. */
+.sheet :is(.panel,.mr),#nightSheet{visibility:visible}
+[data-rise] > *{will-change:transform}
 /* Depth: while a sheet is up the whole remote sinks away from the glass. The backstage it leaves behind starts the colour of its own edge and
    darkens as it sinks, so the rounded corners never pop in; `sunk` outlives `deep` until the remote is all the way back. */
 #backstage{position:absolute;inset:0;z-index:-1;background:#B4B4B7;opacity:0;pointer-events:none}
 :root[data-theme="dark"] #backstage{background:#050507}
 #nightDim{z-index:4;pointer-events:none;will-change:auto}
 @media (prefers-reduced-motion:no-preference){
-  body.sunk #app{border-radius:34px;overflow:hidden;will-change:transform}
+  body.sunk #app{border-radius:34px}
   body.deep #app{transform:scale(.93)}
   body.deep #backstage{opacity:1}
 }
-/* Changing palette (toggleTheme): a still of the old one lies over the live page while a hole opens in it. No default fade, never in a finger's way. */
-::view-transition{pointer-events:none}
-::view-transition-old(root){animation:none;mix-blend-mode:normal}
 /* Hand-off from the menu to a sheet: the menu clears the stage in the first third, the sheet starts once it is mostly gone. */
 #moreSheet.yield .mr{transition-duration:.08s}
 #moreSheet.open.late .mr{transition-delay:.07s}
@@ -378,10 +419,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .demo.down{--dy:-1}
 .demo.side,.demo.edge{--dy:0;--dx:1}
 .demo.edge i{left:12px;top:9px;width:3px;height:14px;border-radius:1.5px}
-.demo.list i{left:5px;top:9px;width:10px;height:1.5px;border-radius:1px;box-shadow:0 4px 0 var(--ink),0 8px 0 var(--ink),0 12px 0 var(--ink)}
 .demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .65px var(--mu);opacity:1;transform:scale(1.9)}
 .demo.twice::before{box-shadow:0 0 0 .65px var(--mu),0 0 0 1.75px var(--card),0 0 0 2.4px var(--mu);transform:scale(1.55)}
-.demo.hold::before{box-shadow:0 0 0 1.2px var(--ink)}
+.demo.hold::before{box-shadow:0 0 0 .8px var(--i2)}
 .demo:is(.up,.down)::before{opacity:.55;transform:translate3d(0,calc(var(--dy) * 6px),0) scale(.6)}
 .demo:is(.up,.down) i{transform:translate3d(0,calc(var(--dy) * -4px),0)}
 .demo.side::before{opacity:.55;transform:translate3d(-5px,0,0) scale(.6)}
@@ -395,7 +435,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .demo.twice{--times:2;--span:.32s}
 .demo.hold{--act:demoTap;--span:1.1s}
 .demo.side{--act:demoSide;--span:1s}
-.demo.edge,.demo.list{--act:demoDrag;--span:1s}
+.demo.edge{--act:demoDrag;--span:1s}
 @keyframes demoSwipe{0%{opacity:0;transform:translate3d(0,calc(var(--dy) * 9px),0)}25%{opacity:1;transform:translate3d(0,calc(var(--dy) * 9px),0)}}
 @keyframes demoTap{0%{transform:scale(1.7);opacity:0}45%{transform:scale(.8);opacity:1}}
 @keyframes demoRing{0%,30%{transform:scale(.9);opacity:0}}
@@ -408,8 +448,11 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
   opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
-/* The menu keeps its raster while closed (the closed sheet is inert, so it takes no focus): opening moves a ready layer instead of painting glass mid-spring. */
-#moreSheet .mr{visibility:visible;will-change:transform}
+/* The menu's glass is clear enough to read through, so whatever sits on the pad behind it steps out first and returns once it has folded. */
+.swp,#rail{transition:opacity .16s .08s}
+body:has(#moreSheet.open) :is(.swp,#rail){opacity:0;transition:opacity .1s}
+body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transform var(--spring-t) var(--spring)}
+#moreSheet .mr{will-change:transform}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
@@ -418,8 +461,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mi-sw > span{flex:1;min-width:0}
 .mr hr{flex:none;border:0;height:1px;background:var(--ru);margin:4px 12px}
 .ga{flex:none;padding:10px 14px 6px}
-.ga-h{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--i2)}
-#glassOut{color:var(--ink);font-weight:500}
+.ga-h{font-size:14px;color:var(--i2)}
 .ga-track{padding:0 13px;margin:0 -1px}
 #updateCard{flex:none;margin:4px 4px 6px;padding:12px 10px 12px 14px;border-radius:20px;background:var(--fillc);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .update-copy{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
@@ -445,18 +487,21 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   box-shadow:inset 0 1px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.4),inset 0 0 8px rgb(255 255 255/.45),0 0 0 .5px rgb(0 0 0/.18),0 3px 10px rgb(0 0 0/.22)}
 .gpre{position:relative;height:36px}
 .gpre button{position:absolute;top:0;height:36px;padding:0 10px;translate:-50% 0;font-size:13px;color:var(--mu);white-space:nowrap;scale:1;transition:color .15s,scale var(--bounce-t) var(--bounce)}
+.gpre button::after{content:"";position:absolute;inset:-4px}
 .gpre button[aria-pressed="true"]{color:var(--ink);font-weight:500;scale:1.1}
 
 /* ── finish up: the remote slides away under a full-height layer of plain air; every control sits in the lower half, where a lying thumb
    reaches. In the dark the lit parts are dimmed glass, so the last screen of the night never glares. Parts that both travel and swell are
    placed with `translate`: `scale` is applied outside `transform` and would stretch the distance too. ── */
-#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-100%,0);will-change:transform}
+#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-105%,0);will-change:transform}
 :root[data-theme="dark"] #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
 #nightSheet.open{transform:none}
 /* The layer carries spare canvas above its top edge, so landing past its place or being pulled down never shows a gap. */
 #nightSheet::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:140px;background:var(--cv)}
 #nightSheet.folding::before{display:none}
-#nightSheet .air{top:0;bottom:0}
+/* Only the remote's air drifts with a swipe and needs the spare 60px; still air keeps its pool of light whole above the bottom edge. */
+:is(#nightSheet,#pair) .air{top:0;bottom:0;will-change:auto}
+:is(#nightSheet,#pair) .air::after{background-position:0 0}
 /* This layer is opaque still air, so its glass has nothing behind it to bend or blur: it keeps tint, rim and grain but samples no backdrop,
    and the whole layer slides as one pre-rasterised plane instead of re-running a refraction pass per control per frame. */
 #nightSheet .lg{-webkit-backdrop-filter:none;backdrop-filter:none}
@@ -467,22 +512,26 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .nt-fill{flex:1}
 .ntm{flex:none}
 .ntm-h{display:flex;justify-content:space-between;align-items:center;height:44px;padding:0 4px;font-size:15px;color:var(--i2)}
-#sleepCancel{height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
+/* With no timer the label comes down to its word, and both rise apart again when the digits need the room. */
+.ntm-h span{transition:transform var(--spring-t) var(--spring)}
+#nightSheet:not(.timing) .ntm-h span{transform:translate3d(0,48px,0)}
+#sleepCancel{height:44px;margin-right:-6px;padding:0 10px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
 #nightSheet.timing #sleepCancel{visibility:visible}
 /* One fixed box for both states: starting or cancelling the timer rescales the digits in place and nothing below them moves. */
-.ntm-r{position:relative;height:104px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
+.ntm-r{position:relative;height:108px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
 #nightValue{height:72px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:72px;white-space:nowrap;transform-origin:0 100%;transition:transform .26s var(--ease),color .26s}
 #nightSheet.timing #nightValue{transition:transform var(--bounce-t) var(--bounce),color .26s}
-#nightSheet:not(.timing) #nightValue{transform:scale(.4722);color:var(--mu)}
-#nightSheet:not(.open) #nightValue{transition:none}
+/* The digits grow into place; the word that replaces them simply appears at its own size. */
+#nightSheet:not(.timing) #nightValue{transform:translate3d(0,18px,0) scale(.4722);font-weight:500;color:var(--i2);transition:none}
+#nightSheet:not(.open) :is(#nightValue,.ntm-h span){transition:none}
 /* The countdown is a row of one-line windows; a digit that changes rolls through its own window and the others hold still. */
 .cd{display:inline-block;position:relative;height:72px;vertical-align:top;overflow-y:clip}
 .cd b{display:block;font-weight:inherit}
 .cd b + b{position:absolute;left:0;top:0}
 /* What is left of the night's timer, as a hairline under the digits: it shoots across when the timer starts, then draws in with the minutes. */
-#nightRun{position:absolute;left:4px;right:4px;bottom:27px;height:2px;border-radius:1px;background:var(--i2);opacity:0;transform-origin:0 50%;transition:opacity .15s}
-#nightSheet.timing #nightRun{opacity:.4}
-#nightSub{height:24px;margin-top:8px;font-size:14px;line-height:24px;color:var(--mu)}
+#nightRun{position:absolute;left:4px;right:4px;bottom:29px;height:2px;border-radius:1px;background:var(--i2);opacity:0;transform-origin:0 50%;transition:opacity .06s}
+#nightSheet.timing #nightRun{opacity:.4;transition:opacity .15s}
+#nightSub{height:24px;margin-top:12px;font-size:14px;line-height:24px;color:var(--mu)}
 .ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
 .ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;translate:calc(var(--ti) * 100%) 0;transition:translate var(--spring-t) var(--spring),opacity .15s}
 .ntm-c.lit .ln{opacity:1}
@@ -495,8 +544,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .switch{width:48px;height:28px;border-radius:14px;background:var(--fill2);position:relative;flex:none;overflow:hidden;transition:background-color .2s}
 .switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:12px;background:#FFFFFF;box-shadow:0 1px 3px rgb(0 0 0/.22);scale:1;transition:translate var(--bounce-t) var(--bounce),scale var(--spring-t) var(--spring),background-color .2s}
 @media (prefers-reduced-motion:no-preference){.press > .switch::after{scale:1.14 1;transition-duration:.1s}}
-[aria-checked="true"] > .switch{background:var(--ink)}
-[aria-checked="true"] > .switch::after{translate:20px 0;background:var(--inv)}
+[aria-checked="true"] > .switch{background:var(--mark)}
+[aria-checked="true"] > .switch::after{translate:20px 0;background:var(--mark-ink)}
 .sec{flex:none;height:58px;border-radius:29px;font-size:16px;font-weight:500}
 /* Armed: the button lights up and a fuse burns down the three seconds a second tap has. */
 #quitOnly{transition:transform var(--tap) var(--ease),background-color .2s,color .2s}
@@ -521,38 +570,54 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #lightsOut{position:fixed;inset:0;z-index:19;background:#08080A;opacity:0;pointer-events:none}
 #lastLine{position:fixed;left:0;right:0;top:50%;z-index:21;height:2px;margin-top:-1px;border-radius:1px;background:#F2F2F4;box-shadow:0 0 14px rgb(242 242 244/.5);opacity:0;pointer-events:none}
 
-/* ── pairing: no card, just type on the canvas; the controls sit under the thumb and the overlay fades away over the live remote. Arriving,
-   the canvas covers the remote first and then the words come in; leaving, the words go first. ── */
-#pair{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--cv);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  padding:calc(var(--sa-t) + 56px) 24px calc(var(--sa-b) + 12vh);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .2s var(--ease) .1s,visibility 0s .3s}
+/* ── pairing: the sofa from the app icon, its backrest drawn as the Mac's window with the one button to press lit; the controls sit under the
+   thumb. It stands in the same air as the remote, so arriving and leaving only trade what is in the room: the words go twice as fast as the
+   canvas, and the remote is already landing as it clears. ── */
+#pair{position:fixed;inset:0;z-index:30;overflow:hidden;background:var(--cv);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .18s var(--ease),visibility 0s .18s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
-.pair-in{width:100%;max-width:380px;margin:auto auto 0;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
+.pair-in{position:absolute;inset:0;max-width:428px;margin:0 auto;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:calc(var(--sa-t) + 24px) 24px calc(var(--sa-b) + 32px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
+.pair-in > :not(.sofa){flex:none}
+/* Four drawings in one frame, each its own layer, so the seat can give and the window can light without redrawing anything. */
+.sofa{flex:1 1 0;min-height:0;position:relative;margin-bottom:12px;--porcelain:#FFFFFF;--porcelain-2:#DEDEE1;--pane:.1;--pane-2:.04;--lip:rgb(255 255 255/.95);--lip-2:rgb(17 17 19/.1);--crease:rgb(0 0 0/.1);--cast:rgb(20 20 24/.2)}
+:root[data-theme="dark"] .sofa{--porcelain:#8F8F92;--porcelain-2:#48484B;--pane:.17;--pane-2:.05;--lip:rgb(255 255 255/.5);--lip-2:rgb(255 255 255/.04);--crease:rgb(0 0 0/.28);--cast:rgb(0 0 0/.55)}
+.sofa svg{position:absolute;left:50%;top:50%;width:min(296px,100%);height:min(254px,100%);overflow:visible;transform:translate3d(-50%,-50%,0)}
+.sofa .key{transition:opacity .12s}
+.sofa .screen{opacity:.16;transition:opacity .3s .12s}
+@media (max-height:520px){.sofa{display:none}.pair-in{justify-content:flex-end}}
+/* Paired: the button goes out, the picture comes on and somebody sits down. */
+#pair.done .key{opacity:0}
+#pair.done .screen{opacity:1}
+@media (prefers-reduced-motion:no-preference){#pair.done .seat{animation:sit .62s .1s}}
+@keyframes sit{0%{transform:translate3d(-50%,-50%,0);animation-timing-function:var(--ease)}26%{transform:translate3d(-50%,calc(-50% + 7px),0) scale(1.025,.95);animation-timing-function:var(--bounce)}to{transform:translate3d(-50%,-50%,0)}}
 #pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform var(--spring-t) var(--spring) .06s}
 .pair-in h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-wrap:balance}
 /* Two lines are always reserved, so swapping the instruction for an error never moves the controls. */
-#pairText{min-height:3.1em;margin:10px 0 24px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
+#pairText{min-height:3.1em;margin:10px 0 18px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
 #pairText span{display:inline-block}
 #pairText.err{color:var(--ink);font-weight:500}
 #pairText.swap{opacity:0;transition-duration:.09s}
-#pair .opt{height:54px;margin:0;border-radius:18px}
-#pair .opt:disabled{opacity:.4;cursor:default}
-#pair .opt.busy,#pair .opt.done{opacity:1}
+#pair .opt{height:56px;margin:0;border-radius:28px;font-size:16px}
+#pairScanBtn:disabled:not(.busy,.done){color:var(--mu);background:var(--fillc)}
 /* Connecting breathes; connected draws its own tick, stroke by stroke, before the overlay leaves. */
 #pair .opt.busy{animation:pairBusy 1.6s ease-in-out infinite}
 @keyframes pairBusy{50%{opacity:.6;transform:scale(.975)}}
 #pair .opt svg path{stroke-width:2.4;stroke-dasharray:1}
 @media (prefers-reduced-motion:no-preference){#pair .opt svg path{animation:pairTick .32s var(--ease) .06s backwards}}
 @keyframes pairTick{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-#pairInput{display:block;width:100%;height:54px;padding:0 18px;border:0;border-radius:18px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;-webkit-user-select:text;user-select:text;touch-action:manipulation}
+/* The field carries one button at a time, whichever can be used right now: paste while it is empty, connect once there is something in it. */
+.pair-field{position:relative}
+.pair-actions{position:absolute;right:6px;top:6px;display:grid;justify-items:end}
+#pair .pair-actions .opt{grid-area:1/1;width:auto;height:44px;padding:0 20px;border-radius:22px;font-size:15px;transition:var(--sink,transform var(--spring-t) var(--spring)),opacity .16s .06s,visibility 0s}
+#pair .pair-actions .opt:disabled:not(.busy,.done){opacity:0;visibility:hidden;transition:opacity .08s,visibility 0s .08s}
+#pairInput{display:block;width:100%;height:56px;padding:0 126px 0 22px;border:0;border-radius:28px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;-webkit-user-select:text;user-select:text;touch-action:manipulation}
 #pairInput:focus{box-shadow:inset 0 0 0 1px var(--i2)}
 #pairInput[aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--ink)}
-#pairInput::placeholder{color:var(--mu)}
-.pair-actions{display:flex;gap:10px;margin-top:10px}
-.pair-actions button{flex:1}
-#pairScanBtn:not([hidden]) ~ #pairManualBox{margin-top:12px}
+#pairInput::placeholder{color:var(--i2)}
+#pairScanBtn:not([hidden]) ~ .pair-field{margin-top:12px}
 #pairManualBox:not([hidden]){animation:pairRise .24s var(--ease) both}
 @keyframes pairRise{from{opacity:0;transform:translate3d(0,8px,0)}}
-.pair-link{display:block;margin:6px auto 0;height:44px;padding:0 16px;border-radius:99px;color:var(--i2);font-size:14.5px;font-weight:500;transition:transform var(--tap) var(--ease),opacity .15s}
+.pair-link{display:block;margin:4px auto 0;height:44px;padding:0 16px;border-radius:22px;color:var(--i2);font-size:15px;font-weight:500;transition:transform var(--tap) var(--ease),opacity .15s}
 .pair-link:active{opacity:.55}
 
 /* ── reader drawers (comments, series): bedside-size type on a matte card; the phone reads what the big screen shows ── */
@@ -568,11 +633,12 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .rd-head::before{content:"";position:absolute;inset:0 0 -16px;z-index:-1;pointer-events:none;background:linear-gradient(var(--card) var(--rd-head),transparent)}
 .rd-head .grip{margin:0 auto 6px}
 /* Reading on folds the header into a lower bar and scrolling back unfolds it, driven by the scroll position itself on the compositor:
-   no scroll listener, no main-thread work. Without scroll timelines the header simply keeps its height. */
+   no scroll listener, no main-thread work. Without scroll timelines the header simply keeps its height. The fold is counted from where the
+   list landed (--fold-from), so a list that opens further down still greets with its whole header. */
 @supports (animation-timeline:scroll()){@media (prefers-reduced-motion:no-preference){
   .reader .panel{timeline-scope:--rd-scroll}
   .rd-scroll{scroll-timeline:--rd-scroll block}
-  .rd-head,.rd-head .grip,.rd-title,.rd-count,.sr-title,.sr-sub{animation:headFold linear both;animation-timeline:--rd-scroll;animation-range:0 72px}
+  .rd-head,.rd-head .grip,.rd-title,.rd-count,.sr-title,.sr-sub{animation:headFold linear both;animation-timeline:--rd-scroll;animation-range:var(--fold-from,0px) calc(var(--fold-from,0px) + 72px)}
   .rd-head .grip{animation-name:gripFold}
   .rd-title,.sr-title{transform-origin:0 50%;animation-name:titleFold}
   .rd-count,.sr-sub{animation-name:factsFold}
@@ -584,15 +650,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
 .rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
 .rd-count{font-size:15px;font-weight:500;color:var(--mu)}
-/* Three sizes, one thumb: it rests under the small A, between the two, or under the large A. */
-.rd-size{flex:none;position:relative;display:flex;align-items:center;height:38px;margin-right:4px;border-radius:19px;background:var(--fillc)}
-.rd-size button{position:relative;width:46px;height:38px;display:grid;place-items:center;color:var(--ink);font-weight:600;line-height:1}
-#cmtSmaller{padding:2px 12px 0 0;font-size:13px}
-#cmtLarger{padding-left:12px;font-size:19px}
-.rd-size button:disabled{cursor:default}
-.rd-size i{position:absolute;left:3px;top:3px;width:28px;height:32px;border-radius:14px;background:var(--fill2);transform:translate3d(29px,0,0);transition:transform var(--spring-t) var(--spring)}
+/* Three sizes, three letters, one thumb under the chosen one. Each stop is a 44px target; the capsule around them is drawn slimmer. */
+.rd-size{flex:none;position:relative;display:flex;height:44px;margin-right:2px}
+.rd-size::before{content:"";position:absolute;inset:3px 0;border-radius:19px;background:var(--fillc)}
+.rd-size button{position:relative;width:44px;height:44px;display:grid;place-items:center;color:var(--mu);font-size:16px;font-weight:600;line-height:1;transition:color .15s}
+.rd-size button:first-of-type{font-size:13px}
+.rd-size button:last-of-type{font-size:20px}
+.rd-size button[aria-pressed="true"]{color:var(--ink)}
+.rd-size i{position:absolute;left:3px;top:6px;width:38px;height:32px;border-radius:16px;background:var(--fill2);transform:translate3d(44px,0,0);transition:transform var(--spring-t) var(--spring)}
 [data-size="s"] .rd-size i{transform:none}
-[data-size="l"] .rd-size i{transform:translate3d(58px,0,0)}
+[data-size="l"] .rd-size i{transform:translate3d(88px,0,0)}
+@media (max-width:379px){.rd-count{display:none}}
 .rd-scroll{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:var(--rd-top) var(--rd-x) 20px}
 .cmt,.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 /* Rows away from the view skip style, layout and paint, so a reflow, an appended page or a scroll only works on what is visible; `auto`
@@ -696,7 +764,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .ep{position:relative;isolation:isolate;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:20px;text-align:left;content-visibility:auto;contain-intrinsic-size:auto 80px}
 .ep::before,.ep::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0}
 .ep::before{z-index:-1;background:var(--fillc);transition:opacity .18s}
-.ep::after,.ep-ring{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ep::after,.ep-ring{box-shadow:inset 0 0 0 1.5px var(--mark)}
 .ep.busy::before,.ep.playing::before,.ep.playing::after{opacity:1}
 .ep.busy::after{opacity:.4;transition:opacity .18s}
 .ring-moving .ep.playing::after{opacity:0;transition:opacity .18s}
@@ -709,12 +777,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .ep-title{font-size:17.5px;line-height:1.42;font-weight:500;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
 .ep-meta{margin-top:8px;display:flex;align-items:center;gap:8px;min-height:22px;font-size:14px;line-height:1.2;color:var(--mu);white-space:nowrap}
 .ep-tag{flex:none;height:22px;padding:0 9px;border-radius:11px;background:var(--ink);color:var(--inv);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center}
+:root[data-theme="dark"] .ep-tag{background:var(--fill2);color:var(--ink)}
 .ep.busy .ep-meta{color:var(--ink);font-weight:500}
 .ep-sk{display:flex;align-items:center;gap:12px;padding:12px}
 .ep-sk .ep-cover::after{display:none}
 
 /* ── photo viewer: always dark so the picture carries the light. The picture is one element that flies between its thumbnail and the stage
-   (transform + clip-path, never layout); script sizes it to fill the stage. Leaving keeps the layer live: a finger landing on the returning
+   (transform and corner radius, never layout); script sizes it to fill the stage. Cropped to a thumbnail it is a rounded frame scaled down
+   further along the cropped axis, with the photo inside scaled back: an animated clip-path would draw the photo anew on every frame. Leaving keeps the layer live: a finger landing on the returning
    picture takes it back. A photo not decoded yet stays invisible, so the previous one never lingers behind the spinner. ── */
 #photoLightbox{--lb-bg:#0C0C0E;--lb-ink:#F2F2F4;--lb-ink-2:rgba(242,242,244,.68);--lb-chip:rgba(255,255,255,.12);--sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
   position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;color:var(--lb-ink);touch-action:none;-webkit-user-select:none;user-select:none}
@@ -724,9 +794,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #photoLightbox.multi .lb-stage{bottom:calc(var(--sa-b) + 84px)}
 /* The picture and, while paging, its neighbour share the stage's one cell; the two elements trade roles on a page turn. */
 .lb-stage > *{grid-area:1/1}
-.lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;pointer-events:auto;will-change:transform;clip-path:inset(0 round 8px);-webkit-touch-callout:none}
-.lb-stage img.peer{pointer-events:none}
-.lb-stage.loading img:not(.peer){visibility:hidden}
+.lb-pic{max-width:100%;max-height:100%;overflow:hidden;border-radius:8px;pointer-events:auto;will-change:transform}
+.lb-pic img{display:block;width:100%;height:100%;object-fit:contain;will-change:transform;-webkit-touch-callout:none}
+.lb-pic.peer{pointer-events:none}
+.lb-stage.loading .lb-pic:not(.peer){visibility:hidden}
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
 .lb-fail{font-size:15px;color:var(--lb-ink-2)}
@@ -743,7 +814,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   *,*::before,*::after{transition-property:opacity,visibility,background-color,color,box-shadow!important;transition-duration:.15s!important;transition-delay:0s!important}
   #toast,.rd-note,.vhud,#modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
-  .sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
+  #axBanner{transform:translate3d(-50%,0,0)!important}
+  .wave,.sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
   .rail-cap,.rail-num,.sld.drag .sld-knob{scale:none!important}
   .rail-cap{translate:none!important}
   .cmt.arrive,.ep.arrive,.cmt.enter,.ep.enter,.rd-in,#pairManualBox:not([hidden]){animation:fadeIn .15s ease both!important}
@@ -764,7 +836,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   <symbol id="i-heart-f" viewBox="0 0 24 24"><path d="M12 19.68L6.4 14.08C5.2 12.88 4 11.88 4 10.28A4.44 4.44 0 0 1 12 7.62A4.44 4.44 0 0 1 20 10.28C20 11.88 18.8 12.88 17.6 14.08Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-cmt" viewBox="0 0 24 24"><path d="M4 12A8 8 0 1 1 12 20H4Z"/><path d="M6.83 12A1.17 1.17 0 1 1 9.17 12A1.17 1.17 0 1 1 6.83 12Z" fill="currentColor" stroke="none"/><path d="M10.83 12A1.17 1.17 0 1 1 13.17 12A1.17 1.17 0 1 1 10.83 12Z" fill="currentColor" stroke="none"/><path d="M14.83 12A1.17 1.17 0 1 1 17.17 12A1.17 1.17 0 1 1 14.83 12Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M10.58 5.79C11.17 4.6 11.45 4.02 12 4.02C12.55 4.02 12.83 4.6 13.42 5.79L14.44 7.86C14.56 8.11 14.65 8.29 14.8 8.39C14.94 8.5 15.14 8.52 15.42 8.56L17.7 8.9C19.01 9.09 19.65 9.18 19.82 9.7C19.99 10.22 19.52 10.67 18.57 11.6L16.92 13.21C16.72 13.4 16.58 13.54 16.52 13.71C16.47 13.88 16.5 14.08 16.55 14.35L16.94 16.62C17.16 17.93 17.27 18.57 16.83 18.89C16.39 19.21 15.81 18.91 14.64 18.29L12.6 17.22C12.35 17.09 12.18 17 12 17C11.82 17 11.65 17.09 11.4 17.22L9.36 18.29C8.19 18.91 7.61 19.21 7.17 18.89C6.73 18.57 6.84 17.93 7.06 16.62L7.45 14.35C7.5 14.08 7.53 13.88 7.48 13.71C7.42 13.54 7.28 13.4 7.08 13.21L5.43 11.6C4.48 10.67 4.01 10.22 4.18 9.7C4.35 9.18 4.99 9.09 6.3 8.9L8.58 8.56C8.86 8.52 9.06 8.5 9.2 8.39C9.35 8.29 9.44 8.11 9.56 7.86Z"/></symbol>
-  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z"/><path d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><use href="#i-speaker"/><path d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z" fill="currentColor"/><path d="M15.2 9.6L20 14.4M20 9.6L15.2 14.4"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M10.4 4.8L4.8 4.8L4.8 10.4M4.8 4.8L10.6 10.6"/><path d="M13.6 19.2L19.2 19.2L19.2 13.6M19.2 19.2L13.4 13.4"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M4 12A1.6 1.6 0 1 1 7.2 12A1.6 1.6 0 1 1 4 12Z" fill="currentColor" stroke="none"/><path d="M10.4 12A1.6 1.6 0 1 1 13.6 12A1.6 1.6 0 1 1 10.4 12Z" fill="currentColor" stroke="none"/><path d="M16.8 12A1.6 1.6 0 1 1 20 12A1.6 1.6 0 1 1 16.8 12Z" fill="currentColor" stroke="none"/></symbol>
@@ -784,11 +857,12 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   <symbol id="i-help" viewBox="0 0 24 24"><path d="M4 12A8 8 0 1 1 20 12A8 8 0 1 1 4 12Z"/><path d="M9.88 8.91A2.2 2.2 0 1 1 12 11.68V13.04"/><path d="M10.72 16.32A1.28 1.28 0 1 1 13.28 16.32A1.28 1.28 0 1 1 10.72 16.32Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M11.2 7.2L7.2 7.2C6.56 7.2 5.95 7.45 5.5 7.9C5.05 8.35 4.8 8.96 4.8 9.6L4.8 16.8C4.8 17.44 5.05 18.05 5.5 18.5C5.95 18.95 6.56 19.2 7.2 19.2L14.4 19.2C15.04 19.2 15.65 18.95 16.1 18.5C16.55 18.05 16.8 17.44 16.8 16.8L16.8 12.8"/><path d="M10.4 13.6L19.2 4.8M14.11 4.8L19.2 4.8L19.2 9.89"/></symbol>
   <symbol id="i-series" viewBox="0 0 24 24"><path d="M4.8 4.8L19.2 4.8"/><path d="M4.8 12L12 12"/><path d="M4.8 19.2L12 19.2"/><path d="M15.2 14.23C15.2 13.15 15.2 12.61 15.6 12.42C16 12.22 16.42 12.54 17.29 13.2L19.06 14.57C19.62 15 19.94 15.25 19.94 15.6C19.94 15.95 19.62 16.2 19.06 16.63L17.29 18C16.42 18.66 16 18.98 15.6 18.78C15.2 18.59 15.2 18.05 15.2 16.97Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4.8 6.4A1.6 1.6 0 0 1 6.4 4.8H8.8A1.6 1.6 0 0 1 10.4 6.4V8.8A1.6 1.6 0 0 1 8.8 10.4H6.4A1.6 1.6 0 0 1 4.8 8.8Z"/><path d="M13.6 6.4A1.6 1.6 0 0 1 15.2 4.8H17.6A1.6 1.6 0 0 1 19.2 6.4V8.8A1.6 1.6 0 0 1 17.6 10.4H15.2A1.6 1.6 0 0 1 13.6 8.8Z"/><path d="M4.8 15.2A1.6 1.6 0 0 1 6.4 13.6H8.8A1.6 1.6 0 0 1 10.4 15.2V17.6A1.6 1.6 0 0 1 8.8 19.2H6.4A1.6 1.6 0 0 1 4.8 17.6Z"/><path d="M13.8 13.8V15.6M19 13.8V13.81M16.4 16.4V16.41M13.8 19V19.01M19 17V19H16.6"/></symbol>
   <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M4 11.36C4 8.98 4 7.47 4.94 6.54C5.87 5.6 7.38 5.6 9.76 5.6L14.24 5.6C16.62 5.6 18.13 5.6 19.06 6.54C20 7.47 20 8.98 20 11.36L20 12.64C20 15.02 20 16.53 19.06 17.46C18.13 18.4 16.62 18.4 14.24 18.4L4 18.4Z"/><path d="M12 8.8L12 11.2"/><path d="M10.85 14.4A1.15 1.15 0 1 1 13.15 14.4A1.15 1.15 0 1 1 10.85 14.4Z" fill="currentColor" stroke="none"/></symbol>
 </svg>
 
 <div id="app" class="arrive">
-  <i class="air" id="air"></i><i class="grain"></i>
+  <i class="air" id="air"></i><i class="wave" id="wave" hidden><i class="air"></i></i>
   <header id="top">
     <button id="connCap" class="cap conn lg" data-rf="cap" data-cmd="conn">
       <i id="lamp" class="lamp hollow wait"></i><span id="conn">连接中</span>
@@ -800,15 +874,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       <button data-cmd="night-sheet" aria-label="收工与定时息屏" aria-controls="nightSheet"><svg class="i" aria-hidden="true"><use href="#i-power"/></svg></button>
     </div>
   </header>
-  <p id="axBanner" hidden><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>请在 Mac「躺刷」窗口中授权辅助功能</span></p>
 
   <main id="zone" aria-label="触控板">
     <i id="glow" class="glow"></i>
     <div id="ticks"></div>
     <div id="rail" aria-hidden="true">
       <div class="line"><i id="railLevel"></i></div>
-      <div id="railCap" class="rail-cap lg" data-rf="rail"><div id="railWell" class="well"><div id="railFill" class="fill"></div></div></div>
-      <div id="railNum" class="rail-num lg" data-rf="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
+      <div id="railCap" class="rail-cap lg standby" data-rf="rail"><div id="railWell" class="well"><div id="railFill" class="fill"></div></div></div>
+      <div id="railNum" class="rail-num lg standby" data-rf="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
     </div>
     <div class="swp" id="swp">
       <div class="say" id="say" aria-live="polite"></div>
@@ -820,7 +893,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       <p><b>轻点</b> 暂停 · <b>双击</b> 点赞 · <b>长按</b> 2× 倍速</p>
       <p><b>右侧边缘</b> 上下拖 · 音量</p>
     </div>
-    <div class="lens lg" id="lens" data-rf="lens" aria-hidden="true">
+    <div class="lens lg standby" id="lens" data-rf="lens" aria-hidden="true">
       <span class="ring"><i><i></i></i><i><i></i></i></span>
       <svg class="i half-play"><use href="#i-playpause"/></svg><svg class="i half-pause"><use href="#i-playpause"/></svg>
       <b>2.0×</b><span class="run"><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg></span>
@@ -828,6 +901,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     <button id="modeChip" class="lg" data-rf="cap" data-cmd="comment" aria-label="退出评论滚屏">
       <svg class="i" aria-hidden="true"><use href="#i-updown"/></svg><span>评论滚屏</span><svg class="i x" aria-hidden="true"><use href="#i-close"/></svg>
     </button>
+    <p id="axBanner" class="lg" role="status"><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span>在 Mac「躺刷」窗口授权辅助功能</span></p>
     <div id="prompt" class="lg" data-rf="prompt" role="status" aria-hidden="true">
       <span class="pt-copy"><span id="promptTitle"></span><span id="promptSub"></span></span>
       <button id="promptBtn" class="pt-btn"><span id="promptLabel"></span><i class="spin" aria-hidden="true"></i></button>
@@ -846,14 +920,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     <button class="gb" id="likeBtn" data-cmd="like" aria-label="点赞"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-heart"/><use class="f solid" href="#i-heart"/></svg></button>
     <button class="gb" id="cmtBtn" data-cmd="comment" aria-label="评论"><svg class="i" aria-hidden="true"><use href="#i-cmt"/></svg></button>
     <button class="gb" data-act="favorite" data-label="已收藏" aria-label="收藏"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-star"/><use class="f solid" href="#i-star"/></svg></button>
-    <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-vol"/><use class="f" href="#i-mute"/></svg></button>
+    <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" viewBox="0 0 24 24" aria-hidden="true"><use class="o" href="#i-speaker"/><path class="wave" style="--wait-in:.04s;--wait-out:.06s" d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path class="wave" style="--wait-in:.02s;--wait-out:.1s" d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path class="wave" style="--wait-in:0s;--wait-out:.14s" d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/><use class="f" href="#i-mute"/></svg></button>
     <button class="gb" data-act="fullscreen" data-label="全屏" aria-label="全屏"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     <button class="gb" id="moreBtn" data-cmd="more-sheet" aria-label="更多" aria-controls="moreSheet"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg><i id="updateDot" hidden aria-hidden="true"></i></button>
   </nav>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="volHud" class="vhud lg" data-rf="cap" aria-hidden="true">
+<div id="volHud" class="vhud lg standby" data-rf="cap" aria-hidden="true">
   <svg class="i vh-on" aria-hidden="true"><use href="#i-vol"/></svg><svg class="i vh-off" aria-hidden="true"><use href="#i-mute"/></svg>
   <i class="vhud-bar"><i id="vhudLevel"></i></i>
   <span id="vhudNum" class="vhud-num"><span class="roll" id="vhudRoll"></span>%</span><span id="vhudStep" class="vhud-num" hidden></span>
@@ -862,7 +936,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 <i id="backstage" aria-hidden="true"></i><i id="nightDim" class="scrim" aria-hidden="true"></i>
 <section id="moreSheet" class="sheet" aria-hidden="true" inert aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
-  <div class="mr lg" data-rf="menu">
+  <div class="mr lg standby" data-rf="menu">
     <div class="mr-scroll scroll-y" data-rise="16">
       <div id="updateCard" hidden>
         <div class="update-copy" role="status"><strong id="updateTitle"></strong><span id="updateDetail" hidden></span></div>
@@ -880,7 +954,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       <hr>
       <button id="volKeysSwitch" class="mi mi-sw" role="switch" aria-checked="true" data-cmd="toggle-vol-keys" hidden><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg><span>实体音量键控 Mac</span><i class="switch"></i></button>
       <div class="ga">
-        <div class="ga-h"><span id="glassLabel">玻璃透明度</span><output id="glassOut" for="glassRange"></output></div>
+        <div id="glassLabel" class="ga-h">玻璃</div>
         <div class="ga-track">
           <div class="rs" id="glassRange" role="slider" tabindex="0" aria-labelledby="glassLabel" aria-valuemin="15" aria-valuemax="95">
             <div class="tr"><div class="fl"></div></div><div class="nw" id="glassNow"><i class="kb" id="glassKnob" data-rf="knob"></i></div>
@@ -897,27 +971,27 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 
 <section id="helpSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel" data-sheet-grab="down">
+  <div class="panel standby" data-sheet-grab="down">
     <div class="grip"></div>
-    <div class="head"><h3 id="helpTitle">手势</h3></div>
+    <div class="head"><h3 id="helpTitle">手势说明</h3></div>
     <ul class="gestures">
       <li><i class="demo up" style="--row:0" aria-hidden="true"><i></i></i><b>上滑</b><span>下一条</span></li><li><i class="demo down" style="--row:1" aria-hidden="true"><i></i></i><b>下滑</b><span>上一条</span></li>
       <li><i class="demo tap" style="--row:2" aria-hidden="true"><i></i></i><b>轻点</b><span>播放 / 暂停</span></li><li><i class="demo twice" style="--row:3" aria-hidden="true"><i></i></i><b>双击</b><span>点赞</span></li>
       <li><i class="demo hold" style="--row:4" aria-hidden="true"><i></i></i><b>长按不放</b><span>2.0× 倍速，松开恢复</span></li><li><i class="demo side" style="--row:5" aria-hidden="true"><i></i></i><b>左滑 / 右滑</b><span>快退 / 快进</span></li>
-      <li><i class="demo edge" style="--row:6" aria-hidden="true"><i></i></i><b>右侧边缘上下拖</b><span>Mac 音量</span></li><li><i class="demo list" style="--row:7" aria-hidden="true"><i></i></i><b>评论模式上下拖</b><span>滚动评论</span></li>
+      <li><i class="demo edge" style="--row:6" aria-hidden="true"><i></i></i><b>右侧边缘上下拖</b><span>Mac 音量</span></li>
     </ul>
     <button class="cancel" data-cmd="close">知道了</button>
   </div>
 </section>
 
-<section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
-  <i class="air"></i><i class="grain"></i>
+<section id="nightSheet" class="sheet standby" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
+  <i class="air"></i>
   <div class="nt-body" data-rise="-26">
     <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <div class="nt-fill" data-sheet-grab="up"></div>
+    <div class="nt-fill" data-sheet-grab="up" data-cmd="close"></div>
     <div class="ntm">
       <div class="ntm-h"><span>定时息屏</span><button id="sleepCancel" data-cmd="sleep-cancel">取消</button></div>
-      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub"></div></div>
+      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub" aria-live="polite"></div></div>
       <div class="ntm-c lg" id="timerChips" role="group" aria-label="定时时长">
         <i class="ln" id="timerBase"></i>
         <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
@@ -939,13 +1013,13 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 
 <section id="commentSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel standby">
     <header class="rd-head" data-sheet-grab="down">
       <div class="grip"></div>
       <div class="rd-bar">
         <h3 id="cmtTitle" class="rd-title">评论<span id="cmtCount" class="rd-count"></span></h3>
-        <div class="rd-size" role="group" aria-label="评论字号">
-          <i aria-hidden="true"></i><button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
+        <div id="cmtSize" class="rd-size" role="group" aria-label="评论字号">
+          <i aria-hidden="true"></i><button data-cmd="reader-size" data-size="s" aria-label="标准字号">A</button><button data-cmd="reader-size" data-size="m" aria-label="大字">A</button><button data-cmd="reader-size" data-size="l" aria-label="特大字">A</button>
         </div>
         <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-cmd="close" aria-label="关闭评论"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -974,7 +1048,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 
 <section id="seriesSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="serTitle">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel standby">
     <header class="rd-head" data-sheet-grab="down">
       <div class="grip"></div>
       <div class="rd-bar">
@@ -1007,7 +1081,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 <section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
   <div id="lbScrim" class="lb-scrim"></div>
   <div id="lbStage" class="lb-stage">
-    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false"><img id="lbPeer" class="peer" alt="" referrerpolicy="no-referrer" draggable="false" hidden><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+    <div id="lbImg" class="lb-pic"><img alt="" referrerpolicy="no-referrer" draggable="false"></div><div id="lbPeer" class="lb-pic peer" hidden><img alt="" referrerpolicy="no-referrer" draggable="false"></div><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
   </div>
   <div id="lbChrome" class="lb-chrome">
     <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -1020,15 +1094,38 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 </section>
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
-  <div class="pair-in">
+  <i class="air"></i>
+  <div class="pair-in scroll-y">
+    <div class="sofa" aria-hidden="true">
+      <svg viewBox="44 44 424 364">
+        <defs>
+          <linearGradient id="sofaPane" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ink);stop-opacity:var(--pane)"/><stop offset="1" style="stop-color:var(--ink);stop-opacity:var(--pane-2)"/></linearGradient>
+          <linearGradient id="sofaLip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--lip)"/><stop offset="1" style="stop-color:var(--lip-2)"/></linearGradient>
+        </defs>
+        <path d="M126 56H386A34 34 0 0 1 420 90V310H92V90A34 34 0 0 1 126 56Z" fill="url(#sofaPane)" stroke="url(#sofaLip)" stroke-width="2"/>
+        <path d="M122 88h.01M142 88h.01M162 88h.01" stroke="var(--mu)" stroke-width="11" stroke-linecap="round" opacity=".6"/>
+      </svg>
+      <svg class="screen" viewBox="44 44 424 364"><path d="M220 145.4A13 13 0 0 1 239.4 134.1L296.8 166.7A13 13 0 0 1 296.8 189.3L239.4 221.9A13 13 0 0 1 220 210.6Z" fill="var(--ink)"/></svg>
+      <svg class="key" viewBox="44 44 424 364"><rect x="350" y="68" width="58" height="40" rx="20" fill="var(--ink)"/><use href="#i-qr" x="365" y="74" width="28" height="28" fill="none" stroke="var(--inv)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="seat" viewBox="44 44 424 364">
+        <defs>
+          <linearGradient id="sofaSeat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--porcelain)"/><stop offset="1" style="stop-color:var(--porcelain-2)"/></linearGradient>
+          <filter id="sofaCast" x="-20%" y="-30%" width="140%" height="180%"><feGaussianBlur stdDeviation="13"/></filter>
+          <path id="sofaShape" d="M60 258A44 44 0 0 1 148 258V284A14 14 0 0 0 162 298H350A14 14 0 0 0 364 284V258A44 44 0 0 1 452 258V352A44 44 0 0 1 408 396H104A44 44 0 0 1 60 352Z"/>
+        </defs>
+        <use href="#sofaShape" transform="translate(0 16)" style="fill:var(--cast)" filter="url(#sofaCast)"/>
+        <use href="#sofaShape" fill="url(#sofaSeat)"/>
+        <path d="M162 346H350" stroke="var(--crease)" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+    </div>
     <h2 id="pairTitle"></h2>
     <p id="pairText" aria-live="polite"></p>
     <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>扫码配对</button>
     <button id="pairSettingsBtn" class="pair-link" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
     <button id="pairToggleManual" class="pair-link" data-cmd="pair-toggle-manual" aria-controls="pairManualBox" hidden>粘贴配对链接</button>
-    <div id="pairManualBox">
-      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="配对码或配对链接" placeholder="粘贴配对码 / 配对链接">
-      <div class="pair-actions"><button id="pairPaste" class="opt" data-cmd="pair-paste" hidden>粘贴</button><button id="pairSubmit" class="opt primary" data-cmd="pair-submit">连接</button></div>
+    <div id="pairManualBox" class="pair-field">
+      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="配对码或配对链接" placeholder="粘贴配对链接">
+      <div class="pair-actions"><button id="pairPaste" class="opt primary" data-cmd="pair-paste">粘贴</button><button id="pairSubmit" class="opt primary" data-cmd="pair-submit">连接</button></div>
     </div>
     <button id="pairClose" class="pair-link" data-cmd="pair-close" hidden>取消</button>
   </div>
@@ -1041,7 +1138,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   /* ── constants ── */
   const KEY = { token: 'douyin_remote_token', prefs: 'douyin_remote_prefs', theme: 'couchswipe_theme', intro: 'couchswipe_intro_seen',
     glass: 'couchswipe_glass', tonight: 'couchswipe_tonight', readerSize: 'couchswipe_comment_size' };
-  const OFFLINE_MESSAGE = '正在寻找你的 Mac（请确认 Mac 已打开「躺刷」）';
+  const OFFLINE_MESSAGE = '连不上 Mac，请确认它已打开「躺刷」', STEPPED_VOLUME_MESSAGE = '当前输出只能按档调音量';
   // Hold: the lens starts charging at 80ms (faint, so a tap never flashes it) and is 2.0× at 320ms; a tap waits 165ms for its twin.
   const HOLD_MS = 320, CHARGE_MS = 80, DOUBLE_TAP_MS = 165, DOUBLE_TAP_RADIUS = 64, TAP_SLOP = 8;
   // The axis is read after 14px, the rail edge commits after 6px; sideways only wins when clearly sideways (a lying thumb drifts diagonal).
@@ -1162,50 +1259,65 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
 
   /* ── theme ── */
-  const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' }; // equal to --cv and MainActivity BG_DARK / BG_LIGHT
-  const isDark = () => document.documentElement.dataset.theme === 'dark';
+  const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' }; // equal to --cv and bg_dark / bg_light in the Android colors.xml
+  // `theme` is the palette asked for; the page itself puts it on once the wave has crossed it.
+  const page = document.documentElement;
+  let theme = page.dataset.theme, wave = null;
   function syncTheme() {
-    const dark = isDark();
-    themeColor.setAttribute('content', dark ? CANVAS.dark : CANVAS.light);
-    callBridge('setSystemBarStyle', dark);
-    callBridge('setThemePreference', dark ? 'dark' : 'light');
+    themeColor.setAttribute('content', CANVAS[theme]);
+    callBridge('setSystemBarStyle', theme === 'dark');
+    callBridge('setThemePreference', theme);
   }
-  // `theme` is the palette asked for; the page may take a frame to wear it, so a second tap always flips the request, never the screen.
-  let theme = isDark() ? 'dark' : 'light', themeReveal = null;
-  function wearTheme() {
-    if (document.documentElement.dataset.theme === theme) return;
-    const running = new Set(document.getAnimations());
-    document.documentElement.dataset.theme = theme;
-    // One atomic swap: colour transitions the new palette starts land at once instead of restyling every frame for 200ms.
-    for (const animation of document.getAnimations()) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
-    syncTheme();
+  // Puts a palette on the page or on one control, or (without one) hands the control back to the page's. One atomic swap: colour transitions
+  // it starts land at once instead of restyling every frame for 200ms.
+  function dress(el, palette) {
+    const running = new Set(el.getAnimations({ subtree: true }));
+    if (palette) el.dataset.theme = palette; else delete el.dataset.theme;
+    for (const animation of el.getAnimations({ subtree: true })) if (animation instanceof CSSTransition && !running.has(animation)) animation.finish();
   }
-  // The new palette opens as a circle from the switch that asked for it. Only the old look is captured: a page captured for its new look
-  // too would be a picture until the end and lose every tap. A second tap completes the reveal at once and starts the next.
+  // The new palette opens as a circle from the key that asked for it: its air spreads under the glass on the compositor, and every control
+  // changes the moment the rim gets to it. Nothing is a picture, so nothing stops answering; another tap turns the wave round where it is.
+  const WAVE = { ms: 520, stepMs: 8, fromPx: 22, leadMs: 20, parts: '.cap, #axBanner, #zone > :not(.swp), .swp > *, #dock' };
+  function startWave(source) {
+    const centre = (el) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
+    const { x, y } = centre(source), reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+    const radius = (ms) => WAVE.fromPx + (reach - WAVE.fromPx) * (1 - Math.cos(Math.PI * clamp(ms / WAVE.ms, 0, 1))) / 2;
+    const parts = [...els.app.querySelectorAll(WAVE.parts)].map((el) => { const at = centre(el); return { el, away: Math.hypot(at.x - x, at.y - y), crossed: false }; });
+    const scales = Array.from({ length: WAVE.ms / WAVE.stepMs + 1 }, (_, i) => radius(i * WAVE.stepMs) / reach), palette = theme;
+    for (const [name, value] of Object.entries({ x, y, r: reach })) els.wave.style.setProperty('--' + name, value + 'px');
+    els.wave.dataset.theme = palette;
+    els.wave.hidden = false;
+    const layers = [[els.wave, (scale) => scale], [els.wave.firstElementChild, (scale) => 1 / scale]].map(([el, at]) => el.animate(
+      scales.map((scale) => ({ transform: `scale(${at(scale).toFixed(5)})` })), { duration: WAVE.ms, fill: 'both' }));
+    const disc = layers[0];
+    let frame = 0;
+    // The rim is drawn by the compositor a frame or two before script can repaint a control, hence the lead.
+    const follow = () => {
+      const rim = radius(disc.currentTime + disc.playbackRate * WAVE.leadMs);
+      for (const part of parts) if (part.crossed !== part.away <= rim) { part.crossed = !part.crossed; dress(part.el, part.crossed ? palette : ''); }
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    disc.onfinish = () => landWave();
+    return {
+      turn() { for (const layer of layers) layer.reverse(); },
+      clear() { cancelAnimationFrame(frame); for (const layer of layers) layer.cancel(); for (const part of parts) delete part.el.dataset.theme; els.wave.hidden = true; },
+    };
+  }
+  // The page takes the palette over from the wave and the controls it dressed: same pixels, so where the wave has passed nothing changes.
+  function landWave() {
+    const crossed = wave;
+    wave = null;
+    if (page.dataset.theme !== theme) dress(page, theme);
+    crossed?.clear();
+  }
   function toggleTheme(source) {
-    const page = document.documentElement;
     theme = theme === 'dark' ? 'light' : 'dark';
     storage.set(KEY.theme, theme);
     haptic('tick');
-    themeReveal?.skipTransition();
-    page.style.viewTransitionName = '';
-    if (!document.startViewTransition || reduceMotion.matches) return wearTheme();
-    const box = source.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
-    const reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
-    const hole = (r) => `path(evenodd, "M-999 -999H9999V9999H-999Z M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z")`;
-    const reveal = themeReveal = document.startViewTransition(() => {
-      wearTheme();
-      if (themeReveal === reveal) page.style.viewTransitionName = 'none';
-    });
-    let opening = null;
-    // A reveal that is skipped (another tap, a hidden page) rejects `ready`; the palette itself has changed by then.
-    reveal.ready.then(() => {
-      opening = page.animate({ clipPath: [hole(1), hole(reach)] }, { duration: 520, easing: 'ease-in-out', fill: 'forwards', pseudoElement: '::view-transition-old(root)' });
-    }, () => {});
-    reveal.finished.finally(() => {
-      opening?.cancel();
-      if (themeReveal === reveal) { themeReveal = null; page.style.viewTransitionName = ''; }
-    });
+    syncTheme();
+    if (reduceMotion.matches) return landWave();
+    if (wave) wave.turn(); else wave = startWave(source);
   }
 
   /* ── liquid glass ── */
@@ -1296,11 +1408,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
   }
   function renderGlass() {
-    const text = `${glassName(glassLevel)} ${glassLevel}%`;
-    els.glassOut.textContent = text;
     els.glassRange.style.setProperty('--p', glassFraction(glassLevel).toFixed(4));
     els.glassRange.setAttribute('aria-valuenow', String(glassLevel));
-    els.glassRange.setAttribute('aria-valuetext', text);
+    els.glassRange.setAttribute('aria-valuetext', `${glassName(glassLevel)} ${glassLevel}%`);
     for (const b of els.glassPresets.children) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === glassLevel));
   }
   // The only way the level changes. Landing on a named stop is a hitstop: one small swell of the knob, no positional overshoot.
@@ -1406,8 +1516,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function reportFailure(err) {
     if (err?.kind === 'auth' || err?.kind === 'cancelled' || Date.now() - lastFailureAt < FAILURE_TOAST_GAP_MS) return;
     lastFailureAt = Date.now();
-    toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
     haptic('warn');
+    // The card already says the Mac is lost, so it answers for itself unless a sheet covers it.
+    if (macLost() && !openSheetEl()) return hitstop(els.prompt);
+    toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
   }
   // Every audio-bearing request takes a sequence number, so a read that started before a volume write was acknowledged never restores
   // the pre-write value; `volumeRevision` ties an action to the drag or key step still pending.
@@ -1576,7 +1688,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (immediate) { statusRev = null; pollDue(0); } else pollDue(holdUnsupported || statusRev === null ? POLL_MS : 0);
   }
   function stopPolling() { pollRun = 0; clearTimeout(pollTimer); pollTimer = 0; supersedeStatusRequest(); }
-  window.addEventListener('online', () => { if (state.link === 'off') startPolling(); });
+  // A request held on the network just left would only time out, so what it was waiting for is asked again on the new one.
+  window.addEventListener('online', () => startPolling());
 
   function sleepRemaining() {
     const s = state.status;
@@ -1585,15 +1698,18 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const activeSleepMinutes = () => { const total = state.status?.sleepTimerTotalSec; return sleepRemaining() && total > 0 && total % 60 === 0 ? total / 60 : null; };
   // What the centre of the pad offers when the big screen is not ready to be swiped.
   const PROMPTS = {
-    off: { title: '正在寻找你的 Mac', sub: '请确认 Mac 已打开「躺刷」', action: '刷新', cmd: 'reconnect' },
-    opening: { title: '正在打开抖音', sub: '进入推荐流后即可盲操', action: '开刷中…', cmd: '' },
-    idle: { title: '抖音未运行', sub: '一键打开并进入推荐流', action: '一键开刷', cmd: 'launch' },
-    discover: { title: '抖音在精选页', sub: '切到推荐流再刷', action: '切到推荐', cmd: 'launch' },
-    other: { title: '抖音不在推荐流', sub: '切回推荐流再刷', action: '切回推荐', cmd: 'launch' },
-    background: { title: '抖音不在前台', sub: '切回大屏继续刷', action: '切回大屏', cmd: 'launch' },
+    off: { title: '正在寻找你的 Mac', sub: '打开 Mac 上的「躺刷」', action: '刷新', cmd: 'reconnect' },
+    searching: { title: '正在寻找你的 Mac', sub: '打开 Mac 上的「躺刷」', action: '正在刷新', cmd: '' },
+    opening: { title: '正在打开抖音', sub: '', action: '开刷中…', cmd: '' },
+    idle: { title: '抖音未运行', sub: '', action: '一键开刷', cmd: 'launch' },
+    discover: { title: '抖音在精选页', sub: '', action: '切到推荐', cmd: 'launch' },
+    other: { title: '抖音不在推荐流', sub: '', action: '切回推荐', cmd: 'launch' },
+    background: { title: '抖音不在前台', sub: '', action: '切回大屏', cmd: 'launch' },
   };
   function promptKind(s, online) {
     if (state.link === 'off') return 'off';
+    // A refresh asked for on the card is answered on the card: it stays up and its button turns until the Mac is there or not.
+    if (state.link === 'connecting' && macLost()) return 'searching';
     if (!online) return '';
     if (state.watching || s.douyinOpening === true) return 'opening';
     if (s.douyinRunning === false) return 'idle';
@@ -1602,6 +1718,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
   // Eyes are on the big screen, so the pad says by touch when something needs attention and when it is fixed.
   let shownPromptKind = '', wasOnline = false;
+  const macLost = () => shownPromptKind === 'off' || shownPromptKind === 'searching';
   function renderPrompt(kind) {
     const copy = PROMPTS[kind], previous = shownPromptKind;
     shownPromptKind = kind;
@@ -1610,6 +1727,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (copy) {
       setText(els.promptTitle, copy.title);
       setText(els.promptSub, copy.sub);
+      setHidden(els.promptSub, !copy.sub);
       setText(els.promptLabel, copy.action);
       setAttr(els.promptBtn, 'data-cmd', copy.cmd);
       setDisabled(els.promptBtn, !copy.cmd);
@@ -1625,12 +1743,13 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const macName = (s.host || 'Mac').replace(/\.local$/i, ''); // ".local" is the network's suffix, not the Mac's name
     setText(els.conn, online ? macName : link === 'auth' ? '未配对' : link === 'off' ? (nativeBridge() ? '正在寻找 Mac' : '未连接') : '连接中');
     setAttr(els.connCap, 'aria-label', online ? `已连接 ${macName} · 打开收工与定时息屏` : link === 'auth' ? '未配对 · 点按配对' : '未连接 · 点按刷新连接');
-    setHidden(els.axBanner, !(online && s.accessibility === false));
+    setClass(els.axBanner, 'on', online && s.accessibility === false);
     setClass(els.muteBtn, 'on', state.muted);
     setAttr(els.muteBtn, 'aria-pressed', String(state.muted));
     setAttr(els.muteBtn, 'aria-label', state.muted ? '已静音，点按取消' : '静音');
     const prompt = promptKind(s, online);
     renderPrompt(prompt);
+    setClass(els.dock, 'lost', macLost());
     if (online) wasOnline = true;
     renderSeriesBar(online && !prompt && s.hasSeries === true);
     if (!gesture.volume) renderRailIdle();
@@ -1724,12 +1843,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     };
   }
   let toastTimer = 0, sayTimer = 0, introTimer = 0, lensTimer = 0;
+  // Eyes are on the big screen: a longer line stays longer.
+  const TOAST_MS = { base: 1400, perChar: 60 };
   function toast(text, tone) {
     els.toast.textContent = text;
     els.toast.classList.toggle('warn', tone === 'warn');
     els.toast.classList.add('on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => els.toast.classList.remove('on'), 1700);
+    toastTimer = setTimeout(() => els.toast.classList.remove('on'), TOAST_MS.base + TOAST_MS.perChar * text.length);
   }
   // A gesture's receipt is one large word; `armed` previews where a swipe past its threshold will land, until the finger lifts.
   function say(text, armed = false) {
@@ -1788,8 +1909,23 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     clearTimeout(button._litTimer);
     button._litTimer = setTimeout(() => button.classList.remove('lit'), SAY_MS);
   }
+  // Once the remote has settled, what is on standby is painted ahead of its first use: one piece at a time, and never under a finger,
+  // because each one holds up the screen while its shaders compile. The timeout is for WebView, which offers no idle time on a still page.
+  const STANDBY_GAP_MS = 120, STANDBY_WAIT_MS = 300, standby = [...document.querySelectorAll('.standby')];
+  const admitStandby = () => setTimeout(() => requestIdleCallback(() => {
+    if (gesture.id === null) standby.shift()?.classList.remove('standby');
+    if (standby.length) admitStandby();
+  }, { timeout: STANDBY_WAIT_MS }), STANDBY_GAP_MS);
   // The remote settles in from the markup's .arrive on launch, and once more when the pairing overlay lifts off a live Mac.
-  els.dock.addEventListener('animationend', (e) => { if (e.target === els.dock) els.app.classList.remove('arrive'); });
+  els.dock.addEventListener('animationend', (e) => {
+    if (e.target !== els.dock) return;
+    els.app.classList.remove('arrive');
+    if (standby.length) admitStandby();
+  });
+  // In the app the entrance waits for the shell: its clock would run out behind the first frame, which takes longer to compile than the
+  // entrance takes to play. That frame shows the remote at rest instead, so everything the entrance needs is compiled before it moves.
+  if (nativeBridge()) els.app.classList.remove('arrive');
+  window.__onPageOnScreen = (behindSplash) => { if (behindSplash) els.app.classList.add('arrive'); else admitStandby(); };
   els.pair.addEventListener('transitionstart', (e) => {
     if (e.target === els.pair && e.propertyName === 'opacity' && state.link === 'ok' && !els.pair.classList.contains('open')) els.app.classList.add('arrive');
   });
@@ -2057,7 +2193,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function noticeHdmi() {
     if (hdmiNoticeShown) return;
     hdmiNoticeShown = true;
-    toast('当前为 HDMI 输出 · 改为按档调节音量', 'warn');
+    toast(STEPPED_VOLUME_MESSAGE, 'warn');
   }
   function beginVolume() {
     clearTimeout(railCollapseTimer);
@@ -2178,7 +2314,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     secondTap = false;
     if (pendingTap) {
       clearTimeout(pendingTap.timer);
-      if (Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y) < DOUBLE_TAP_RADIUS) secondTap = true; else flushPendingTap();
+      // Paired by when the finger moved: touches held back during launch arrive all at once, however far apart they were made.
+      const twin = e.timeStamp - pendingTap.lifted < DOUBLE_TAP_MS && Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y) < DOUBLE_TAP_RADIUS;
+      if (twin) secondTap = true; else flushPendingTap();
     }
     // The rail edge belongs to volume: the finger is told at once that it grabbed the rail (a tick and the hairline swelling under it,
     // both before any travel), and pausing there before a drag must not start 2× and swallow the drag.
@@ -2297,7 +2435,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       return doLike(point);
     }
     acknowledgeTap(point);
-    pendingTap = { x: gesture.x0, y: gesture.y0, timer: setTimeout(flushPendingTap, DOUBLE_TAP_MS) };
+    pendingTap = { x: gesture.x0, y: gesture.y0, lifted: e.timeStamp, timer: setTimeout(flushPendingTap, DOUBLE_TAP_MS) };
   }
 
   // Releases anything held (2× speed above all) when the page is hidden mid-gesture.
@@ -2412,6 +2550,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
 
   function openSheet(sheet) {
+    if (wave) landWave(); // a sheet comes up in one palette
+    for (const el of [sheet, ...sheet.querySelectorAll('.standby')]) el.classList.remove('standby'); // asked for before its turn
     const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet), delay = leaving.length ? HANDOFF_MS : 0;
     if (!openSheetEl() && !nativeBridge()) history.pushState({ sheet: true }, '');
     hideSheets(sheet);
@@ -2423,7 +2563,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
     const slide = slideOf(sheet), fresh = !sheet.classList.contains('open') && (slide ? !slide.glide.moving() : getComputedStyle(sheet).visibility === 'hidden');
     sheetOpenedAt = performance.now();
-    if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1));
+    if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1.05)); // the resting places in the stylesheet: clear of the edge, shadow included
     sheet.classList.remove('leaving');
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
@@ -2468,8 +2608,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     hideSheets(undefined, speed);
     if (depth) history.go(-depth);
   }
-  // A tap on the scrim right after opening is the second half of a double tap on the opener, not a decision to leave.
-  const scrimClose = (target) => !(target.classList.contains('scrim') && performance.now() - sheetOpenedAt < 200);
+  // A tap beside the controls right after opening is the second half of a double tap on the opener, not a decision to leave.
+  const scrimClose = (target) => !(target.matches('.scrim,.nt-fill') && performance.now() - sheetOpenedAt < 200);
 
   // An area marked data-sheet-grab follows the finger toward the edge it came from ("down" for bottom panels, "up" for the finish-up
   // layer) and goes the rest of the way past a third of its size or on a flick; shorter, or flicked back, it settles. The other way it
@@ -2538,7 +2678,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   });
 
   /* ── photo viewer ── */
-  // One picture element does everything: it flies between its thumbnail and the stage (transform + clip-path only), follows a finger
+  // One picture element does everything: it flies between its thumbnail and the stage (transform and corner radius), follows a finger
   // to dismiss, pinches, pans and pages. `view` is always the frame it rests on; a gesture or a flight in progress is adopted from the
   // screen (lbGrab), so any new touch takes over from where the picture is right now.
   const lightbox = { open: false, phase: 'closed', token: 0, images: [], index: 0, commentId: '', url: '', fit: null, returnFocus: null, pendingBack: false, side: 0, depth: null }; // side: where the neighbour on stage sits, 0 without one
@@ -2548,7 +2688,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   let lbGesture = null, lbLastTap = null;
   // The picture fills the stage but stops at 3× its pixels, so a sticker never turns to mush; zoom is relative to that fit, and a
   // release below restZoom settles back to it.
-  const LB = { maxUpscale: 3, clip: 'inset(0px round 8px)', fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
+  const LB = { maxUpscale: 3, whole: { shownX: 1, shownY: 1, radius: 8 }, fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
     pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3, topZoomSpeed: 0.004 };
   // The stylesheet's --spring as an oscillator (its damping ratio and frequency), because a release has to hand it the finger's own
   // speed and a CSS curve always starts from rest. A thrown, zoomed picture glides on a softer one; the way home is tighter, so the
@@ -2557,15 +2697,27 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const LB_STILL = { x: 0, y: 0, scale: 0 };
   const loadedImages = new Set(), failedImages = new Set();
 
-  const lbTransform = (scale, x, y) => `translate3d(${x}px,${y}px,0) scale(${scale})`;
-  const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations());
+  // A frame of the picture: where it sits (scale, x, y), which share of it shows along each axis around its middle (shownX, shownY), the
+  // corner radius in its own pixels, and opacity. LB.whole is the uncropped rest.
+  const lbPhoto = (pic) => pic.firstElementChild;
+  const lbOuter = ({ scale, x, y, shownX, shownY }) => `translate3d(${x}px,${y}px,0) scale(${scale * shownX},${scale * shownY})`;
+  const lbInner = ({ shownX, shownY }) => `scale(${1 / shownX},${1 / shownY})`;
+  const lbCorner = ({ radius, shownX, shownY }) => `${radius / shownX}px / ${radius / shownY}px`;
+  const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations({ subtree: node.matches('.lb-pic') }));
   const lbOpacity = (node) => Number(getComputedStyle(node).opacity);
   // The frame on screen right now, running animations included.
-  function lbLook(img = els.lbImg) {
-    const style = getComputedStyle(img), m = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
-    return { scale: m.a, x: m.e, y: m.f, clip: style.clipPath === 'none' ? LB.clip : style.clipPath, opacity: Number(style.opacity) };
+  function lbLook(pic = els.lbImg) {
+    const matrix = (style) => new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+    const style = getComputedStyle(pic), outer = matrix(style), inner = matrix(getComputedStyle(lbPhoto(pic))), shownX = 1 / inner.a, shownY = 1 / inner.d;
+    return { scale: outer.a * inner.a, x: outer.e, y: outer.f, shownX, shownY, radius: parseFloat(style.borderTopLeftRadius) * shownX, opacity: Number(style.opacity) };
   }
-  const lbWrite = (img, frame) => Object.assign(img.style, { transform: lbTransform(frame.scale, frame.x, frame.y), clipPath: frame.clip, opacity: frame.opacity });
+  function lbWrite(pic, frame) {
+    pic._shown = { shownX: frame.shownX, shownY: frame.shownY };
+    Object.assign(pic.style, { transform: lbOuter(frame), borderRadius: lbCorner(frame), opacity: frame.opacity });
+    lbPhoto(pic).style.transform = lbInner(frame);
+  }
+  // Under a finger only the place changes; the crop stays as it was caught.
+  const lbPlace = (pic, place) => { pic.style.transform = lbOuter({ ...pic._shown, ...place }); };
   function lbCommit(frame) {
     lbWrite(els.lbImg, frame);
     Object.assign(view, { scale: frame.scale, x: frame.x, y: frame.y });
@@ -2585,23 +2737,27 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const offset = from - to, decay = damping * omega, ringing = omega * Math.sqrt(1 - damping * damping);
     return to + Math.exp(-decay * t) * (offset * Math.cos(ringing * t) + ((speed * 1000 + decay * offset) / ringing) * Math.sin(ringing * t));
   }
-  // One spring per channel, sampled once per frame and handed to the compositor, so a landing never waits for script.
+  // One spring per channel, sampled finely enough that the photo and the frame around it never drift apart, and handed to the compositor,
+  // so a landing never waits for script.
+  const LB_STEP_MS = 8;
   function springFrames(spring, from, to, velocity) {
-    const count = Math.round(spring.ms / 16);
-    return Array.from({ length: count + 1 }, (_, i) => {
-      const at = (key) => (i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000)));
-      return lbTransform(at('scale'), at('x'), at('y'));
-    });
+    const count = Math.round(spring.ms / LB_STEP_MS), channels = ['scale', 'x', 'y', 'shownX', 'shownY', 'radius'];
+    return Array.from({ length: count + 1 }, (_, i) => Object.fromEntries(channels.map((key) =>
+      [key, i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000))])));
   }
   // Moves a picture element from the frame on screen (or `from`, when the caller just set it) to `to`; resolves false if something
   // else took over first. Reduced motion keeps the end frame and only cross-fades.
-  function flyPicture(img, to, { velocity = LB_STILL, spring = LB_SPRING, from = lbLook(img) } = {}) {
-    img.getAnimations().forEach((a) => a.cancel());
-    const frame = { scale: 1, x: 0, y: 0, clip: LB.clip, opacity: 1, ...to }, reduced = reduceMotion.matches;
-    lbWrite(img, frame);
-    const tracks = reduced ? [] : [img.animate({ transform: springFrames(spring, from, frame, velocity) }, { duration: spring.ms })];
-    if (!reduced && from.clip !== frame.clip) tracks.push(img.animate({ clipPath: [from.clip, frame.clip] }, { duration: spring.ms, easing: SPRING.ease }));
-    if (from.opacity !== frame.opacity) tracks.push(img.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
+  function flyPicture(pic, to, { velocity = LB_STILL, spring = LB_SPRING, from = lbLook(pic) } = {}) {
+    pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+    const frame = { scale: 1, x: 0, y: 0, ...LB.whole, opacity: 1, ...to }, reduced = reduceMotion.matches, tracks = [];
+    lbWrite(pic, frame);
+    if (!reduced) {
+      const frames = springFrames(spring, from, frame, velocity), track = (el, property, look) => tracks.push(el.animate({ [property]: frames.map(look) }, { duration: spring.ms }));
+      track(pic, 'transform', lbOuter);
+      if (from.shownX !== frame.shownX || from.shownY !== frame.shownY) track(lbPhoto(pic), 'transform', lbInner);
+      if (from.radius !== frame.radius) track(pic, 'borderRadius', lbCorner);
+    }
+    if (from.opacity !== frame.opacity) tracks.push(pic.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
     return Promise.all(tracks.map((track) => track.finished)).then(() => true, () => false);
   }
   function lbFly(to, options) {
@@ -2641,8 +2797,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function lbDraw() {
     cancelAnimationFrame(lbFrame);
     lbFrame = 0;
-    els.lbImg.style.transform = lbTransform(view.scale, view.x, view.y);
-    if (lightbox.side) { const beside = pageFrame(view.x + lightbox.side * lbPageSpan()); els.lbPeer.style.transform = lbTransform(beside.scale, beside.x, 0); }
+    lbPlace(els.lbImg, view);
+    if (lightbox.side) lbPlace(els.lbPeer, pageFrame(view.x + lightbox.side * lbPageSpan()));
     if (lbPull) lbDim(lbPull.progress, lbPull.ceiling);
   }
   // While a drag pulls the picture away the stage lets go of its backdrop and controls, and the reader behind comes forward.
@@ -2683,14 +2839,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function coverFrame(thumb, picture, centre) {
     if (!thumb || !picture.width || !picture.height || thumb.width < 8 || thumb.visible < thumb.height * 0.5) return null;
     const scale = Math.max(thumb.width / picture.width, thumb.layoutHeight / picture.height);
-    const insetX = Math.max(0, (picture.width - thumb.width / scale) / 2), insetY = Math.max(0, (picture.height - thumb.layoutHeight / scale) / 2);
-    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, clip: `inset(${insetY}px ${insetX}px ${insetY}px ${insetX}px round ${thumb.radius / scale}px)` };
+    const shownX = Math.min(1, thumb.width / scale / picture.width), shownY = Math.min(1, thumb.layoutHeight / scale / picture.height);
+    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, shownX, shownY, radius: thumb.radius / scale };
   }
   const lbThumbFrame = (btn) => coverFrame(thumbBox(btn), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
 
   // Loads the current picture onto the stage; resolves true once it is decoded and fitted, false when it failed.
   function renderPhoto() {
-    const { images, index } = lightbox, image = images[index], url = image.url, img = els.lbImg, failed = failedImages.has(url);
+    const { images, index } = lightbox, image = images[index], url = image.url, pic = els.lbImg, img = lbPhoto(pic), failed = failedImages.has(url);
     lightbox.url = url;
     lightbox.fit = null;
     els.photoLightbox.classList.toggle('multi', images.length > 1);
@@ -2700,17 +2856,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     els.lbPrev.disabled = index === 0;
     els.lbNext.disabled = index === images.length - 1;
     els.lbFail.hidden = !failed;
-    img.hidden = failed;
+    pic.hidden = failed;
     img.onload = img.onerror = null;
     // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
-    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); img.style.width = img.style.height = ''; }
+    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); pic.style.width = pic.style.height = ''; }
     if (failed) { els.lbStage.classList.remove('loading'); return Promise.resolve(false); }
     img.alt = image.alt;
     return new Promise((resolve) => {
       img.onload = () => {
         if (lightbox.url !== url) return resolve(false);
         loadedImages.add(url);
-        lightbox.fit = fitPhoto(img);
+        lightbox.fit = fitPhoto(pic);
         els.lbStage.classList.remove('loading');
         resolve(true);
       };
@@ -2722,17 +2878,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       if (img.getAttribute('src') !== url) img.src = url;
       // A photo already shown in the list, or beside the last one, comes straight from memory, so it is ready in this same frame.
       const ready = img.complete && img.naturalWidth > 0;
-      if (ready) { lightbox.fit = fitPhoto(img); resolve(true); }
+      if (ready) { lightbox.fit = fitPhoto(pic); resolve(true); }
       els.lbStage.classList.toggle('loading', !ready);
     });
   }
   // Sizes a picture to the stage and returns that size with the stage centre, measured in the same read, so callers need no other.
-  function fitPhoto(img) {
-    const { naturalWidth: width, naturalHeight: height } = img, stage = els.lbStage.getBoundingClientRect();
+  function fitPhoto(pic) {
+    const { naturalWidth: width, naturalHeight: height } = lbPhoto(pic), stage = els.lbStage.getBoundingClientRect();
     if (!width || !height || !stage.width || !stage.height) return null;
     const scale = Math.min(stage.width / width, stage.height / height, LB.maxUpscale);
     const fit = { width: Math.round(width * scale), height: Math.round(height * scale), centre: { x: stage.left + stage.width / 2, y: stage.top + stage.height / 2 } };
-    Object.assign(img.style, { width: fit.width + 'px', height: fit.height + 'px' });
+    Object.assign(pic.style, { width: fit.width + 'px', height: fit.height + 'px' });
     return fit;
   }
   // Rotation and the multi-photo nav both resize the stage.
@@ -2752,7 +2908,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       index: clamp(Number(btn.dataset.index) || 0, 0, item.images.length - 1) });
     renderPhoto();
     const ready = lightbox.fit && !els.lbStage.classList.contains('loading') && !failedImages.has(lightbox.url);
-    const start = (ready && coverFrame(thumb, lightbox.fit, lightbox.fit.centre)) || { scale: reduceMotion.matches ? 1 : 0.94, x: 0, y: 0, clip: LB.clip, opacity: 0 };
+    const start = (ready && coverFrame(thumb, lightbox.fit, lightbox.fit.centre)) || { scale: reduceMotion.matches ? 1 : 0.94, x: 0, y: 0, ...LB.whole, opacity: 0 };
     liftThumb(btn);
     lbCommit(start);
     els.lbScrim.style.opacity = els.lbChrome.style.opacity = 0;
@@ -2769,7 +2925,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     lbFrame = 0;
     lbPull = null;
     lbAnimations().forEach((a) => a.cancel());
-    for (const img of [els.lbImg, els.lbPeer]) Object.assign(img.style, { transform: '', clipPath: '', opacity: '' });
+    for (const pic of [els.lbImg, els.lbPeer]) lbWrite(pic, { scale: 1, x: 0, y: 0, ...LB.whole, opacity: 1 });
     els.lbPeer.hidden = true;
     lbHoldDepth(1);
     els.lbScrim.style.opacity = els.lbChrome.style.opacity = '';
@@ -2810,7 +2966,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     lbFade(0, 0, { chromeDuration: 120 });
     lbMoveDepth(1, depth);
     lbDropPeer();
-    const look = lbLook(), landing = target || { scale: reduceMotion.matches ? look.scale : look.scale * 0.92, x: look.x, y: look.y, clip: look.clip, opacity: 0 };
+    const look = lbLook(), landing = target || { ...look, scale: reduceMotion.matches ? look.scale : look.scale * 0.92, opacity: 0 };
     lbFly(landing, { velocity, spring: LB_HOME, from: look }).then(async (landed) => {
       if (!landed || token !== lightbox.token) return;
       if (target) {
@@ -2835,25 +2991,25 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
   // Pages sit side by side one screen and a gap apart; a page shrinks as it leaves the middle, which gives the strip its depth.
   const lbPageSpan = () => innerWidth + LB.pageGap;
-  const pageFrame = (offset) => ({ scale: 1 - LB.pageShrink * Math.min(1, Math.abs(offset) / innerWidth), x: offset, y: 0, clip: LB.clip, opacity: 1 });
+  const pageFrame = (offset) => ({ scale: 1 - LB.pageShrink * Math.min(1, Math.abs(offset) / innerWidth), x: offset, y: 0, ...LB.whole, opacity: 1 });
   // Puts the neighbour on that side (1 next, -1 previous) next to the current picture; `side` stays 0 when there is none to show.
   function lbSeatPeer(side) {
-    const image = lightbox.images[lightbox.index + side], img = els.lbPeer, usable = image && !failedImages.has(image.url);
+    const image = lightbox.images[lightbox.index + side], pic = els.lbPeer, img = lbPhoto(pic), usable = image && !failedImages.has(image.url);
     lightbox.side = usable ? side : 0;
-    img.hidden = !usable;
+    pic.hidden = !usable;
     if (!usable) return;
-    img.getAnimations().forEach((a) => a.cancel());
-    img.onload = () => fitPhoto(img);
-    if (img.getAttribute('src') !== image.url) { img.style.width = img.style.height = ''; img.src = image.url; }
-    fitPhoto(img);
-    lbWrite(img, pageFrame(view.x + side * lbPageSpan()));
+    pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+    img.onload = () => fitPhoto(pic);
+    if (img.getAttribute('src') !== image.url) { pic.style.width = pic.style.height = ''; img.src = image.url; }
+    fitPhoto(pic);
+    lbWrite(pic, pageFrame(view.x + side * lbPageSpan()));
   }
   // The neighbour goes back to its place off the edge, in step with the picture beside it.
   function lbDropPeer(velocity) {
     if (!lightbox.side) return;
-    const side = lightbox.side, img = els.lbPeer;
+    const side = lightbox.side, pic = els.lbPeer;
     lightbox.side = 0;
-    flyPicture(img, pageFrame(side * lbPageSpan()), { velocity }).then((gone) => { if (gone && img === els.lbPeer && !lightbox.side) img.hidden = true; });
+    flyPicture(pic, pageFrame(side * lbPageSpan()), { velocity }).then((gone) => { if (gone && pic === els.lbPeer && !lightbox.side) pic.hidden = true; });
   }
   // A page turn is settled the moment it is asked for: the neighbour becomes the current picture at once and both glide on from where
   // they are at the finger's speed, so the next touch or turn takes over in mid-flight instead of waiting.
@@ -2866,7 +3022,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     [els.lbImg, els.lbPeer] = [els.lbPeer, els.lbImg];
     els.lbImg.classList.remove('peer');
     els.lbPeer.classList.add('peer');
-    els.lbPeer.alt = '';
+    lbPhoto(els.lbPeer).alt = '';
     Object.assign(lightbox, { index: next, side: -direction, phase: 'open', token: lightbox.token + 1 });
     haptic('detent');
     liftThumb(thumbButton());
@@ -2904,8 +3060,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const spring = resting || scale !== thrown ? LB_SPRING : LB_GLIDE;
     const x = resting ? 0 : lbClampAxis(limits.x, view.x + velocity.x * carry), y = resting ? 0 : lbClampAxis(limits.y, view.y + velocity.y * carry), look = lbLook();
     lbDropPeer(velocity);
-    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.clip === LB.clip) {
-      lbCommit({ scale, x, y, clip: LB.clip, opacity: 1 });
+    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.shownX === 1 && look.shownY === 1 && look.radius === LB.whole.radius) {
+      lbCommit({ scale, x, y, ...LB.whole, opacity: 1 });
       return;
     }
     lbFly({ scale, x, y }, { velocity, spring, from: look });
@@ -2991,7 +3147,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
     lbTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lbTouches.size === 1) {
-      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, stage: lbMeasure(), since: performance.now(), trail: [], dim: lbDimNow() };
+      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: els.lbImg.contains(e.target), stage: lbMeasure(), since: performance.now(), trail: [], dim: lbDimNow() };
     } else if (lbTouches.size === 2) lbBeginPinch();
   });
   els.photoLightbox.addEventListener('pointermove', (e) => {
@@ -3189,7 +3345,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
 
   /* ── comment reader: bedside-size type; the phone reads what the big screen shows ── */
-  const READER_SIZES = ['s', 'm', 'l'], READER_SIZE_LABEL = { s: '标准字号', m: '大字', l: '特大字' };
+  const READER_SIZES = ['s', 'm', 'l'];
   const EXPAND_PREFIX_CHARS = 24;
   // Opening waits up to ~2s for the big-screen panel; expanding replies up to ~4.2s on the Mac. One budget covers every action.
   const COMMENT_PANEL = { field: 'comments', read: (raw) => readSnapshot(raw), fallback: 'Mac 端没能读取评论', timeout: 6000 };
@@ -3529,8 +3685,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const before = anchor?.getBoundingClientRect(), gap = before ? Math.max(0, before.top - line) : 0;
     const read = before ? Math.max(0, line - before.top) / before.height : 0;
     els.commentSheet.dataset.size = size;
-    els.cmtSmaller.disabled = size === READER_SIZES[0];
-    els.cmtLarger.disabled = size === READER_SIZES[READER_SIZES.length - 1];
+    for (const b of els.cmtSize.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.size === size));
     if (!anchor) return;
     const after = anchor.getBoundingClientRect();
     scroller.scrollTop += after.top + read * after.height - line - gap;
@@ -3540,13 +3695,11 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const growth = sizeGrowth = feed.animate({ transform: [`scale(${(running * previous) / readerPx()})`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
     growth.finished.then(() => { sizeGrowth = null; feed.style.transformOrigin = ''; }, () => {});
   }
-  function stepReaderSize(direction) {
-    const next = READER_SIZES[clamp(READER_SIZES.indexOf(els.commentSheet.dataset.size) + direction, 0, READER_SIZES.length - 1)];
-    if (next === els.commentSheet.dataset.size) return;
-    storage.set(KEY.readerSize, next);
-    applyReaderSize(next, true);
+  function chooseReaderSize(size) {
+    if (size === els.commentSheet.dataset.size) return;
+    storage.set(KEY.readerSize, size);
+    applyReaderSize(size, true);
     haptic('detent');
-    readerNote(READER_SIZE_LABEL[next]);
   }
 
   /* ── series: the 合集 capsule on the pad and the big-type episode drawer ── */
@@ -3560,7 +3713,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   };
   // A capsule appears only after a short dwell counted from the last moment the video had none, so a quick run of swipes never flashes
   // one per video. After a pick lands the row shows its playing mark for a beat before the drawer lets go.
-  const SERIES_BAR_DWELL_MS = 320, SERIES_PICK_HOLD_MS = 420;
+  const SERIES_BAR_DWELL_MS = 320, SERIES_PICK_HOLD_MS = 420, SERIES_LEAVE_MS = 160; // the drawer has slid past the toast's place by then
   const series = {
     session: 0, open: false, forTitle: '', title: '', totalText: '', // forTitle: the status seriesTitle this list was read for
     items: [], nodes: new Map(), loading: false, loadingMore: false, // episodes in index order, merged by key
@@ -3606,11 +3759,16 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (snap.totalText) series.totalText = snap.totalText;
     return snap.episodes.length ? { added: mergeEpisodes(snap.episodes) } : null;
   }
+  function landList(top) {
+    els.serScroll.scrollTop = top;
+    series.revealedTop = els.serScroll.scrollTop;
+    els.seriesSheet.style.setProperty('--fold-from', `${series.revealedTop}px`);
+  }
   function forgetSeries(title) {
     series.nodes.forEach((node) => node.el.remove());
     series.nodes.clear();
-    Object.assign(series, { forTitle: title, title: '', totalText: '', items: [], stalls: 0, exhausted: false, problem: null, revealedTop: 0 });
-    els.serScroll.scrollTop = 0;
+    Object.assign(series, { forTitle: title, title: '', totalText: '', items: [], stalls: 0, exhausted: false, problem: null });
+    landList(0);
   }
   // A row is built once per episode; playing and busy repaint it in place, so the mark fades instead of the row being swapped.
   function buildEpisode(ep) {
@@ -3672,9 +3830,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (playing && !series.touched && series.revealedKey !== key && series.nodes.has(key)) {
       const before = series.nodes.get(episodeKey(series.items[Math.max(0, series.items.indexOf(playing) - 1)])), from = scroller.scrollTop;
       series.revealedKey = key;
-      const top = before.el.offsetTop - parseFloat(getComputedStyle(scroller).paddingTop);
-      scroller.scrollTop = top > 0 ? top + 12 : 0; // past the row's own padding, so the folded header leaves no sliver of the row above
-      series.revealedTop = scroller.scrollTop;
+      landList(before.el.offsetTop - parseFloat(getComputedStyle(scroller).paddingTop));
       const glide = clamp(series.revealedTop - from, -140, 140);
       if (firstLoad) els.serList.style.setProperty('--rise', glide ? '56px' : '22px');
       else if (glide && firstLoad === false && !reduceMotion.matches) els.serList.animate({ transform: [`translate3d(0,${glide}px,0)`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
@@ -3735,7 +3891,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     setTimeout(() => {
       if (session !== series.session) return;
       closeSheets();
-      toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
+      setTimeout(() => toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换'), SERIES_LEAVE_MS);
     }, SERIES_PICK_HOLD_MS);
   }
   // The arrow leaves the way the series goes and, once the Mac has answered, comes back round from behind.
@@ -3855,13 +4011,11 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const value = clamp(Math.round(minutes), 1, 180);
     setLocalSleep(value * 60);
     haptic('confirm');
-    toast(`${value} 分钟后停播${prefs.quitDouyin ? '并退出抖音' : ''}`);
     sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin });
   }
   function sleepCancel() {
     setLocalSleep(0);
     haptic('tick');
-    toast('已关闭休眠定时');
     sleepCommand({ mode: 'cancel' });
   }
   // The last screen of the night goes out like an old television: the picture folds onto its middle line, the line draws in to a point, and
@@ -4009,14 +4163,15 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   /* ── pairing ── */
   const PAIR_TITLE = { missing: '连上你的 Mac', invalid: '连上你的 Mac', expired: '配对已失效', manual: '重新配对' };
   // The browser has no scanner of its own: the phone's camera app opens the QR link, which pairs on load.
-  const pairInstruction = (again, scanMode) => '在 Mac「躺刷」窗口点右上角「配对」，' + (scanMode ? (again ? '重新扫码' : '然后扫码') : (again ? '用手机相机重新扫码' : '然后用手机相机扫码'));
+  // The Mac's button shows only a QR code, so that is what it is called here.
+  const pairInstruction = (again, scanMode) => '点开 Mac「躺刷」右上角的二维码，' + (scanMode ? (again ? '重新扫码' : '然后扫码') : (again ? '用手机相机重新扫码' : '用手机相机扫码'));
   const PAIR_FAILURES = {
-    auth: ['配对码不对或已失效，请在 Mac 上重新点「配对」', true], protocol: ['这个地址不是「躺刷」，请重新复制配对链接', true],
+    auth: ['配对码不对或已失效，请在 Mac 上重新打开二维码', true], protocol: ['这个地址不是「躺刷」，请重新复制配对链接', true],
     http: ['Mac 没有正常响应，请确认「躺刷」已打开', false], save: ['保存配对信息失败，请重试', false],
   };
   // One place owns what the screen says; every handler below only changes this and calls renderPair. error.field marks a mistake in
   // the pasted value itself (the field is outlined and nudged); network failures leave the field alone.
-  const pair = { reason: '', error: null, settings: false, cameraBusy: false, manualOpen: false, done: false, closeTimer: 0, lineTimer: 0 };
+  const pair = { canPaste: false, reason: '', error: null, settings: false, cameraBusy: false, manualOpen: false, done: false, closeTimer: 0, lineTimer: 0 };
   const pairOpen = () => els.pair.classList.contains('open');
   const pairConnecting = () => Boolean(pairAttempt && !pairAttempt.automatic);
 
@@ -4053,11 +4208,13 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     els.pairScanBtn.classList.toggle('busy', pair.cameraBusy || (connecting && progress === els.pairScanBtn));
     els.pairScanBtn.classList.toggle('done', pair.done && progress === els.pairScanBtn);
     setPairFace(els.pairSubmit, (progress === els.pairSubmit && progressLabel) || '连接', pair.done);
-    els.pairSubmit.disabled = locked || !els.pairInput.value.trim();
+    const filled = Boolean(els.pairInput.value.trim());
+    els.pairSubmit.disabled = locked || !filled;
     els.pairSubmit.classList.toggle('busy', connecting && progress === els.pairSubmit);
     els.pairSubmit.classList.toggle('done', pair.done && progress === els.pairSubmit);
-    els.pairPaste.hidden = typeof navigator.clipboard?.readText !== 'function';
-    els.pairPaste.disabled = els.pairInput.readOnly = locked;
+    els.pairPaste.disabled = locked || filled || !pair.canPaste;
+    els.pairInput.readOnly = locked;
+    els.pair.classList.toggle('done', pair.done);
     if (pair.error?.field) els.pairInput.setAttribute('aria-invalid', 'true'); else els.pairInput.removeAttribute('aria-invalid');
     els.pairManualBox.hidden = !manualOpen;
     els.pairToggleManual.hidden = !scanMode || manualOpen;
@@ -4068,25 +4225,30 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function clearPairNotice() { Object.assign(pair, { error: null, settings: false }); renderPairLine(); }
   const userIsPairing = () => pairOpen() && (pair.reason === 'manual' || Boolean(pair.error) || pair.manualOpen || pair.cameraBusy);
 
+  // Android's WebView has the clipboard call but refuses every read, so paste is offered only where it can work.
+  async function detectPaste() {
+    if (typeof navigator.clipboard?.readText !== 'function') return;
+    const permission = await navigator.permissions?.query({ name: 'clipboard-read' }).catch(() => null);
+    updatePair({ canPaste: permission?.state !== 'denied' });
+  }
   function showPair(reason) {
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { reason, error: null, settings: false, cameraBusy: false, manualOpen: false, done: false });
     els.pairTitle.textContent = PAIR_TITLE[reason] || PAIR_TITLE.missing;
-    els.pairInput.placeholder = canNativeScanQr() ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
+    els.pairInput.placeholder = canNativeScanQr() ? '粘贴配对链接' : '或粘贴配对链接';
     renderPairLine(true);
     renderPair();
     abortGesture();
     closeSheets();
     hideIntro();
     els.pair.classList.add('open');
+    detectPaste();
     syncVolumeKeysIntercept();
   }
   function hidePair() {
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { cameraBusy: false, done: false });
     els.pairInput.blur();
-    // Behind the overlay the remote steps back unseen, so it springs forward to the glass as the canvas clears.
-    if (pairOpen() && !reduceMotion.matches) { home.hold(1); sinkHome(true); sinkHome(false, { delay: 60 }); }
     els.pair.classList.remove('open');
     syncVolumeKeysIntercept();
   }
@@ -4157,7 +4319,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (focus) els.pairInput.focus();
     if (field && !reduceMotion.matches) {
       // A plucked spring: each swing 60% of the last.
-      els.pairInput.animate([0, -9, 5.4, -3.2, 1.9, -1, 0].map((x) => ({ transform: `translate3d(${x}px,0,0)`, easing: 'ease-in-out' })), { duration: 460 });
+      els.pairManualBox.animate([0, -9, 5.4, -3.2, 1.9, -1, 0].map((x) => ({ transform: `translate3d(${x}px,0,0)`, easing: 'ease-in-out' })), { duration: 460 });
     }
     haptic('warn');
   }
@@ -4264,7 +4426,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       mergeStatus(data, ++audioSequence, requestSequence);
       let result = data.status || {};
       if (data.pending || result.douyinOpening) {
-        toast('正在打开并切到推荐流…');
         const deadline = Date.now() + 23000;
         do {
           await new Promise((done) => setTimeout(done, 700));
@@ -4293,16 +4454,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     rediscoverMac();
     if (!state.token) return showPair('missing');
     setLink('connecting');
-    toast('正在刷新连接…');
     startPolling();
   }
   // Commands that open with a tick and do one thing.
   const ticked = (fn) => (target) => { haptic('tick'); fn(target); };
   const COMMANDS = {
-    like: () => doLike({ x: pad.width * EDGE_RATIO / 2, y: pad.height * 0.5 }),
+    like: () => doLike({ x: pad.width / 2, y: pad.height * 0.5 }),
     comment: commentEntry,
-    'reader-smaller': () => stepReaderSize(-1),
-    'reader-larger': () => stepReaderSize(1),
+    'reader-size': (btn) => chooseReaderSize(btn.dataset.size),
     'reader-refresh': ticked(commentPager.first),
     'reader-retry': ticked(commentPager.first),
     'reader-more': ticked(() => commentPager.more(true)),
@@ -4484,7 +4643,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (!live) { state.baseUrl = endpoint?.baseUrl || ''; state.token = token; return; }
     if (!endpoint) return;
     if (pairAttempt) return pairAttempt.discoveryTimeout ? verifyPairing(pairAttempt, endpoint) : undefined;
-    if (!token || (endpoint.baseUrl === state.baseUrl && token === state.token)) return;
+    if (!token) return;
+    // The Mac is back where it was: no reason to sit out the rest of the retry backoff.
+    if (endpoint.baseUrl === state.baseUrl && token === state.token) { if (state.link === 'off') startPolling(); return; }
     if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return;
     return connectCandidate({ ...endpoint, token, isLocal: false }, false, true);
   }
@@ -4542,7 +4703,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     volumeKeys.steps = (els.volHud.classList.contains('on') || els.rail.classList.contains('on') ? volumeKeys.steps : 0) + dir;
     if (stepped && Date.now() - volumeKeys.warnedAt > 1800) {
       volumeKeys.warnedAt = Date.now();
-      toast('当前输出设备不支持调音量 · 改为按档调节', 'warn');
+      toast(STEPPED_VOLUME_MESSAGE, 'warn');
       haptic('warn');
     } else haptic(!stepped && (state.volume === 0 || state.volume === 100) ? 'confirm' : 'detent');
     showVolumeKeyFeedback(before);
@@ -4590,7 +4751,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const bridge = nativeBridge(), initialPair = bridge ? undefined : capturePairFromUrl(), storedToken = storage.get(KEY.token);
   if (!bridge && validToken(storedToken)) state.token = storedToken;
   if (typeof bridge?.getAppVersion === 'function') {
-    try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); } catch { /* onPageFinished pushes the native state */ }
+    try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); } catch { /* the shell pushes its state once told pageReady */ }
   }
   if (typeof bridge?.getConfigJson === 'function') {
     try { applyNativeConfig(JSON.parse(bridge.getConfigJson()), false); } catch { /* malformed native config */ }
@@ -4605,6 +4766,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   if (initialPair !== undefined) connectCandidate(initialPair);
   else if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
   requestWakeLock();
+  callBridge('pageReady');
 })();
 </script>
 </body>

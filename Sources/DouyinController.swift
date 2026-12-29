@@ -559,19 +559,21 @@ final class DouyinController {
 
     // MARK: - Focus, Launch & Feed Settling
 
-    private func ensureDouyinFocusedLocked(_ target: NSRunningApplication? = nil, until deadline: DispatchTime? = nil) -> String? {
+    /// The default budget covers three AX calls at their 0.15 s cap plus the activation wait. An unbounded call to a busy Douyin takes
+    /// 1.5 s, holding `actionQueue` past the phone's 3 s timeout while later swipes pile up behind it.
+    private func ensureDouyinFocusedLocked(_ target: NSRunningApplication? = nil, until deadline: DispatchTime = .now() + .milliseconds(800)) -> String? {
         guard isAccessibilityTrusted() else { return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权" }
         guard let app = target ?? douyinRunningApp() else { return "抖音未运行，请先点「一键开刷」" }
         if app.isHidden { app.unhide() }
         if !app.isActive {
-            let end = deadline ?? .distantFuture; guard DispatchTime.now() < end else { return Self.notFrontmostError }
+            guard DispatchTime.now() < deadline else { return Self.notFrontmostError }
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
-            if deadline?.prepareAX(axApp) != false { AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
-            if let win = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline?.prepareAX(win) != false { AXUIElementPerformAction(win, kAXRaiseAction as CFString) }
-            guard DispatchTime.now() < end else { return app.isActive ? nil : Self.notFrontmostError }
+            if deadline.prepareAX(axApp) { AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+            if let win = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline.prepareAX(win) { AXUIElementPerformAction(win, kAXRaiseAction as CFString) }
+            guard DispatchTime.now() < deadline else { return app.isActive ? nil : Self.notFrontmostError }
             app.activate(options: [.activateAllWindows])
-            guard poll(until: min(end, .now() + .milliseconds(320)), step: 0.015, { app.isActive }) else { return Self.notFrontmostError }
-            actionTrace?.mark("activated"); Thread.sleep(forTimeInterval: max(0, min(0.03, end.secondsRemaining)))
+            guard poll(until: min(deadline, .now() + .milliseconds(320)), step: 0.015, { app.isActive }) else { return Self.notFrontmostError }
+            actionTrace?.mark("activated"); Thread.sleep(forTimeInterval: max(0, min(0.03, deadline.secondsRemaining)))
         }
         actionTrace?.mark("focused"); return nil
     }

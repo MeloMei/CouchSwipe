@@ -102,7 +102,7 @@ Keep the phone and Mac on the same Wi-Fi network:
 | More sheet | Clean screen / Web fullscreen | Toggle Douyin clean-screen or web-fullscreen | `J` / `Y` |
 | More sheet | Refresh / Re-pair | Re-check the connection or change the pairing token | Frontend state & mDNS rescan |
 | More sheet | Volume keys control Mac (Android) | Use the phone's volume keys for Mac volume | CoreAudio system volume |
-| More sheet | Glass opacity / Check for updates | Tune the glass material; check for and install updates | — |
+| More sheet | Glass / Check for updates | Tune the glass material; check for and install updates | — |
 
 > **Mac tips**: `⌘W` hides the window while the remote keeps running, `⌘0` (or the Dock icon) brings it back, `⌘Q` quits. From Terminal, `~/Applications/躺刷.app/Contents/MacOS/CouchSwipe --check` prints diagnostics, `--smoke-test` runs a local self-test, and `--render-preview <dir>` writes offscreen PNGs of the main window.
 
@@ -130,7 +130,7 @@ CouchSwipe/
 ├── ios/             # Native iOS client (SwiftUI)
 ├── scripts/         # Mac packaging, signing identity setup
 ├── tools/icon/      # Draws the Mac and iOS app icons from web/icon.svg
-├── tools/preview/   # Web UI preview: stand-in Mac service + headless Pixel screenshots
+├── tools/preview/   # Web UI preview: stand-in Mac service, headless Pixel screenshots, flow checks
 ├── docs/            # README screenshots
 ├── install.sh       # One-command macOS compile, bundle & sign
 └── VERSION          # Single source of the app version
@@ -139,7 +139,8 @@ CouchSwipe/
 ## Development
 
 - **Preview the web UI**: `node tools/preview/scenes.mjs --theme both --out <dir>` captures every main phone state at Pixel 9 size without a phone or a Mac. See [tools/preview/README.md](tools/preview/README.md).
-- **CI**: Pushes to `main` and pull requests build the Mac app (with its self-test) and the Android app on GitHub Actions, depending on what changed.
+- **Check the web UI**: `node --test tools/preview/flows.test.mjs` drives the main phone flows by touch against the stand-in Mac and checks both the requests sent and what the screen shows.
+- **CI**: Pushes to `main` and pull requests build the Mac app (with its self-test) and the Android app and run the phone UI checks on GitHub Actions, depending on what changed.
 - **Releases**: Bump `VERSION` and push a `v<version>` tag. The workflow builds and signs the Mac zip and the APK and creates a draft release; write the notes and publish it by hand.
 
 ## Requirements

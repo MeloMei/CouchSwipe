@@ -77,8 +77,11 @@ function installExitHooks() {
 export async function launchBrowser() {
   if (!fs.existsSync(CHROME)) throw new Error(`找不到无头浏览器: ${CHROME}（可用 COUCHSWIPE_CHROME 指定）`);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'couchswipe-shoot-'));
-  const child = spawn('nice', ['-n', '10', CHROME,
+  // A headless shell is always headless; the flag is what makes a full Chrome (CI runners ship one) run without a window.
+  const child = spawn('nice', ['-n', '10', CHROME, '--headless',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    // A full Chrome otherwise opens the login keychain for its cookie key and puts a password dialog on the user's screen.
+    '--use-mock-keychain', '--password-store=basic',
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
     '--force-color-profile=srgb', '--disable-gpu', '--font-render-hinting=none', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=Translate',
@@ -261,6 +264,19 @@ export class Phone {
     await this.touchDown(target);
     await sleep(TAP_HOLD_MS);
     await this.touchUp(TAP_HOLD_MS);
+  }
+
+  // Down and up are queued back to back, so however slow the machine is no gesture timer of the page can fire between them.
+  // `ago` backdates a tap the page only gets to see now.
+  async quickTap(target, { ms = 50, ago = 0 } = {}) {
+    const point = await this.resolvePoint(target), down = (Date.now() - ago) / 1000;
+    this.touchId += 1;
+    await Promise.all([this.touch('touchStart', point, down), this.touch('touchEnd', point, down + ms / 1000)]);
+  }
+
+  async touchCancel() {
+    await this.touch('touchCancel', this.finger, this.fingerTime);
+    this.finger = null;
   }
 
   async swipe(from, to, { ms = 240, steps = Math.max(4, Math.round(ms / 16)), release = true } = {}) {

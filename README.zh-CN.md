@@ -100,7 +100,7 @@ cd CouchSwipe
 | 更多面板 | 清屏 / 网页全屏 | 切换抖音清屏或网页全屏 | `J` / `Y` |
 | 更多面板 | 刷新连接 / 重新配对 | 重新探测连接或更换配对码 | 前端状态与 mDNS 重扫 |
 | 更多面板 | 实体音量键控 Mac（Android） | 用手机音量键调 Mac 音量 | CoreAudio 系统音量 |
-| 更多面板 | 玻璃透明度 / 检查更新 | 调节界面玻璃质感；检查并安装新版 | — |
+| 更多面板 | 玻璃 / 检查更新 | 调节界面玻璃质感；检查并安装新版 | — |
 
 > **Mac 窗口小贴士**：`⌘W` 关窗后服务仍在后台；`⌘0`（菜单栏「窗口 → 躺刷」）或点程序坞图标重新呼出主窗口，`⌘Q` 完全退出。终端执行 `~/Applications/躺刷.app/Contents/MacOS/CouchSwipe --check` 输出环境诊断，`--smoke-test` 运行本地自检，`--render-preview <目录>` 离屏导出主窗口预览图。
 
@@ -128,7 +128,7 @@ CouchSwipe/
 ├── ios/             # 原生 iOS 客户端（SwiftUI）
 ├── scripts/         # Mac 打包、签名证书生成
 ├── tools/icon/      # 从 web/icon.svg 画出 Mac 和 iOS 的 App 图标
-├── tools/preview/   # 网页端预览工具：模拟 Mac 服务 + 无头 Pixel 截图
+├── tools/preview/   # 网页端预览工具：模拟 Mac 服务、无头 Pixel 截图、流程检查
 ├── docs/            # README 截图
 ├── install.sh       # macOS 一键编译、打包与签名
 └── VERSION          # 版本号唯一来源
@@ -137,7 +137,8 @@ CouchSwipe/
 ## 开发
 
 - **预览网页端**：`node tools/preview/scenes.mjs --theme both --out <目录>` 不用真机和 Mac，按 Pixel 9 尺寸截下手机端全部主要状态；用法见 [tools/preview/README.md](tools/preview/README.md)。
-- **持续集成**：向 `main` 推送或提 PR 时，GitHub Actions 按改动范围编译 Mac 端（含自检）和 Android 端。
+- **检查网页端**：`node --test tools/preview/flows.test.mjs` 对着模拟 Mac 用触摸走一遍手机端主要流程，核对发出的请求和屏幕上的结果。
+- **持续集成**：向 `main` 推送或提 PR 时，GitHub Actions 按改动范围编译 Mac 端（含自检）和 Android 端，并跑手机端界面检查。
 - **发布**：改 `VERSION` 后推送 `v<版本号>` 标签，工作流会编译、签名 Mac 包和 APK，并建好一个 Release 草稿，写好说明后手动发布。
 
 ## 环境要求
