@@ -146,7 +146,7 @@ export class Remote {
     await this.phone.quickTap([target.x, target.y]);
     return target;
   }
-  tapAt(point) { return this.phone.quickTap(point); }
+  tapAt(point, options) { return this.phone.quickTap(point, options); }
 
   // A point on the pad, as shares of its width and height.
   async pad(across, down) {

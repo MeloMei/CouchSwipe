@@ -2313,7 +2313,9 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     secondTap = false;
     if (pendingTap) {
       clearTimeout(pendingTap.timer);
-      if (Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y) < DOUBLE_TAP_RADIUS) secondTap = true; else flushPendingTap();
+      // Paired by when the finger moved: touches held back during launch arrive all at once, however far apart they were made.
+      const twin = e.timeStamp - pendingTap.lifted < DOUBLE_TAP_MS && Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y) < DOUBLE_TAP_RADIUS;
+      if (twin) secondTap = true; else flushPendingTap();
     }
     // The rail edge belongs to volume: the finger is told at once that it grabbed the rail (a tick and the hairline swelling under it,
     // both before any travel), and pausing there before a drag must not start 2× and swallow the drag.
@@ -2432,7 +2434,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       return doLike(point);
     }
     acknowledgeTap(point);
-    pendingTap = { x: gesture.x0, y: gesture.y0, timer: setTimeout(flushPendingTap, DOUBLE_TAP_MS) };
+    pendingTap = { x: gesture.x0, y: gesture.y0, lifted: e.timeStamp, timer: setTimeout(flushPendingTap, DOUBLE_TAP_MS) };
   }
 
   // Releases anything held (2× speed above all) when the page is hidden mid-gesture.

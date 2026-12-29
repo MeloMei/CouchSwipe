@@ -267,10 +267,11 @@ export class Phone {
   }
 
   // Down and up are queued back to back, so however slow the machine is no gesture timer of the page can fire between them.
-  async quickTap(target, ms = 50) {
-    const point = await this.resolvePoint(target), now = Date.now() / 1000;
+  // `ago` backdates a tap the page only gets to see now.
+  async quickTap(target, { ms = 50, ago = 0 } = {}) {
+    const point = await this.resolvePoint(target), down = (Date.now() - ago) / 1000;
     this.touchId += 1;
-    await Promise.all([this.touch('touchStart', point, now), this.touch('touchEnd', point, now + ms / 1000)]);
+    await Promise.all([this.touch('touchStart', point, down), this.touch('touchEnd', point, down + ms / 1000)]);
   }
 
   async touchCancel() {

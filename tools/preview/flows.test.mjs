@@ -118,6 +118,14 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     await remote.isHome();
   });
 
+  // The Android app holds touches back until the page is on screen, then delivers them in one burst.
+  flow('触控板 · 启动时积压的两次轻点不当成双击', {}, async (remote) => {
+    const spot = await remote.pad(0.45, 0.5);
+    await Promise.all([remote.tapAt(spot, { ago: 700 }), remote.tapAt(spot)]);
+    await remote.sent({ action: 'play_pause' }, { action: 'play_pause' });
+    await remote.sent();
+  });
+
   flow('触控板 · 长按倍速，松开恢复', {}, async (remote) => {
     await remote.phone.touchDown(await remote.pad(0.45, 0.5));
     await remote.sent({ action: 'speed_down' });
