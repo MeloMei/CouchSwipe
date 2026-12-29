@@ -1480,7 +1480,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     lastFailureAt = Date.now();
     haptic('warn');
     // The card already says the Mac is lost, so it answers for itself unless a sheet covers it.
-    if (state.link === 'off' && !openSheetEl()) return hitstop(els.prompt);
+    if (macLost() && !openSheetEl()) return hitstop(els.prompt);
     toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
   }
   // Every audio-bearing request takes a sequence number, so a read that started before a volume write was acknowledged never restores
@@ -1670,7 +1670,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   function promptKind(s, online) {
     if (state.link === 'off') return 'off';
     // A refresh asked for on the card is answered on the card: it stays up and its button turns until the Mac is there or not.
-    if (state.link === 'connecting' && (shownPromptKind === 'off' || shownPromptKind === 'searching')) return 'searching';
+    if (state.link === 'connecting' && macLost()) return 'searching';
     if (!online) return '';
     if (state.watching || s.douyinOpening === true) return 'opening';
     if (s.douyinRunning === false) return 'idle';
@@ -1679,6 +1679,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   // Eyes are on the big screen, so the pad says by touch when something needs attention and when it is fixed.
   let shownPromptKind = '', wasOnline = false;
+  const macLost = () => shownPromptKind === 'off' || shownPromptKind === 'searching';
   function renderPrompt(kind) {
     const copy = PROMPTS[kind], previous = shownPromptKind;
     shownPromptKind = kind;
@@ -1704,12 +1705,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     setText(els.conn, online ? macName : link === 'auth' ? '未配对' : link === 'off' ? (nativeBridge() ? '正在寻找 Mac' : '未连接') : '连接中');
     setAttr(els.connCap, 'aria-label', online ? `已连接 ${macName} · 打开收工与定时息屏` : link === 'auth' ? '未配对 · 点按配对' : '未连接 · 点按刷新连接');
     setClass(els.axBanner, 'on', online && s.accessibility === false);
-    setClass(els.dock, 'lost', link === 'off');
     setClass(els.muteBtn, 'on', state.muted);
     setAttr(els.muteBtn, 'aria-pressed', String(state.muted));
     setAttr(els.muteBtn, 'aria-label', state.muted ? '已静音，点按取消' : '静音');
     const prompt = promptKind(s, online);
     renderPrompt(prompt);
+    setClass(els.dock, 'lost', macLost());
     if (online) wasOnline = true;
     renderSeriesBar(online && !prompt && s.hasSeries === true);
     if (!gesture.volume) renderRailIdle();
