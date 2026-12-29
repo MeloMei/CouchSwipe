@@ -607,15 +607,17 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
 .rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
 .rd-count{font-size:15px;font-weight:500;color:var(--mu)}
-/* Three sizes, one thumb: it rests under the small A, between the two, or under the large A. */
-.rd-size{flex:none;position:relative;display:flex;align-items:center;height:38px;margin-right:4px;border-radius:19px;background:var(--fillc)}
-.rd-size button{position:relative;width:46px;height:38px;display:grid;place-items:center;color:var(--ink);font-weight:600;line-height:1}
-#cmtSmaller{padding:2px 12px 0 0;font-size:13px}
-#cmtLarger{padding-left:12px;font-size:19px}
-.rd-size button:disabled{cursor:default}
-.rd-size i{position:absolute;left:3px;top:3px;width:28px;height:32px;border-radius:14px;background:var(--fill2);transform:translate3d(29px,0,0);transition:transform var(--spring-t) var(--spring)}
+/* Three sizes, three letters, one thumb under the chosen one. Each stop is a 44px target; the capsule around them is drawn slimmer. */
+.rd-size{flex:none;position:relative;display:flex;height:44px;margin-right:2px}
+.rd-size::before{content:"";position:absolute;inset:3px 0;border-radius:19px;background:var(--fillc)}
+.rd-size button{position:relative;width:44px;height:44px;display:grid;place-items:center;color:var(--mu);font-size:16px;font-weight:600;line-height:1;transition:color .15s}
+.rd-size button:first-of-type{font-size:13px}
+.rd-size button:last-of-type{font-size:20px}
+.rd-size button[aria-pressed="true"]{color:var(--ink)}
+.rd-size i{position:absolute;left:3px;top:6px;width:38px;height:32px;border-radius:16px;background:var(--fill2);transform:translate3d(44px,0,0);transition:transform var(--spring-t) var(--spring)}
 [data-size="s"] .rd-size i{transform:none}
-[data-size="l"] .rd-size i{transform:translate3d(58px,0,0)}
+[data-size="l"] .rd-size i{transform:translate3d(88px,0,0)}
+@media (max-width:379px){.rd-count{display:none}}
 .rd-scroll{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:var(--rd-top) var(--rd-x) 20px}
 .cmt,.sk{display:flex;gap:12px;padding:16px 0 18px;border-bottom:1px solid var(--ru)}
 /* Rows away from the view skip style, layout and paint, so a reflow, an appended page or a scroll only works on what is visible; `auto`
@@ -969,8 +971,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       <div class="grip"></div>
       <div class="rd-bar">
         <h3 id="cmtTitle" class="rd-title">评论<span id="cmtCount" class="rd-count"></span></h3>
-        <div class="rd-size" role="group" aria-label="评论字号">
-          <i aria-hidden="true"></i><button id="cmtSmaller" data-cmd="reader-smaller" aria-label="缩小字号">A</button><button id="cmtLarger" data-cmd="reader-larger" aria-label="放大字号">A</button>
+        <div id="cmtSize" class="rd-size" role="group" aria-label="评论字号">
+          <i aria-hidden="true"></i><button data-cmd="reader-size" data-size="s" aria-label="标准字号">A</button><button data-cmd="reader-size" data-size="m" aria-label="大字">A</button><button data-cmd="reader-size" data-size="l" aria-label="特大字">A</button>
         </div>
         <button id="cmtRefresh" class="icon-btn" data-cmd="reader-refresh" aria-label="刷新评论"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-cmd="close" aria-label="关闭评论"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -3221,7 +3223,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
 
   /* ── comment reader: bedside-size type; the phone reads what the big screen shows ── */
-  const READER_SIZES = ['s', 'm', 'l'], READER_SIZE_LABEL = { s: '标准字号', m: '大字', l: '特大字' };
+  const READER_SIZES = ['s', 'm', 'l'];
   const EXPAND_PREFIX_CHARS = 24;
   // Opening waits up to ~2s for the big-screen panel; expanding replies up to ~4.2s on the Mac. One budget covers every action.
   const COMMENT_PANEL = { field: 'comments', read: (raw) => readSnapshot(raw), fallback: 'Mac 端没能读取评论', timeout: 6000 };
@@ -3561,8 +3563,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     const before = anchor?.getBoundingClientRect(), gap = before ? Math.max(0, before.top - line) : 0;
     const read = before ? Math.max(0, line - before.top) / before.height : 0;
     els.commentSheet.dataset.size = size;
-    els.cmtSmaller.disabled = size === READER_SIZES[0];
-    els.cmtLarger.disabled = size === READER_SIZES[READER_SIZES.length - 1];
+    for (const b of els.cmtSize.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.size === size));
     if (!anchor) return;
     const after = anchor.getBoundingClientRect();
     scroller.scrollTop += after.top + read * after.height - line - gap;
@@ -3572,13 +3573,11 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     const growth = sizeGrowth = feed.animate({ transform: [`scale(${(running * previous) / readerPx()})`, 'none'] }, { duration: SPRING.ms, easing: SPRING.ease });
     growth.finished.then(() => { sizeGrowth = null; feed.style.transformOrigin = ''; }, () => {});
   }
-  function stepReaderSize(direction) {
-    const next = READER_SIZES[clamp(READER_SIZES.indexOf(els.commentSheet.dataset.size) + direction, 0, READER_SIZES.length - 1)];
-    if (next === els.commentSheet.dataset.size) return;
-    storage.set(KEY.readerSize, next);
-    applyReaderSize(next, true);
+  function chooseReaderSize(size) {
+    if (size === els.commentSheet.dataset.size) return;
+    storage.set(KEY.readerSize, size);
+    applyReaderSize(size, true);
     haptic('detent');
-    readerNote(READER_SIZE_LABEL[next]);
   }
 
   /* ── series: the 合集 capsule on the pad and the big-type episode drawer ── */
@@ -4331,8 +4330,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   const COMMANDS = {
     like: () => doLike({ x: pad.width / 2, y: pad.height * 0.5 }),
     comment: commentEntry,
-    'reader-smaller': () => stepReaderSize(-1),
-    'reader-larger': () => stepReaderSize(1),
+    'reader-size': (btn) => chooseReaderSize(btn.dataset.size),
     'reader-refresh': ticked(commentPager.first),
     'reader-retry': ticked(commentPager.first),
     'reader-more': ticked(() => commentPager.more(true)),
