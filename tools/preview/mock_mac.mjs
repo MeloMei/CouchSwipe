@@ -94,7 +94,7 @@ const SCENE_SETUP = {
 
 export function startMockMac({
   port = 0, host = '127.0.0.1', scene = 'default', latency = 0, token = DEFAULT_TOKEN,
-  webDir = DEFAULT_WEB_DIR, onDiagnostics = () => {},
+  webDir = DEFAULT_WEB_DIR, onCommand = () => {},
 } = {}) {
   let mac = freshMac();
   let sceneName = 'default';
@@ -592,11 +592,11 @@ export function startMockMac({
           if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
             return sendJSON(res, 400, 'Bad Request', { ok: false, error: '请求体必须是合法 JSON 对象' });
           }
+          onCommand(route === 'POST /api/sleep' ? { sleep: payload } : payload); // in arrival order, whatever the outcome
           if (route === 'POST /api/sleep') {
             const outcome = handleSleep(payload);
             const status = statusDictionary();
             const response = { ok: outcome.ok, status };
-            if (outcome.ok) onDiagnostics({ sleep: payload });
             if (outcome.error) response.error = outcome.error;
             return sendJSON(res, 200, 'OK', response);
           }
@@ -612,7 +612,6 @@ export function startMockMac({
           if (outcome.comments) response.comments = outcome.comments;
           if (outcome.series) response.series = outcome.series;
           if (outcome.error) response.error = outcome.error;
-          onDiagnostics({ action: payload });
           return sendJSON(res, 200, 'OK', response);
         }
         return sendJSON(res, 404, 'Not Found', { ok: false, error: '未知接口' });
