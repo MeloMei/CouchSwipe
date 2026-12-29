@@ -119,6 +119,8 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
    by as much, so it stands still; it lies under the glass, which bends the rim on its way past. */
 .wave{position:absolute;left:calc(var(--x) - var(--r));top:calc(var(--y) - var(--r));z-index:0;width:calc(var(--r) * 2);height:calc(var(--r) * 2);border-radius:50%;overflow:hidden;pointer-events:none}
 .wave .air{left:calc(var(--r) - var(--x));top:calc(var(--r) - var(--y) - 60px);right:auto;bottom:auto;width:100vw;height:calc(100dvh + 120px);transform-origin:var(--x) calc(var(--y) + 60px);outline:2px solid var(--cv)}
+/* The grain's average tone stands in for the grain: this air is rasterised at the scale it starts from, where noise would cost the first frame. */
+.wave .air::after{background:rgb(128 128 128/.1)}
 #top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
 .cap.conn{min-width:0;padding:0 16px 0 15px;gap:9px;font-size:15px;font-weight:500}
