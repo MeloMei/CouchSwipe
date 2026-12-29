@@ -284,7 +284,7 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
   opacity:0;visibility:hidden;transform:translate3d(0,20px,0) scale(.56,.86);transition:opacity .1s,transform .16s var(--ease),visibility 0s .16s}
 /* It floats up as a small pill and opens sideways; once the body is there the two halves slide apart from the middle and the rule draws
    between them. Leaving is one quick fold. The slide lives on `translate`, so a press keeps `transform` to itself. */
-.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .14s,transform var(--spring-t) var(--spring),visibility 0s}
+.sbar.on{opacity:1;visibility:visible;transform:none;transition:opacity .14s .05s,transform var(--spring-t) var(--spring),visibility 0s}
 .sbar > button{height:44px;border-radius:22px;display:flex;align-items:center;transition:transform var(--tap) var(--ease),color .15s,opacity .08s,translate 0s .1s}
 .sbar.on > button{transition:transform var(--tap) var(--ease),color .15s,opacity .2s .08s,translate var(--spring-t) var(--spring) .05s}
 .sbar:not(.on) > button{opacity:0}
@@ -428,6 +428,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
   opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
+/* The menu's glass is clear enough to read through, so whatever sits on the pad behind it steps out first and returns once it has folded. */
+.swp,#rail{transition:opacity .16s .08s}
+body:has(#moreSheet.open) :is(.swp,#rail){opacity:0;transition:opacity .1s}
+body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transform var(--spring-t) var(--spring)}
 /* The menu keeps its raster while closed (the closed sheet is inert, so it takes no focus): opening moves a ready layer instead of painting glass mid-spring. */
 #moreSheet .mr{visibility:visible;will-change:transform}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
@@ -438,8 +442,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mi-sw > span{flex:1;min-width:0}
 .mr hr{flex:none;border:0;height:1px;background:var(--ru);margin:4px 12px}
 .ga{flex:none;padding:10px 14px 6px}
-.ga-h{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--i2)}
-#glassOut{color:var(--ink);font-weight:500}
+.ga-h{font-size:14px;color:var(--i2)}
 .ga-track{padding:0 13px;margin:0 -1px}
 #updateCard{flex:none;margin:4px 4px 6px;padding:12px 10px 12px 14px;border-radius:20px;background:var(--fillc);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .update-copy{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
@@ -902,7 +905,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       <hr>
       <button id="volKeysSwitch" class="mi mi-sw" role="switch" aria-checked="true" data-cmd="toggle-vol-keys" hidden><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg><span>实体音量键控 Mac</span><i class="switch"></i></button>
       <div class="ga">
-        <div class="ga-h"><span id="glassLabel">玻璃透明度</span><output id="glassOut" for="glassRange"></output></div>
+        <div id="glassLabel" class="ga-h">玻璃</div>
         <div class="ga-track">
           <div class="rs" id="glassRange" role="slider" tabindex="0" aria-labelledby="glassLabel" aria-valuemin="15" aria-valuemax="95">
             <div class="tr"><div class="fl"></div></div><div class="nw" id="glassNow"><i class="kb" id="glassKnob" data-rf="knob"></i></div>
@@ -1318,11 +1321,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
   }
   function renderGlass() {
-    const text = `${glassName(glassLevel)} ${glassLevel}%`;
-    els.glassOut.textContent = text;
     els.glassRange.style.setProperty('--p', glassFraction(glassLevel).toFixed(4));
     els.glassRange.setAttribute('aria-valuenow', String(glassLevel));
-    els.glassRange.setAttribute('aria-valuetext', text);
+    els.glassRange.setAttribute('aria-valuetext', `${glassName(glassLevel)} ${glassLevel}%`);
     for (const b of els.glassPresets.children) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === glassLevel));
   }
   // The only way the level changes. Landing on a named stop is a hitstop: one small swell of the knob, no positional overshoot.
