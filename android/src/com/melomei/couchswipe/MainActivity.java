@@ -25,12 +25,13 @@ import static android.os.VibrationEffect.Composition.*;
 
 public final class MainActivity extends Activity {
     private static final String TAG = "CouchSwipe";
-    private static final int REQ_CAMERA = 1001, REQ_QR = 1002, BG_LIGHT = 0xFFF2F2F4, BG_DARK = 0xFF0F0F11;
+    private static final int REQ_CAMERA = 1001, REQ_QR = 1002, SPLASH_FADE_MS = 160, PAGE_FRAME_WINDOW = 8, SHADER_FRAME_MS = 100;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable deferredResume = this::onDeferredResume, volRepeat = this::tickVolumeRepeat;
     private final boolean[] volOwned = new boolean[2];
     private final Queue<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
+    private final Queue<MotionEvent> earlyTouches = new ArrayDeque<>();
     private SharedPreferences prefs;
     private SharedPreferences.Editor pendingEndpoint;
     private FrameLayout root;
@@ -41,10 +42,11 @@ public final class MainActivity extends Activity {
     private WifiManager.WifiLock wifiLock;
     private NsdManager.DiscoveryListener discoveryListener;
     private Object backCallback;
+    private View splash;
     private String pendingPairCandidate;
     private volatile String cachedVersion, discoveredBaseUrl = "";
     private volatile boolean volumeKeysEnabled = true, volumeKeysActive;
-    private boolean pageLoaded, foreground, cameraRationaleBefore, resolving;
+    private boolean pageLoaded, pageOnScreen, foreground, cameraRationaleBefore, resolving;
     private int activeVolDir;
     private long lastDiscoveryStartAt;
 
@@ -65,6 +67,7 @@ public final class MainActivity extends Activity {
         volumeKeysEnabled = prefs.getBoolean("volume_keys_enabled", true);
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        holdSplashUntilPageOnScreen();
         root = new FrameLayout(this);
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
@@ -88,12 +91,6 @@ public final class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                pageLoaded = true;
-                updates().publish();
-                if (!discoveredBaseUrl.isEmpty()) evalJs("__applyNativeRemoteConfig", "{baseUrl:" + JSONObject.quote(discoveredBaseUrl) + "}");
-                if (pendingPairCandidate != null) { evalJs("__onNativeQrResult", pendingPairCandidate); pendingPairCandidate = null; }
-            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 return req == null || req.getUrl() == null || !"file".equals(req.getUrl().getScheme());
             }
@@ -102,10 +99,76 @@ public final class MainActivity extends Activity {
         webView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateVolumeEdgeExclusion());
         root.addView(webView);
         setContentView(root);
-        setSystemBarStyle(!"light".equals(prefs.getString("theme_pref", "dark")));
+        setSystemBarStyle(!prefersLight());
         webView.loadUrl("file:///android_asset/web/index.html");
         backCallback = bindBack(this, this::onBackPressed);
         handlePairingIntent(getIntent());
+    }
+
+    private boolean prefersLight() { return "light".equals(prefs.getString("theme_pref", "dark")); }
+
+    // The system drops its splash at the window's first frame, long before the page has one. Kept until then, the icon hands over to the
+    // remote with no blank window in between.
+    private void holdSplashUntilPageOnScreen() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        getSplashScreen().setOnExitAnimationListener(view -> {
+            splash = view;
+            if (pageOnScreen) fadeSplash();
+        });
+    }
+
+    private void fadeSplash() {
+        if (splash == null) return;
+        View leaving = splash;
+        splash = null;
+        leaving.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction(() -> ((SplashScreenView) leaving).remove());
+    }
+
+    // WebView drops touches until the page has painted, and its first frame blocks this thread while shaders compile: a finger that lands
+    // meanwhile would be lost, or be cut in two and read as a long press. The whole gesture waits here and reaches the page in one piece.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (pageOnScreen) return super.dispatchTouchEvent(event);
+        earlyTouches.add(MotionEvent.obtain(event));
+        return true;
+    }
+
+    private void onPageOnScreen() {
+        if (pageOnScreen) return;
+        pageOnScreen = true;
+        evalJs("__onPageOnScreen", String.valueOf(splash != null));
+        fadeSplash();
+        for (MotionEvent event; (event = earlyTouches.poll()) != null; event.recycle()) super.dispatchTouchEvent(event);
+    }
+
+    // The page's script has run and its callbacks exist; anything sent earlier would be lost.
+    @JavascriptInterface public void pageReady() {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            pageLoaded = true;
+            updates().publish();
+            if (!discoveredBaseUrl.isEmpty()) evalJs("__applyNativeRemoteConfig", "{baseUrl:" + JSONObject.quote(discoveredBaseUrl) + "}");
+            if (pendingPairCandidate != null) { evalJs("__onNativeQrResult", pendingPairCandidate); pendingPairCandidate = null; }
+            webView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) { followPageFrame(PAGE_FRAME_WINDOW, SystemClock.uptimeMillis()); }
+            });
+        });
+    }
+
+    // WebView accepts the page's state a varying few frames before it draws it. On a cold start that draw gives itself away by how long its
+    // shaders hold it up; with the shaders still in memory no frame is long, and the page is up within the window.
+    private void followPageFrame(int framesLeft, long previousFrameAt) {
+        afterNextFrame(() -> {
+            long now = SystemClock.uptimeMillis();
+            if (framesLeft == 0 || now - previousFrameAt >= SHADER_FRAME_MS) onPageOnScreen();
+            else followPageFrame(framesLeft - 1, now);
+        });
+    }
+
+    private void afterNextFrame(Runnable action) {
+        if (webView == null) return;
+        if (Build.VERSION.SDK_INT >= 29) webView.getViewTreeObserver().registerFrameCommitCallback(() -> mainHandler.post(action));
+        else webView.postOnAnimation(() -> mainHandler.post(action));
+        webView.invalidate();
     }
 
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handlePairingIntent(intent); }
@@ -483,7 +546,7 @@ public final class MainActivity extends Activity {
     }
     @JavascriptInterface @SuppressWarnings("deprecation") public void setSystemBarStyle(boolean dark) {
         runOnUiThread(() -> {
-            int bg = dark ? BG_DARK : BG_LIGHT;
+            int bg = getColor(dark ? R.color.bg_dark : R.color.bg_light);
             Window w = getWindow();
             View decor = w.getDecorView();
             decor.setBackgroundColor(bg);
@@ -504,7 +567,11 @@ public final class MainActivity extends Activity {
         });
     }
     @JavascriptInterface public void setThemePreference(String pref) {
-        if ("light".equals(pref) || "dark".equals(pref)) prefs.edit().putString("theme_pref", pref).apply();
+        if (!"light".equals(pref) && !"dark".equals(pref)) return;
+        prefs.edit().putString("theme_pref", pref).apply();
+        // The splash is drawn before any code runs, so the system has to remember which palette the next launch opens in.
+        if (Build.VERSION.SDK_INT >= 31) runOnUiThread(() -> getSplashScreen().setSplashScreenTheme(
+                prefersLight() ? R.style.Theme_CouchSwipe_LightSplash : R.style.Theme_CouchSwipe));
     }
     @JavascriptInterface public void setVolumeKeysEnabled(boolean enabled) {
         volumeKeysEnabled = enabled;

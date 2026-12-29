@@ -21,7 +21,7 @@
   catch (e) { document.documentElement.dataset.theme = 'dark'; }
 </script>
 <style>
-/* ── tokens: zero chroma, two faces; --cv equals MainActivity BG_LIGHT / BG_DARK, so the system bars never show a seam ── */
+/* ── tokens: zero chroma, two faces; --cv equals bg_light / bg_dark in the Android colors.xml, so the system bars never show a seam ── */
 :root{
   --sa-t:env(safe-area-inset-top,0px);--sa-b:env(safe-area-inset-bottom,0px);--dock-h:66px;
   /* Critically damped: fast, no overshoot, safe to interrupt. A press sinks at once (.press shortens --tap) and eases back. */
@@ -144,13 +144,18 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .cap.duo{flex:none;padding:0 3px;overflow:hidden}
 .cap.duo button{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
 /* The remote settles in once per launch: capsules, counter, dock, each a step behind the last. Only the glass itself may fade; an opacity on
-   a parent would cut the glass off from the page it bends. */
+   a parent would cut the glass off from the page it bends. No control starts further off than half its height, so a tap aimed at where it
+   will rest already lands on it. */
 #app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:arrive var(--spring-t) var(--spring) backwards}
 #app.arrive .cap{--from:-18px}
 #app.arrive .quiet{--from:22px;animation-delay:.025s}
-#app.arrive #dock{--from:34px;animation-delay:.05s}
+#app.arrive #dock{--from:20px;animation-delay:.05s}
 @keyframes arrive{from{opacity:0;transform:translate3d(0,var(--from),0)}}
 @media (prefers-reduced-motion:reduce){#app.arrive .cap,#app.arrive .quiet,#app.arrive #dock{animation:fadeIn .15s both}}
+/* Glass nobody can see yet sits out the launch, unless a touch calls for it: even at opacity 0 it is painted, and WebView compiles every
+   shader afresh on each cold start, with the first frame waiting for all of them. Script lets it in piece by piece afterwards. */
+#rail:not(.on) .standby,.lens.standby:not(.blip),.vhud.standby:not(.on),.sheet:not(.open) .standby,#nightSheet.standby:not(.open){visibility:hidden}
+body:is(.charging,.holding) .lens.standby{visibility:visible}
 
 /* ── touchpad: no card, just air ── */
 #zone{position:relative;z-index:2;flex:1;min-height:0;overflow:hidden;touch-action:none}
@@ -375,8 +380,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   transform:translate3d(0,110%,0);will-change:transform}
 .sheet.open .panel{transform:none}
 /* A closed sheet waits just past its edge with its raster kept (it is inert, so it takes no focus), and each row that rises on arrival is a
-   layer before and after: an opening only moves what is already drawn. It starts once the remote has arrived, so none of it weighs on launch. */
-#app:not(.arrive) ~ .sheet :is(.panel,.mr),#app:not(.arrive) ~ #nightSheet{visibility:visible}
+   layer before and after: an opening only moves what is already drawn. Until its turn comes after launch it is on .standby. */
+.sheet :is(.panel,.mr),#nightSheet{visibility:visible}
 [data-rise] > *{will-change:transform}
 /* Depth: while a sheet is up the whole remote sinks away from the glass. The backstage it leaves behind starts the colour of its own edge and
    darkens as it sinks, so the rounded corners never pop in; `sunk` outlives `deep` until the remote is all the way back. */
@@ -874,8 +879,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     <div id="ticks"></div>
     <div id="rail" aria-hidden="true">
       <div class="line"><i id="railLevel"></i></div>
-      <div id="railCap" class="rail-cap lg" data-rf="rail"><div id="railWell" class="well"><div id="railFill" class="fill"></div></div></div>
-      <div id="railNum" class="rail-num lg" data-rf="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
+      <div id="railCap" class="rail-cap lg standby" data-rf="rail"><div id="railWell" class="well"><div id="railFill" class="fill"></div></div></div>
+      <div id="railNum" class="rail-num lg standby" data-rf="num"><span class="roll" id="railRoll"></span><span id="railStep" hidden></span></div>
     </div>
     <div class="swp" id="swp">
       <div class="say" id="say" aria-live="polite"></div>
@@ -887,7 +892,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       <p><b>轻点</b> 暂停 · <b>双击</b> 点赞 · <b>长按</b> 2× 倍速</p>
       <p><b>右侧边缘</b> 上下拖 · 音量</p>
     </div>
-    <div class="lens lg" id="lens" data-rf="lens" aria-hidden="true">
+    <div class="lens lg standby" id="lens" data-rf="lens" aria-hidden="true">
       <span class="ring"><i><i></i></i><i><i></i></i></span>
       <svg class="i half-play"><use href="#i-playpause"/></svg><svg class="i half-pause"><use href="#i-playpause"/></svg>
       <b>2.0×</b><span class="run"><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg><svg class="i"><use href="#i-arrow"/></svg></span>
@@ -921,7 +926,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="volHud" class="vhud lg" data-rf="cap" aria-hidden="true">
+<div id="volHud" class="vhud lg standby" data-rf="cap" aria-hidden="true">
   <svg class="i vh-on" aria-hidden="true"><use href="#i-vol"/></svg><svg class="i vh-off" aria-hidden="true"><use href="#i-mute"/></svg>
   <i class="vhud-bar"><i id="vhudLevel"></i></i>
   <span id="vhudNum" class="vhud-num"><span class="roll" id="vhudRoll"></span>%</span><span id="vhudStep" class="vhud-num" hidden></span>
@@ -930,7 +935,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 <i id="backstage" aria-hidden="true"></i><i id="nightDim" class="scrim" aria-hidden="true"></i>
 <section id="moreSheet" class="sheet" aria-hidden="true" inert aria-label="更多">
   <div class="scrim" data-cmd="close"></div>
-  <div class="mr lg" data-rf="menu">
+  <div class="mr lg standby" data-rf="menu">
     <div class="mr-scroll scroll-y" data-rise="16">
       <div id="updateCard" hidden>
         <div class="update-copy" role="status"><strong id="updateTitle"></strong><span id="updateDetail" hidden></span></div>
@@ -965,7 +970,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
 <section id="helpSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel" data-sheet-grab="down">
+  <div class="panel standby" data-sheet-grab="down">
     <div class="grip"></div>
     <div class="head"><h3 id="helpTitle">手势说明</h3></div>
     <ul class="gestures">
@@ -978,7 +983,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   </div>
 </section>
 
-<section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
+<section id="nightSheet" class="sheet standby" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
   <i class="air"></i>
   <div class="nt-body" data-rise="-26">
     <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -1007,7 +1012,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
 <section id="commentSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="cmtTitle" data-size="m">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel standby">
     <header class="rd-head" data-sheet-grab="down">
       <div class="grip"></div>
       <div class="rd-bar">
@@ -1042,7 +1047,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
 <section id="seriesSheet" class="sheet reader" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="serTitle">
   <div class="scrim" data-cmd="close"></div>
-  <div class="panel">
+  <div class="panel standby">
     <header class="rd-head" data-sheet-grab="down">
       <div class="grip"></div>
       <div class="rd-bar">
@@ -1253,7 +1258,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
 
   /* ── theme ── */
-  const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' }; // equal to --cv and MainActivity BG_DARK / BG_LIGHT
+  const CANVAS = { dark: '#0F0F11', light: '#F2F2F4' }; // equal to --cv and bg_dark / bg_light in the Android colors.xml
   // `theme` is the palette asked for; the page itself puts it on once the wave has crossed it.
   const page = document.documentElement;
   let theme = page.dataset.theme, wave = null;
@@ -1903,8 +1908,23 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     clearTimeout(button._litTimer);
     button._litTimer = setTimeout(() => button.classList.remove('lit'), SAY_MS);
   }
+  // Once the remote has settled, what is on standby is painted ahead of its first use: one piece at a time, and never under a finger,
+  // because each one holds up the screen while its shaders compile. The timeout is for WebView, which offers no idle time on a still page.
+  const STANDBY_GAP_MS = 120, STANDBY_WAIT_MS = 300, standby = [...document.querySelectorAll('.standby')];
+  const admitStandby = () => setTimeout(() => requestIdleCallback(() => {
+    if (gesture.id === null) standby.shift()?.classList.remove('standby');
+    if (standby.length) admitStandby();
+  }, { timeout: STANDBY_WAIT_MS }), STANDBY_GAP_MS);
   // The remote settles in from the markup's .arrive on launch, and once more when the pairing overlay lifts off a live Mac.
-  els.dock.addEventListener('animationend', (e) => { if (e.target === els.dock) els.app.classList.remove('arrive'); });
+  els.dock.addEventListener('animationend', (e) => {
+    if (e.target !== els.dock) return;
+    els.app.classList.remove('arrive');
+    if (standby.length) admitStandby();
+  });
+  // In the app the entrance waits for the shell: its clock would run out behind the first frame, which takes longer to compile than the
+  // entrance takes to play. That frame shows the remote at rest instead, so everything the entrance needs is compiled before it moves.
+  if (nativeBridge()) els.app.classList.remove('arrive');
+  window.__onPageOnScreen = (behindSplash) => { if (behindSplash) els.app.classList.add('arrive'); else admitStandby(); };
   els.pair.addEventListener('transitionstart', (e) => {
     if (e.target === els.pair && e.propertyName === 'opacity' && state.link === 'ok' && !els.pair.classList.contains('open')) els.app.classList.add('arrive');
   });
@@ -2528,6 +2548,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
   function openSheet(sheet) {
     if (wave) landWave(); // a sheet comes up in one palette
+    for (const el of [sheet, ...sheet.querySelectorAll('.standby')]) el.classList.remove('standby'); // asked for before its turn
     const leaving = [...document.querySelectorAll('.sheet.open')].filter((s) => s !== sheet), delay = leaving.length ? HANDOFF_MS : 0;
     if (!openSheetEl() && !nativeBridge()) history.pushState({ sheet: true }, '');
     hideSheets(sheet);
@@ -4727,7 +4748,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   const bridge = nativeBridge(), initialPair = bridge ? undefined : capturePairFromUrl(), storedToken = storage.get(KEY.token);
   if (!bridge && validToken(storedToken)) state.token = storedToken;
   if (typeof bridge?.getAppVersion === 'function') {
-    try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); } catch { /* onPageFinished pushes the native state */ }
+    try { window.__onNativeUpdateState({ state: 'idle', currentVersion: bridge.getAppVersion() }); } catch { /* the shell pushes its state once told pageReady */ }
   }
   if (typeof bridge?.getConfigJson === 'function') {
     try { applyNativeConfig(JSON.parse(bridge.getConfigJson()), false); } catch { /* malformed native config */ }
@@ -4742,6 +4763,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   if (initialPair !== undefined) connectCandidate(initialPair);
   else if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
   requestWakeLock();
+  callBridge('pageReady');
 })();
 </script>
 </body>
