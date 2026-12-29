@@ -340,7 +340,11 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 .gb .solid{fill:currentColor}
 .gb.lit .solid{opacity:1}
 .gb.on > .dual .f{transition-delay:.05s}
-#moreBtn svg{transition:transform var(--spring-t) var(--spring)}
+/* Muting draws the sound back into the speaker, outermost wave first; unmuting lets it out again from the inside. */
+#muteBtn .wave{transform-origin:9.6px 12px;transition:opacity .12s var(--wait-out),transform .3s var(--ease) var(--wait-out)}
+#muteBtn.on .wave{opacity:0;transform:scale(.3);transition:opacity .1s var(--wait-in),transform .16s var(--ease) var(--wait-in)}
+#muteBtn.on > .dual :is(.o,.f){transition-delay:.13s}
+#moreBtn > svg{transition:transform var(--spring-t) var(--spring)}
 body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
@@ -760,7 +764,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   #toast,.rd-note,.vhud,#modeChip{transform:translate3d(-50%,0,0)!important}
   #prompt{transform:translate3d(-50%,-50%,0)!important}
   #axBanner{transform:translate3d(-50%,0,0)!important}
-  .sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
+  .wave,.sbar,.sb-rule,.ep.busy .ep-cover,.lens,.lens .ring,.rail-cap,.press,.sheen,.rs.drag .kb,#rail.grab .line,.pair-in{transform:none!important}
   .rail-cap,.rail-num,.sld.drag .sld-knob{scale:none!important}
   .rail-cap{translate:none!important}
   .cmt.arrive,.ep.arrive,.cmt.enter,.ep.enter,.rd-in,#pairManualBox:not([hidden]){animation:fadeIn .15s ease both!important}
@@ -781,7 +785,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   <symbol id="i-heart-f" viewBox="0 0 24 24"><path d="M12 19.68L6.4 14.08C5.2 12.88 4 11.88 4 10.28A4.44 4.44 0 0 1 12 7.62A4.44 4.44 0 0 1 20 10.28C20 11.88 18.8 12.88 17.6 14.08Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-cmt" viewBox="0 0 24 24"><path d="M4 12A8 8 0 1 1 12 20H4Z"/><path d="M6.83 12A1.17 1.17 0 1 1 9.17 12A1.17 1.17 0 1 1 6.83 12Z" fill="currentColor" stroke="none"/><path d="M10.83 12A1.17 1.17 0 1 1 13.17 12A1.17 1.17 0 1 1 10.83 12Z" fill="currentColor" stroke="none"/><path d="M14.83 12A1.17 1.17 0 1 1 17.17 12A1.17 1.17 0 1 1 14.83 12Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M10.58 5.79C11.17 4.6 11.45 4.02 12 4.02C12.55 4.02 12.83 4.6 13.42 5.79L14.44 7.86C14.56 8.11 14.65 8.29 14.8 8.39C14.94 8.5 15.14 8.52 15.42 8.56L17.7 8.9C19.01 9.09 19.65 9.18 19.82 9.7C19.99 10.22 19.52 10.67 18.57 11.6L16.92 13.21C16.72 13.4 16.58 13.54 16.52 13.71C16.47 13.88 16.5 14.08 16.55 14.35L16.94 16.62C17.16 17.93 17.27 18.57 16.83 18.89C16.39 19.21 15.81 18.91 14.64 18.29L12.6 17.22C12.35 17.09 12.18 17 12 17C11.82 17 11.65 17.09 11.4 17.22L9.36 18.29C8.19 18.91 7.61 19.21 7.17 18.89C6.73 18.57 6.84 17.93 7.06 16.62L7.45 14.35C7.5 14.08 7.53 13.88 7.48 13.71C7.42 13.54 7.28 13.4 7.08 13.21L5.43 11.6C4.48 10.67 4.01 10.22 4.18 9.7C4.35 9.18 4.99 9.09 6.3 8.9L8.58 8.56C8.86 8.52 9.06 8.5 9.2 8.39C9.35 8.29 9.44 8.11 9.56 7.86Z"/></symbol>
-  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z"/><path d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><use href="#i-speaker"/><path d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10.18C4 10.01 4 9.29 4.44 8.84C4.89 8.4 5.61 8.4 5.78 8.4L5.78 8.4C5.8 8.4 5.9 8.4 5.99 8.37C6.07 8.33 6.15 8.26 6.16 8.25L6.45 7.98C7.75 6.77 8.35 6.21 8.97 6.48C9.6 6.75 9.6 7.57 9.6 9.35L9.6 14.65C9.6 16.43 9.6 17.25 8.97 17.52C8.35 17.79 7.75 17.23 6.45 16.02L6.16 15.75C6.15 15.74 6.07 15.67 5.99 15.63C5.9 15.6 5.8 15.6 5.78 15.6L5.78 15.6C5.61 15.6 4.89 15.6 4.44 15.16C4 14.71 4 13.99 4 13.82Z" fill="currentColor"/><path d="M15.2 9.6L20 14.4M20 9.6L15.2 14.4"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M10.4 4.8L4.8 4.8L4.8 10.4M4.8 4.8L10.6 10.6"/><path d="M13.6 19.2L19.2 19.2L19.2 13.6M19.2 19.2L13.4 13.4"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M4 12A1.6 1.6 0 1 1 7.2 12A1.6 1.6 0 1 1 4 12Z" fill="currentColor" stroke="none"/><path d="M10.4 12A1.6 1.6 0 1 1 13.6 12A1.6 1.6 0 1 1 10.4 12Z" fill="currentColor" stroke="none"/><path d="M16.8 12A1.6 1.6 0 1 1 20 12A1.6 1.6 0 1 1 16.8 12Z" fill="currentColor" stroke="none"/></symbol>
@@ -863,7 +868,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     <button class="gb" id="likeBtn" data-cmd="like" aria-label="点赞"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-heart"/><use class="f solid" href="#i-heart"/></svg></button>
     <button class="gb" id="cmtBtn" data-cmd="comment" aria-label="评论"><svg class="i" aria-hidden="true"><use href="#i-cmt"/></svg></button>
     <button class="gb" data-act="favorite" data-label="已收藏" aria-label="收藏"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-star"/><use class="f solid" href="#i-star"/></svg></button>
-    <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" aria-hidden="true"><use class="o" href="#i-vol"/><use class="f" href="#i-mute"/></svg></button>
+    <button class="gb" id="muteBtn" data-cmd="mute" aria-label="静音" aria-pressed="false"><svg class="i dual" viewBox="0 0 24 24" aria-hidden="true"><use class="o" href="#i-speaker"/><path class="wave" style="--wait-in:.04s;--wait-out:.06s" d="M12.5 10.3A2.4 2.4 0 0 1 12.5 13.7"/><path class="wave" style="--wait-in:.02s;--wait-out:.1s" d="M14.9 7.9A5.8 5.8 0 0 1 14.9 16.1"/><path class="wave" style="--wait-in:0s;--wait-out:.14s" d="M17.31 5.49A9.2 9.2 0 0 1 17.31 18.51"/><use class="f" href="#i-mute"/></svg></button>
     <button class="gb" data-act="fullscreen" data-label="全屏" aria-label="全屏"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     <button class="gb" id="moreBtn" data-cmd="more-sheet" aria-label="更多" aria-controls="moreSheet"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg><i id="updateDot" hidden aria-hidden="true"></i></button>
   </nav>
