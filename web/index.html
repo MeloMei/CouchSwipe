@@ -491,22 +491,26 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .nt-fill{flex:1}
 .ntm{flex:none}
 .ntm-h{display:flex;justify-content:space-between;align-items:center;height:44px;padding:0 4px;font-size:15px;color:var(--i2)}
+/* With no timer the label comes down to its word, and both rise apart again when the digits need the room. */
+.ntm-h span{transition:transform var(--spring-t) var(--spring)}
+#nightSheet:not(.timing) .ntm-h span{transform:translate3d(0,48px,0)}
 #sleepCancel{height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--ink);visibility:hidden}
 #nightSheet.timing #sleepCancel{visibility:visible}
 /* One fixed box for both states: starting or cancelling the timer rescales the digits in place and nothing below them moves. */
-.ntm-r{position:relative;height:104px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
+.ntm-r{position:relative;height:108px;margin-bottom:16px;padding:0 4px;display:flex;flex-direction:column;justify-content:flex-end}
 #nightValue{height:72px;font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:72px;white-space:nowrap;transform-origin:0 100%;transition:transform .26s var(--ease),color .26s}
 #nightSheet.timing #nightValue{transition:transform var(--bounce-t) var(--bounce),color .26s}
-#nightSheet:not(.timing) #nightValue{transform:scale(.4722);color:var(--mu)}
-#nightSheet:not(.open) #nightValue{transition:none}
+/* The digits grow into place; the word that replaces them simply appears at its own size. */
+#nightSheet:not(.timing) #nightValue{transform:translate3d(0,18px,0) scale(.4722);font-weight:500;color:var(--i2);transition:none}
+#nightSheet:not(.open) :is(#nightValue,.ntm-h span){transition:none}
 /* The countdown is a row of one-line windows; a digit that changes rolls through its own window and the others hold still. */
 .cd{display:inline-block;position:relative;height:72px;vertical-align:top;overflow-y:clip}
 .cd b{display:block;font-weight:inherit}
 .cd b + b{position:absolute;left:0;top:0}
 /* What is left of the night's timer, as a hairline under the digits: it shoots across when the timer starts, then draws in with the minutes. */
-#nightRun{position:absolute;left:4px;right:4px;bottom:27px;height:2px;border-radius:1px;background:var(--i2);opacity:0;transform-origin:0 50%;transition:opacity .15s}
-#nightSheet.timing #nightRun{opacity:.4}
-#nightSub{height:24px;margin-top:8px;font-size:14px;line-height:24px;color:var(--mu)}
+#nightRun{position:absolute;left:4px;right:4px;bottom:29px;height:2px;border-radius:1px;background:var(--i2);opacity:0;transform-origin:0 50%;transition:opacity .06s}
+#nightSheet.timing #nightRun{opacity:.4;transition:opacity .15s}
+#nightSub{height:24px;margin-top:12px;font-size:14px;line-height:24px;color:var(--mu)}
 .ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
 .ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;translate:calc(var(--ti) * 100%) 0;transition:translate var(--spring-t) var(--spring),opacity .15s}
 .ntm-c.lit .ln{opacity:1}
@@ -943,10 +947,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   <i class="air"></i><i class="grain"></i>
   <div class="nt-body" data-rise="-26">
     <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <div class="nt-fill" data-sheet-grab="up"></div>
+    <div class="nt-fill" data-sheet-grab="up" data-cmd="close"></div>
     <div class="ntm">
       <div class="ntm-h"><span>定时息屏</span><button id="sleepCancel" data-cmd="sleep-cancel">取消</button></div>
-      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub"></div></div>
+      <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub" aria-live="polite"></div></div>
       <div class="ntm-c lg" id="timerChips" role="group" aria-label="定时时长">
         <i class="ln" id="timerBase"></i>
         <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
@@ -2504,8 +2508,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     hideSheets(undefined, speed);
     if (depth) history.go(-depth);
   }
-  // A tap on the scrim right after opening is the second half of a double tap on the opener, not a decision to leave.
-  const scrimClose = (target) => !(target.classList.contains('scrim') && performance.now() - sheetOpenedAt < 200);
+  // A tap beside the controls right after opening is the second half of a double tap on the opener, not a decision to leave.
+  const scrimClose = (target) => !(target.matches('.scrim,.nt-fill') && performance.now() - sheetOpenedAt < 200);
 
   // An area marked data-sheet-grab follows the finger toward the edge it came from ("down" for bottom panels, "up" for the finish-up
   // layer) and goes the rest of the way past a third of its size or on a flick; shorter, or flicked back, it settles. The other way it
@@ -3888,13 +3892,11 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     const value = clamp(Math.round(minutes), 1, 180);
     setLocalSleep(value * 60);
     haptic('confirm');
-    toast(`${value} 分钟后停播${prefs.quitDouyin ? '并退出抖音' : ''}`);
     sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin });
   }
   function sleepCancel() {
     setLocalSleep(0);
     haptic('tick');
-    toast('已关闭休眠定时');
     sleepCommand({ mode: 'cancel' });
   }
   // The last screen of the night goes out like an old television: the picture folds onto its middle line, the line draws in to a point, and
