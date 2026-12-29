@@ -499,8 +499,9 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 /* The layer carries spare canvas above its top edge, so landing past its place or being pulled down never shows a gap. */
 #nightSheet::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:140px;background:var(--cv)}
 #nightSheet.folding::before{display:none}
-#nightSheet .air{top:0;bottom:0;will-change:auto}
-#nightSheet .air::after{background-position:0 0}
+/* Only the remote's air drifts with a swipe and needs the spare 60px; still air keeps its pool of light whole above the bottom edge. */
+:is(#nightSheet,#pair) .air{top:0;bottom:0;will-change:auto}
+:is(#nightSheet,#pair) .air::after{background-position:0 0}
 /* This layer is opaque still air, so its glass has nothing behind it to bend or blur: it keeps tint, rim and grain but samples no backdrop,
    and the whole layer slides as one pre-rasterised plane instead of re-running a refraction pass per control per frame. */
 #nightSheet .lg{-webkit-backdrop-filter:none;backdrop-filter:none}
