@@ -143,7 +143,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .glow.on{opacity:.8;will-change:transform;transition-duration:.12s}
 :root[data-theme="dark"] .glow.on{opacity:.42}
 /* A gesture's receipt is one large light word in the middle, then the pad falls quiet again. */
-.say{position:absolute;left:0;right:11%;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transform:scale(.92);transition:opacity .22s,transform 0s .22s}
+.say{position:absolute;left:0;right:0;top:38%;margin-top:-34px;text-align:center;font-size:60px;font-weight:300;letter-spacing:-.035em;line-height:68px;white-space:nowrap;opacity:0;transform:scale(.92);transition:opacity .22s,transform 0s .22s}
 body.saying .say{opacity:1;transform:none;transition:opacity .16s,transform var(--spring-t) var(--spring)}
 body.saying .say.armed{opacity:.42}
 body.holding .say,#rail.on ~ .swp .say{opacity:0!important}
@@ -157,19 +157,19 @@ body.saying .say.armed + .quiet{opacity:.35}
 .wheel > i{font-style:normal;height:1em}
 .wheel i i{display:block;font-style:normal;height:1em}
 /* Seek: three chevrons run the way the video jumps, above the word. */
-.seek{position:absolute;left:0;right:11%;top:38%;margin-top:-84px;display:flex;justify-content:center;font-size:36px}
+.seek{position:absolute;left:0;right:0;top:38%;margin-top:-84px;display:flex;justify-content:center;font-size:36px}
 .seek.back{transform:scaleX(-1)}
 .seek svg{margin:0 -7px;opacity:0;stroke-width:1.4}
 /* The counter yields at once when the series capsule arrives, but drops back only after the capsule has mostly faded. */
 body.has-series .quiet{transform:translate3d(0,-64px,0)}
 body:not(.has-series) .quiet{transition-delay:0s,.14s}
-#intro{position:absolute;left:0;right:11%;top:16%;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
+#intro{position:absolute;left:0;right:0;top:16%;display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transition:opacity .26s var(--ease)}
 body.intro #intro{opacity:1}
-#intro p{font-size:13.5px;color:var(--i2);white-space:nowrap}
+#intro p{font-size:15px;color:var(--i2);white-space:nowrap}
 #intro b{font-weight:600;color:var(--ink)}
 /* Hold lens: a glass circle charges while a ring closes around it (faint at first, so a tap that lifts early never flashes it); at 2.0× the
    ring bursts outward and the lens snaps to size. A tap throws the play and pause halves of its glyph apart in the same lens. */
-.lens{position:absolute;left:44.5%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.86);transition:opacity .16s,transform .2s var(--ease);--ra:150deg}
+.lens{position:absolute;left:50%;top:38%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:60px;display:grid;place-items:center;opacity:0;transform:scale(.86);transition:opacity .16s,transform .2s var(--ease);--ra:150deg}
 .lens > *{grid-area:1/1;position:relative;z-index:3;transition:opacity .15s}
 .lens .ring{position:absolute;inset:-8px;opacity:0;transition:opacity .15s}
 /* Two clipped halves, each turning a half circle into view: a progress ring that only ever rotates. */
@@ -203,7 +203,7 @@ body.holding .run svg{animation:run 1.05s ease-in-out infinite}
   background:linear-gradient(to bottom,transparent 22px,var(--ru) 22px) 50% 0/54% 23px repeat-y,linear-gradient(to bottom,transparent 114px,var(--fill2) 114px) 0 0/100% 115px repeat-y;
   -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
 body.mode-comment #ticks{opacity:1;will-change:transform}
-#modeChip{position:absolute;top:8px;left:44.5%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
+#modeChip{position:absolute;top:8px;left:50%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
   opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
 #modeChip svg{font-size:16px}
 #modeChip .x{font-size:14px;color:var(--mu)}
@@ -4299,7 +4299,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   // Commands that open with a tick and do one thing.
   const ticked = (fn) => (target) => { haptic('tick'); fn(target); };
   const COMMANDS = {
-    like: () => doLike({ x: pad.width * EDGE_RATIO / 2, y: pad.height * 0.5 }),
+    like: () => doLike({ x: pad.width / 2, y: pad.height * 0.5 }),
     comment: commentEntry,
     'reader-smaller': () => stepReaderSize(-1),
     'reader-larger': () => stepReaderSize(1),
