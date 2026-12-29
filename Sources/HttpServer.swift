@@ -19,7 +19,7 @@ final class HttpServer {
 
     static let maxHoldSeconds: TimeInterval = 25, maxHeldRequests = 8, idleTimeout: TimeInterval = 60, maxConnections = 32
     private static let maxBodyBytes = 65_536, maxHeaderBytes = 16_384, maxBufferedBytes = 73_728, compactThreshold = 8_192
-    private static let requestTimeout: TimeInterval = 5, headerSeparator = Data("\r\n\r\n".utf8)
+    private static let requestTimeout: TimeInterval = 5, reopenDelay: TimeInterval = 0.5, headerSeparator = Data("\r\n\r\n".utf8)
     private static let commonHeaders =
         "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n" +
         "Access-Control-Allow-Headers: Content-Type, X-Auth-Token, Authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n\r\n"
@@ -44,6 +44,19 @@ final class HttpServer {
 
     @discardableResult
     func start(port: Int, timeoutSec: TimeInterval = 5.0) throws -> Int {
+        let opened = DispatchSemaphore(value: 0); var startError: Error?
+        controller.onStatusRevisionAdvance = { [weak self] in self?.serverQueue.async { self?.releaseAdvancedRequests() } }
+        try serverQueue.sync { try openListener(port: port) { startError = $0; opened.signal() } }
+        if opened.wait(timeout: .now() + timeoutSec) == .timedOut {
+            stop(); throw NSError(domain: "HttpServer", code: 2, userInfo: [NSLocalizedDescriptionKey: "HTTP 服务启动超时"])
+        }
+        if let startError { stop(); throw startError }
+        return serverQueue.sync { boundPort }
+    }
+
+    /// Runs on `serverQueue`; `onFirstState` hears once whether the port opened. A failure after that replaces the listener on the same
+    /// port: losing mDNSResponder fails the whole listener, so the phone would find the port closed until the app is relaunched.
+    private func openListener(port: Int, onFirstState: @escaping (Error?) -> Void) throws {
         let tcp = NWProtocolTCP.Options(); tcp.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcp); params.allowLocalEndpointReuse = true
         let nwListener: NWListener
@@ -55,27 +68,29 @@ final class HttpServer {
             nwListener = try NWListener(using: params, on: nwPort)
         }
         if enableBonjour { nwListener.service = NWListener.Service(name: "CouchSwipe", type: "_http._tcp") }
-        let ready = DispatchSemaphore(value: 0); var startError: Error?, readyPort = 0
-        nwListener.stateUpdateHandler = { [weak self] state in
+        nwListener.stateUpdateHandler = { [weak self, weak nwListener] state in
+            guard let self, let nwListener, nwListener === self.listener else { return }
             switch state {
-            case .ready: readyPort = Int(nwListener.port?.rawValue ?? UInt16(port)); self?.boundPort = readyPort; ready.signal()
-            case .failed(let error): startError = error; ready.signal()
+            case .ready where self.boundPort == 0: self.boundPort = Int(nwListener.port?.rawValue ?? UInt16(port)); onFirstState(nil)
+            case .failed(let error):
+                nwListener.cancel()
+                if self.boundPort == 0 { onFirstState(error) } else { self.reopen(after: nwListener) }
             default: break
             }
         }
         nwListener.newConnectionHandler = { [weak self] in self?.accept($0) }
-        controller.onStatusRevisionAdvance = { [weak self] in self?.serverQueue.async { self?.releaseAdvancedRequests() } }
         listener = nwListener; nwListener.start(queue: serverQueue)
-        if ready.wait(timeout: .now() + timeoutSec) == .timedOut {
-            nwListener.cancel(); throw NSError(domain: "HttpServer", code: 2, userInfo: [NSLocalizedDescriptionKey: "HTTP 服务启动超时"])
+    }
+    private func reopen(after failed: NWListener) {
+        serverQueue.asyncAfter(deadline: .now() + Self.reopenDelay) { [weak self] in
+            guard let self, self.listener === failed else { return }
+            do { try self.openListener(port: self.boundPort) { _ in } } catch { self.reopen(after: failed) }
         }
-        if let err = startError { nwListener.cancel(); throw err }
-        return readyPort
     }
 
     func stop() {
-        controller.onStatusRevisionAdvance = nil; listener?.cancel(); listener = nil
-        serverQueue.async { [self] in heldRequests.forEach(drop); connections.forEach(close) }
+        controller.onStatusRevisionAdvance = nil
+        serverQueue.sync { listener?.cancel(); listener = nil; heldRequests.forEach(drop); connections.forEach(close) }
     }
     var heldRequestCount: Int { serverQueue.sync { heldRequests.count } }
     var acceptedConnectionCount: Int { serverQueue.sync { acceptedConnections } }
