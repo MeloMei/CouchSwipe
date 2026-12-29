@@ -4094,7 +4094,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   };
   // One place owns what the screen says; every handler below only changes this and calls renderPair. error.field marks a mistake in
   // the pasted value itself (the field is outlined and nudged); network failures leave the field alone.
-  const pair = { reason: '', error: null, settings: false, cameraBusy: false, manualOpen: false, done: false, closeTimer: 0, lineTimer: 0 };
+  const pair = { canPaste: false, reason: '', error: null, settings: false, cameraBusy: false, manualOpen: false, done: false, closeTimer: 0, lineTimer: 0 };
   const pairOpen = () => els.pair.classList.contains('open');
   const pairConnecting = () => Boolean(pairAttempt && !pairAttempt.automatic);
 
@@ -4135,7 +4135,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.pairSubmit.disabled = locked || !filled;
     els.pairSubmit.classList.toggle('busy', connecting && progress === els.pairSubmit);
     els.pairSubmit.classList.toggle('done', pair.done && progress === els.pairSubmit);
-    els.pairPaste.disabled = locked || filled || typeof navigator.clipboard?.readText !== 'function';
+    els.pairPaste.disabled = locked || filled || !pair.canPaste;
     els.pairInput.readOnly = locked;
     els.pair.classList.toggle('done', pair.done);
     if (pair.error?.field) els.pairInput.setAttribute('aria-invalid', 'true'); else els.pairInput.removeAttribute('aria-invalid');
@@ -4148,6 +4148,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   function clearPairNotice() { Object.assign(pair, { error: null, settings: false }); renderPairLine(); }
   const userIsPairing = () => pairOpen() && (pair.reason === 'manual' || Boolean(pair.error) || pair.manualOpen || pair.cameraBusy);
 
+  // Android's WebView has the clipboard call but refuses every read, so paste is offered only where it can work.
+  async function detectPaste() {
+    if (typeof navigator.clipboard?.readText !== 'function') return;
+    const permission = await navigator.permissions?.query({ name: 'clipboard-read' }).catch(() => null);
+    updatePair({ canPaste: permission?.state !== 'denied' });
+  }
   function showPair(reason) {
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { reason, error: null, settings: false, cameraBusy: false, manualOpen: false, done: false });
@@ -4159,6 +4165,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     closeSheets();
     hideIntro();
     els.pair.classList.add('open');
+    detectPaste();
     syncVolumeKeysIntercept();
   }
   function hidePair() {
