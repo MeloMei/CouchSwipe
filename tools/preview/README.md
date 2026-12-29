@@ -5,7 +5,23 @@
 - `mock_mac.mjs`：模拟 Mac 端服务，接口、字段、鉴权、错误文案对照 `Sources/HttpServer.swift` 与 `DouyinController.swift`，状态在内存里，动作会真的改变状态。
 - `shoot.mjs`：无头截图、步骤脚本、抽帧、连拍、比图。
 - `scenes.mjs`：一条命令截全部主要状态，并拼总览图。
+- `flows.test.mjs`：主要流程的自动检查，走真实触摸，断言发出的请求和界面最终状态；`remote.mjs` 是它用的手机遥控器。
 - `fixtures/`：评论、合集、图片（本地生成的 SVG，不访问外网）。
+
+## 流程检查
+
+改完 `web/` 或合并后跑一遍，本机约 45 秒；PR 里由 CI 的 `web` 任务跑同一条命令。
+
+```bash
+node --test tools/preview/flows.test.mjs
+node --test --test-name-pattern 收工 tools/preview/flows.test.mjs   # 只跑名字里带「收工」的
+```
+
+每条流程用自己的页面和 mock。页面有未捕获异常、多发少发请求、顺序或参数不对、浮层打不开或关不掉，都会失败，并打印已收到的请求和当时屏幕上的字。
+
+加流程时：控件按读屏能读到的角色和名称找（`tap('button', '收藏')`），文字按屏幕上看得见的断言（`sees('已收藏')`），请求用 `sent({ action: 'favorite' })` 逐条报出；不带参数的 `sent()` 表示到此没有别的请求。不要用 id、类名和动画时长，改结构和动效时才不会误报。改了按钮名称或提示文案，要同步改这里。
+
+需要 Node 22 以上。本机用默认的 chrome-headless-shell；`COUCHSWIPE_CHROME` 是给 CI 指向 runner 自带 Chrome 用的。
 
 ## 端口与并发
 

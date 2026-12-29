@@ -266,6 +266,18 @@ export class Phone {
     await this.touchUp(TAP_HOLD_MS);
   }
 
+  // Down and up are queued back to back, so however slow the machine is no gesture timer of the page can fire between them.
+  async quickTap(target, ms = 50) {
+    const point = await this.resolvePoint(target), now = Date.now() / 1000;
+    this.touchId += 1;
+    await Promise.all([this.touch('touchStart', point, now), this.touch('touchEnd', point, now + ms / 1000)]);
+  }
+
+  async touchCancel() {
+    await this.touch('touchCancel', this.finger, this.fingerTime);
+    this.finger = null;
+  }
+
   async swipe(from, to, { ms = 240, steps = Math.max(4, Math.round(ms / 16)), release = true } = {}) {
     const [start, end] = [await this.resolvePoint(from), await this.resolvePoint(to)];
     await this.touchDown(start);
