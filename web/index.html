@@ -109,7 +109,9 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .pressing > .sheen{opacity:1;transform:translate3d(var(--sx,0px),0,0) scale(1);transition:opacity .08s,transform .18s var(--ease)}
 
 /* ── shell ── */
-#app{position:absolute;inset:0;display:flex;flex-direction:column}
+/* Always a layer of its own: becoming one only while a sheet is up made every control and the air rasterise again on the first and the last
+   frame of each opening and closing. */
+#app{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;will-change:transform}
 .air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none}
 /* The other palette's air, seen through a disc that opens from the theme key (toggleTheme). The disc scales and the air inside is scaled back
    by as much, so it stands still; it lies under the glass, which bends the rim on its way past. */
@@ -347,13 +349,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   transform:translate3d(0,110%,0);will-change:transform}
 .sheet.open .panel{transform:none}
+/* A closed sheet waits just past its edge with its raster kept (it is inert, so it takes no focus), and each row that rises on arrival is a
+   layer before and after: an opening only moves what is already drawn. It starts once the remote has arrived, so none of it weighs on launch. */
+#app:not(.arrive) ~ .sheet :is(.panel,.mr),#app:not(.arrive) ~ #nightSheet{visibility:visible}
+[data-rise] > *{will-change:transform}
 /* Depth: while a sheet is up the whole remote sinks away from the glass. The backstage it leaves behind starts the colour of its own edge and
    darkens as it sinks, so the rounded corners never pop in; `sunk` outlives `deep` until the remote is all the way back. */
 #backstage{position:absolute;inset:0;z-index:-1;background:#B4B4B7;opacity:0;pointer-events:none}
 :root[data-theme="dark"] #backstage{background:#050507}
 #nightDim{z-index:4;pointer-events:none;will-change:auto}
 @media (prefers-reduced-motion:no-preference){
-  body.sunk #app{border-radius:34px;overflow:hidden;will-change:transform}
+  body.sunk #app{border-radius:34px}
   body.deep #app{transform:scale(.93)}
   body.deep #backstage{opacity:1}
 }
@@ -413,8 +419,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
   opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
-/* The menu keeps its raster while closed (the closed sheet is inert, so it takes no focus): opening moves a ready layer instead of painting glass mid-spring. */
-#moreSheet .mr{visibility:visible;will-change:transform}
+#moreSheet .mr{will-change:transform}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
@@ -455,7 +460,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 /* ── finish up: the remote slides away under a full-height layer of plain air; every control sits in the lower half, where a lying thumb
    reaches. In the dark the lit parts are dimmed glass, so the last screen of the night never glares. Parts that both travel and swell are
    placed with `translate`: `scale` is applied outside `transform` and would stretch the distance too. ── */
-#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-100%,0);will-change:transform}
+#nightSheet{--lit:var(--ink);--lit-ink:var(--inv);--knob:#FFFFFF;--knob-ink:#111113;--knob-rim:#FFFFFF;background:var(--cv);transform:translate3d(0,-105%,0);will-change:transform}
 :root[data-theme="dark"] #nightSheet{--lit:rgb(242 242 244/.2);--lit-ink:var(--ink);--knob:#404044;--knob-ink:var(--ink);--knob-rim:rgb(255 255 255/.22)}
 #nightSheet.open{transform:none}
 /* The layer carries spare canvas above its top edge, so landing past its place or being pulled down never shows a gap. */
@@ -2444,7 +2449,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
     const slide = slideOf(sheet), fresh = !sheet.classList.contains('open') && (slide ? !slide.glide.moving() : getComputedStyle(sheet).visibility === 'hidden');
     sheetOpenedAt = performance.now();
-    if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1));
+    if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1.05)); // the resting places in the stylesheet: clear of the edge, shadow included
     sheet.classList.remove('leaving');
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
