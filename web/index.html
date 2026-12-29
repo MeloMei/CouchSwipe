@@ -549,38 +549,54 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 #lightsOut{position:fixed;inset:0;z-index:19;background:#08080A;opacity:0;pointer-events:none}
 #lastLine{position:fixed;left:0;right:0;top:50%;z-index:21;height:2px;margin-top:-1px;border-radius:1px;background:#F2F2F4;box-shadow:0 0 14px rgb(242 242 244/.5);opacity:0;pointer-events:none}
 
-/* ── pairing: no card, just type on the canvas; the controls sit under the thumb and the overlay fades away over the live remote. Arriving,
-   the canvas covers the remote first and then the words come in; leaving, the words go first. ── */
-#pair{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--cv);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  padding:calc(var(--sa-t) + 56px) 24px calc(var(--sa-b) + 12vh);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .2s var(--ease) .1s,visibility 0s .3s}
+/* ── pairing: the sofa from the app icon, its backrest drawn as the Mac's window with the one button to press lit; the controls sit under the
+   thumb. It stands in the same air as the remote, so arriving and leaving only trade what is in the room: the words go twice as fast as the
+   canvas, and the remote is already landing as it clears. ── */
+#pair{position:fixed;inset:0;z-index:30;overflow:hidden;background:var(--cv);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .18s var(--ease),visibility 0s .18s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
-.pair-in{width:100%;max-width:380px;margin:auto auto 0;opacity:0;transform:translate3d(0,10px,0);transition:opacity .1s var(--ease),transform .26s var(--ease)}
+.pair-in{position:absolute;inset:0;max-width:428px;margin:0 auto;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:calc(var(--sa-t) + 24px) 24px calc(var(--sa-b) + 32px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
+.pair-in > :not(.sofa){flex:none}
+/* Four drawings in one frame, each its own layer, so the seat can give and the window can light without redrawing anything. */
+.sofa{flex:1 1 0;min-height:0;position:relative;margin-bottom:12px;--porcelain:#FFFFFF;--porcelain-2:#DEDEE1;--pane:.1;--pane-2:.04;--lip:rgb(255 255 255/.95);--lip-2:rgb(17 17 19/.1);--crease:rgb(0 0 0/.1);--cast:rgb(20 20 24/.2)}
+:root[data-theme="dark"] .sofa{--porcelain:#8F8F92;--porcelain-2:#48484B;--pane:.17;--pane-2:.05;--lip:rgb(255 255 255/.5);--lip-2:rgb(255 255 255/.04);--crease:rgb(0 0 0/.28);--cast:rgb(0 0 0/.55)}
+.sofa svg{position:absolute;left:50%;top:50%;width:min(296px,100%);height:min(254px,100%);overflow:visible;transform:translate3d(-50%,-50%,0)}
+.sofa .key{transition:opacity .12s}
+.sofa .screen{opacity:.16;transition:opacity .3s .12s}
+@media (max-height:520px){.sofa{display:none}.pair-in{justify-content:flex-end}}
+/* Paired: the button goes out, the picture comes on and somebody sits down. */
+#pair.done .key{opacity:0}
+#pair.done .screen{opacity:1}
+@media (prefers-reduced-motion:no-preference){#pair.done .seat{animation:sit .62s .1s}}
+@keyframes sit{0%{transform:translate3d(-50%,-50%,0);animation-timing-function:var(--ease)}26%{transform:translate3d(-50%,calc(-50% + 7px),0) scale(1.025,.95);animation-timing-function:var(--bounce)}to{transform:translate3d(-50%,-50%,0)}}
 #pair.open .pair-in{opacity:1;transform:none;transition:opacity .2s var(--ease) .1s,transform var(--spring-t) var(--spring) .06s}
 .pair-in h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-wrap:balance}
 /* Two lines are always reserved, so swapping the instruction for an error never moves the controls. */
-#pairText{min-height:3.1em;margin:10px 0 24px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
+#pairText{min-height:3.1em;margin:10px 0 18px;font-size:15px;line-height:1.55;color:var(--i2);transition:opacity .16s var(--ease)}
 #pairText span{display:inline-block}
 #pairText.err{color:var(--ink);font-weight:500}
 #pairText.swap{opacity:0;transition-duration:.09s}
-#pair .opt{height:54px;margin:0;border-radius:18px}
-#pair .opt:disabled{opacity:.4;cursor:default}
-#pair .opt.busy,#pair .opt.done{opacity:1}
+#pair .opt{height:56px;margin:0;border-radius:28px;font-size:16px}
+#pairScanBtn:disabled:not(.busy,.done){color:var(--mu);background:var(--fillc)}
 /* Connecting breathes; connected draws its own tick, stroke by stroke, before the overlay leaves. */
 #pair .opt.busy{animation:pairBusy 1.6s ease-in-out infinite}
 @keyframes pairBusy{50%{opacity:.6;transform:scale(.975)}}
 #pair .opt svg path{stroke-width:2.4;stroke-dasharray:1}
 @media (prefers-reduced-motion:no-preference){#pair .opt svg path{animation:pairTick .32s var(--ease) .06s backwards}}
 @keyframes pairTick{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-#pairInput{display:block;width:100%;height:54px;padding:0 18px;border:0;border-radius:18px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;-webkit-user-select:text;user-select:text;touch-action:manipulation}
+/* The field carries one button at a time, whichever can be used right now: paste while it is empty, connect once there is something in it. */
+.pair-field{position:relative}
+.pair-actions{position:absolute;right:6px;top:6px;display:grid;justify-items:end}
+#pair .pair-actions .opt{grid-area:1/1;width:auto;height:44px;padding:0 20px;border-radius:22px;font-size:15px;transition:var(--sink,transform var(--spring-t) var(--spring)),opacity .16s .06s,visibility 0s}
+#pair .pair-actions .opt:disabled:not(.busy,.done){opacity:0;visibility:hidden;transition:opacity .08s,visibility 0s .08s}
+#pairInput{display:block;width:100%;height:56px;padding:0 126px 0 22px;border:0;border-radius:28px;background:var(--fillc);color:var(--ink);font:inherit;font-size:16px;outline:0;text-overflow:ellipsis;-webkit-user-select:text;user-select:text;touch-action:manipulation}
 #pairInput:focus{box-shadow:inset 0 0 0 1px var(--i2)}
 #pairInput[aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--ink)}
-#pairInput::placeholder{color:var(--mu)}
-.pair-actions{display:flex;gap:10px;margin-top:10px}
-.pair-actions button{flex:1}
-#pairScanBtn:not([hidden]) ~ #pairManualBox{margin-top:12px}
+#pairInput::placeholder{color:var(--i2)}
+#pairScanBtn:not([hidden]) ~ .pair-field{margin-top:12px}
 #pairManualBox:not([hidden]){animation:pairRise .24s var(--ease) both}
 @keyframes pairRise{from{opacity:0;transform:translate3d(0,8px,0)}}
-.pair-link{display:block;margin:6px auto 0;height:44px;padding:0 16px;border-radius:99px;color:var(--i2);font-size:14.5px;font-weight:500;transition:transform var(--tap) var(--ease),opacity .15s}
+.pair-link{display:block;margin:4px auto 0;height:44px;padding:0 16px;border-radius:22px;color:var(--i2);font-size:15px;font-weight:500;transition:transform var(--tap) var(--ease),opacity .15s}
 .pair-link:active{opacity:.55}
 
 /* ── reader drawers (comments, series): bedside-size type on a matte card; the phone reads what the big screen shows ── */
@@ -817,6 +833,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   <symbol id="i-help" viewBox="0 0 24 24"><path d="M4 12A8 8 0 1 1 20 12A8 8 0 1 1 4 12Z"/><path d="M9.88 8.91A2.2 2.2 0 1 1 12 11.68V13.04"/><path d="M10.72 16.32A1.28 1.28 0 1 1 13.28 16.32A1.28 1.28 0 1 1 10.72 16.32Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M11.2 7.2L7.2 7.2C6.56 7.2 5.95 7.45 5.5 7.9C5.05 8.35 4.8 8.96 4.8 9.6L4.8 16.8C4.8 17.44 5.05 18.05 5.5 18.5C5.95 18.95 6.56 19.2 7.2 19.2L14.4 19.2C15.04 19.2 15.65 18.95 16.1 18.5C16.55 18.05 16.8 17.44 16.8 16.8L16.8 12.8"/><path d="M10.4 13.6L19.2 4.8M14.11 4.8L19.2 4.8L19.2 9.89"/></symbol>
   <symbol id="i-series" viewBox="0 0 24 24"><path d="M4.8 4.8L19.2 4.8"/><path d="M4.8 12L12 12"/><path d="M4.8 19.2L12 19.2"/><path d="M15.2 14.23C15.2 13.15 15.2 12.61 15.6 12.42C16 12.22 16.42 12.54 17.29 13.2L19.06 14.57C19.62 15 19.94 15.25 19.94 15.6C19.94 15.95 19.62 16.2 19.06 16.63L17.29 18C16.42 18.66 16 18.98 15.6 18.78C15.2 18.59 15.2 18.05 15.2 16.97Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4.8 6.4A1.6 1.6 0 0 1 6.4 4.8H8.8A1.6 1.6 0 0 1 10.4 6.4V8.8A1.6 1.6 0 0 1 8.8 10.4H6.4A1.6 1.6 0 0 1 4.8 8.8Z"/><path d="M13.6 6.4A1.6 1.6 0 0 1 15.2 4.8H17.6A1.6 1.6 0 0 1 19.2 6.4V8.8A1.6 1.6 0 0 1 17.6 10.4H15.2A1.6 1.6 0 0 1 13.6 8.8Z"/><path d="M4.8 15.2A1.6 1.6 0 0 1 6.4 13.6H8.8A1.6 1.6 0 0 1 10.4 15.2V17.6A1.6 1.6 0 0 1 8.8 19.2H6.4A1.6 1.6 0 0 1 4.8 17.6Z"/><path d="M13.8 13.8V15.6M19 13.8V13.81M16.4 16.4V16.41M13.8 19V19.01M19 17V19H16.6"/></symbol>
   <symbol id="i-chat-warn" viewBox="0 0 24 24"><path d="M4 11.36C4 8.98 4 7.47 4.94 6.54C5.87 5.6 7.38 5.6 9.76 5.6L14.24 5.6C16.62 5.6 18.13 5.6 19.06 6.54C20 7.47 20 8.98 20 11.36L20 12.64C20 15.02 20 16.53 19.06 17.46C18.13 18.4 16.62 18.4 14.24 18.4L4 18.4Z"/><path d="M12 8.8L12 11.2"/><path d="M10.85 14.4A1.15 1.15 0 1 1 13.15 14.4A1.15 1.15 0 1 1 10.85 14.4Z" fill="currentColor" stroke="none"/></symbol>
 </svg>
 
@@ -1053,15 +1070,38 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 </section>
 
 <section id="pair" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
-  <div class="pair-in">
+  <i class="air"></i><i class="grain"></i>
+  <div class="pair-in scroll-y">
+    <div class="sofa" aria-hidden="true">
+      <svg viewBox="44 44 424 364">
+        <defs>
+          <linearGradient id="sofaPane" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ink);stop-opacity:var(--pane)"/><stop offset="1" style="stop-color:var(--ink);stop-opacity:var(--pane-2)"/></linearGradient>
+          <linearGradient id="sofaLip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--lip)"/><stop offset="1" style="stop-color:var(--lip-2)"/></linearGradient>
+        </defs>
+        <path d="M126 56H386A34 34 0 0 1 420 90V310H92V90A34 34 0 0 1 126 56Z" fill="url(#sofaPane)" stroke="url(#sofaLip)" stroke-width="2"/>
+        <path d="M122 88h.01M142 88h.01M162 88h.01" stroke="var(--mu)" stroke-width="11" stroke-linecap="round" opacity=".6"/>
+      </svg>
+      <svg class="screen" viewBox="44 44 424 364"><path d="M220 145.4A13 13 0 0 1 239.4 134.1L296.8 166.7A13 13 0 0 1 296.8 189.3L239.4 221.9A13 13 0 0 1 220 210.6Z" fill="var(--ink)"/></svg>
+      <svg class="key" viewBox="44 44 424 364"><rect x="350" y="68" width="58" height="40" rx="20" fill="var(--ink)"/><use href="#i-qr" x="365" y="74" width="28" height="28" fill="none" stroke="var(--inv)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="seat" viewBox="44 44 424 364">
+        <defs>
+          <linearGradient id="sofaSeat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--porcelain)"/><stop offset="1" style="stop-color:var(--porcelain-2)"/></linearGradient>
+          <filter id="sofaCast" x="-20%" y="-30%" width="140%" height="180%"><feGaussianBlur stdDeviation="13"/></filter>
+          <path id="sofaShape" d="M60 258A44 44 0 0 1 148 258V284A14 14 0 0 0 162 298H350A14 14 0 0 0 364 284V258A44 44 0 0 1 452 258V352A44 44 0 0 1 408 396H104A44 44 0 0 1 60 352Z"/>
+        </defs>
+        <use href="#sofaShape" transform="translate(0 16)" style="fill:var(--cast)" filter="url(#sofaCast)"/>
+        <use href="#sofaShape" fill="url(#sofaSeat)"/>
+        <path d="M162 346H350" stroke="var(--crease)" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+    </div>
     <h2 id="pairTitle"></h2>
     <p id="pairText" aria-live="polite"></p>
     <button id="pairScanBtn" class="opt primary" data-cmd="pair-scan" hidden>扫码配对</button>
     <button id="pairSettingsBtn" class="pair-link" data-cmd="pair-settings" hidden>去系统设置开启相机权限</button>
     <button id="pairToggleManual" class="pair-link" data-cmd="pair-toggle-manual" aria-controls="pairManualBox" hidden>粘贴配对链接</button>
-    <div id="pairManualBox">
-      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="配对码或配对链接" placeholder="粘贴配对码 / 配对链接">
-      <div class="pair-actions"><button id="pairPaste" class="opt" data-cmd="pair-paste" hidden>粘贴</button><button id="pairSubmit" class="opt primary" data-cmd="pair-submit">连接</button></div>
+    <div id="pairManualBox" class="pair-field">
+      <input id="pairInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="配对码或配对链接" placeholder="粘贴配对链接">
+      <div class="pair-actions"><button id="pairPaste" class="opt primary" data-cmd="pair-paste">粘贴</button><button id="pairSubmit" class="opt primary" data-cmd="pair-submit">连接</button></div>
     </div>
     <button id="pairClose" class="pair-link" data-cmd="pair-close" hidden>取消</button>
   </div>
@@ -4044,9 +4084,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   /* ── pairing ── */
   const PAIR_TITLE = { missing: '连上你的 Mac', invalid: '连上你的 Mac', expired: '配对已失效', manual: '重新配对' };
   // The browser has no scanner of its own: the phone's camera app opens the QR link, which pairs on load.
-  const pairInstruction = (again, scanMode) => '在 Mac「躺刷」窗口点右上角「配对」，' + (scanMode ? (again ? '重新扫码' : '然后扫码') : (again ? '用手机相机重新扫码' : '然后用手机相机扫码'));
+  // The Mac's button shows only a QR code, so that is what it is called here.
+  const pairInstruction = (again, scanMode) => '点开 Mac「躺刷」右上角的二维码，' + (scanMode ? (again ? '重新扫码' : '然后扫码') : (again ? '用手机相机重新扫码' : '用手机相机扫码'));
   const PAIR_FAILURES = {
-    auth: ['配对码不对或已失效，请在 Mac 上重新点「配对」', true], protocol: ['这个地址不是「躺刷」，请重新复制配对链接', true],
+    auth: ['配对码不对或已失效，请在 Mac 上重新打开二维码', true], protocol: ['这个地址不是「躺刷」，请重新复制配对链接', true],
     http: ['Mac 没有正常响应，请确认「躺刷」已打开', false], save: ['保存配对信息失败，请重试', false],
   };
   // One place owns what the screen says; every handler below only changes this and calls renderPair. error.field marks a mistake in
@@ -4088,11 +4129,13 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.pairScanBtn.classList.toggle('busy', pair.cameraBusy || (connecting && progress === els.pairScanBtn));
     els.pairScanBtn.classList.toggle('done', pair.done && progress === els.pairScanBtn);
     setPairFace(els.pairSubmit, (progress === els.pairSubmit && progressLabel) || '连接', pair.done);
-    els.pairSubmit.disabled = locked || !els.pairInput.value.trim();
+    const filled = Boolean(els.pairInput.value.trim());
+    els.pairSubmit.disabled = locked || !filled;
     els.pairSubmit.classList.toggle('busy', connecting && progress === els.pairSubmit);
     els.pairSubmit.classList.toggle('done', pair.done && progress === els.pairSubmit);
-    els.pairPaste.hidden = typeof navigator.clipboard?.readText !== 'function';
-    els.pairPaste.disabled = els.pairInput.readOnly = locked;
+    els.pairPaste.disabled = locked || filled || typeof navigator.clipboard?.readText !== 'function';
+    els.pairInput.readOnly = locked;
+    els.pair.classList.toggle('done', pair.done);
     if (pair.error?.field) els.pairInput.setAttribute('aria-invalid', 'true'); else els.pairInput.removeAttribute('aria-invalid');
     els.pairManualBox.hidden = !manualOpen;
     els.pairToggleManual.hidden = !scanMode || manualOpen;
@@ -4107,7 +4150,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { reason, error: null, settings: false, cameraBusy: false, manualOpen: false, done: false });
     els.pairTitle.textContent = PAIR_TITLE[reason] || PAIR_TITLE.missing;
-    els.pairInput.placeholder = canNativeScanQr() ? '粘贴配对码 / 配对链接' : '或粘贴配对码 / 配对链接';
+    els.pairInput.placeholder = canNativeScanQr() ? '粘贴配对链接' : '或粘贴配对链接';
     renderPairLine(true);
     renderPair();
     abortGesture();
@@ -4120,8 +4163,6 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     clearTimeout(pair.closeTimer);
     Object.assign(pair, { cameraBusy: false, done: false });
     els.pairInput.blur();
-    // Behind the overlay the remote steps back unseen, so it springs forward to the glass as the canvas clears.
-    if (pairOpen() && !reduceMotion.matches) { home.hold(1); sinkHome(true); sinkHome(false, { delay: 60 }); }
     els.pair.classList.remove('open');
     syncVolumeKeysIntercept();
   }
@@ -4192,7 +4233,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (focus) els.pairInput.focus();
     if (field && !reduceMotion.matches) {
       // A plucked spring: each swing 60% of the last.
-      els.pairInput.animate([0, -9, 5.4, -3.2, 1.9, -1, 0].map((x) => ({ transform: `translate3d(${x}px,0,0)`, easing: 'ease-in-out' })), { duration: 460 });
+      els.pairManualBox.animate([0, -9, 5.4, -3.2, 1.9, -1, 0].map((x) => ({ transform: `translate3d(${x}px,0,0)`, easing: 'ease-in-out' })), { duration: 460 });
     }
     haptic('warn');
   }
