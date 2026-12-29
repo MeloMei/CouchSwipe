@@ -116,6 +116,14 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 /* Disconnected reads by shape, not colour: the solid dot becomes a hollow ring. */
 .lamp.hollow{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink)}
 .lamp.wait{opacity:.5}
+/* Connected says itself once, on the lamp: the dot lands and one ring leaves it. */
+.lamp::after{content:"";position:absolute;inset:-8px;border-radius:50%;box-shadow:inset 0 0 0 1.25px var(--ink);opacity:0}
+@media (prefers-reduced-motion:no-preference){
+  .lamp:not(.hollow){animation:lampLand var(--bounce-t) var(--bounce)}
+  .lamp:not(.hollow)::after{animation:lampEcho .7s var(--ease) .06s}
+}
+@keyframes lampLand{from{transform:scale(.5)}}
+@keyframes lampEcho{from{opacity:.75;transform:scale(.34)}to{opacity:0;transform:none}}
 .tmr{flex:none;display:flex;align-items:center;gap:5px;margin-left:1px;padding-left:10px;border-left:1px solid var(--ru);color:var(--i2);font-weight:500}
 .tmr svg{font-size:14px}
 .cap.duo{flex:none;padding:0 3px;overflow:hidden}
