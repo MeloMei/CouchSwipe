@@ -7,7 +7,7 @@ final class HttpServer {
     private let configStore: ConfigStore, controller: DouyinController, enableBonjour: Bool
     private let serverQueue = DispatchQueue(label: "com.melomei.couchswipe.http")
     private let requestQueue = DispatchQueue(label: "com.melomei.couchswipe.http.worker", attributes: .concurrent)
-    private var listener: NWListener?, heldRequests: [HeldRequest] = [], connections: [ClientConnection] = [], acceptedConnections = 0
+    private var listener: NWListener?, activity: NSObjectProtocol?, heldRequests: [HeldRequest] = [], connections: [ClientConnection] = [], acceptedConnections = 0
     private(set) var boundPort = 0
 
     /// mtime-keyed pre-assembled HTTP/1.1 responses for `web/` assets.
@@ -51,7 +51,10 @@ final class HttpServer {
             stop(); throw NSError(domain: "HttpServer", code: 2, userInfo: [NSLocalizedDescriptionKey: "HTTP 服务启动超时"])
         }
         if let startError { stop(); throw startError }
-        return serverQueue.sync { boundPort }
+        // Douyin covers this app's window for as long as it is used, and App Nap then starves requests under load. Only `latencyCritical`
+        // also spares short waits, which otherwise stretch past 60 ms. Idle system sleep stays allowed.
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Serving the phone remote")
+        return serverQueue.sync { activity = awake; return boundPort }
     }
 
     /// Runs on `serverQueue`; `onFirstState` hears once whether the port opened. A failure after that replaces the listener on the same
@@ -90,7 +93,7 @@ final class HttpServer {
 
     func stop() {
         controller.onStatusRevisionAdvance = nil
-        serverQueue.sync { listener?.cancel(); listener = nil; heldRequests.forEach(drop); connections.forEach(close) }
+        serverQueue.sync { listener?.cancel(); listener = nil; heldRequests.forEach(drop); connections.forEach(close); activity.map(ProcessInfo.processInfo.endActivity); activity = nil }
     }
     var heldRequestCount: Int { serverQueue.sync { heldRequests.count } }
     var acceptedConnectionCount: Int { serverQueue.sync { acceptedConnections } }
