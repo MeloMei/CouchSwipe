@@ -63,7 +63,7 @@ export const GROUPS = [
     id: 'pair', mock: 'default', signedIn: false,
     states: [
       ['配对 · 尚未配对', ['wait 600', 'shot 42-pair-missing']],
-      ['配对 · 无效输入', ['eval document.getElementById("pairInput").value="1234"', 'press #pairSubmit', 'wait 500', 'shot 43-pair-invalid']],
+      ['配对 · 无效输入', ['eval { const input = document.getElementById("pairInput"); input.value = "1234"; input.dispatchEvent(new Event("input", { bubbles: true })); }', 'press #pairSubmit', 'wait 500', 'shot 43-pair-invalid']],
     ],
   },
 ];
