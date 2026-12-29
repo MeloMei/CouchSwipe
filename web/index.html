@@ -209,9 +209,9 @@ body.mode-comment #ticks{opacity:1;will-change:transform}
 #modeChip .x{font-size:14px;color:var(--mu)}
 body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
 /* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
-#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 32px),380px);min-height:72px;padding:10px 10px 10px 22px;border-radius:36px;display:flex;align-items:center;gap:12px;
+#prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 56px),356px);min-height:72px;padding:10px 10px 10px 24px;border-radius:36px;display:flex;align-items:center;gap:12px;
   opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
-#prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s,transform .24s var(--ease),visibility 0s}
+#prompt.on{opacity:1;visibility:visible;transform:translate3d(-50%,-50%,0);transition:opacity .2s .05s,transform .24s var(--ease),visibility 0s}
 .pt-copy{flex:1;min-width:0}
 #promptTitle{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #promptSub{display:block;margin-top:2px;font-size:13.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -309,12 +309,14 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 .burst .spark{width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--ink)}
 #toast,.rd-note{left:50%;padding:11px 18px;border-radius:18px;background:var(--card2);color:var(--ink);font-size:15px;font-weight:500;box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate3d(-50%,8px,0);transition:opacity .15s,transform .22s var(--ease)}
-#toast{position:fixed;bottom:calc(var(--sa-b) + 26px + var(--dock-h));z-index:45;max-width:calc(100% - 40px)}
+/* Always just above tonight's counter, so neither ever covers the other. A long line wraps after a
+   comma instead of losing its end. */
+#toast{position:fixed;bottom:calc(var(--sa-b) + var(--dock-h) + 74px);z-index:45;width:max-content;max-width:min(calc(100% - 40px),300px);line-height:1.4;text-align:center;text-wrap:balance;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 #toast.on,.rd-note.on{opacity:1;transform:translate3d(-50%,0,0)}
 #toast.warn{font-weight:600}
-/* With the series capsule up a toast rides above it instead of covering the button just pressed; over the finish-up layer it sits in the
-   empty air under the title, clear of every control. */
-body.has-series #toast{bottom:calc(var(--sa-b) + 26px + var(--dock-h) + 112px)}
+/* The series capsule lifts the counter by 64px and the toast with it; over the finish-up layer the toast sits in the empty air under the
+   title, clear of every control. */
+body.has-series #toast{bottom:calc(var(--sa-b) + var(--dock-h) + 138px)}
 body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
 .gb{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px}
@@ -1041,7 +1043,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   /* ── constants ── */
   const KEY = { token: 'douyin_remote_token', prefs: 'douyin_remote_prefs', theme: 'couchswipe_theme', intro: 'couchswipe_intro_seen',
     glass: 'couchswipe_glass', tonight: 'couchswipe_tonight', readerSize: 'couchswipe_comment_size' };
-  const OFFLINE_MESSAGE = '正在寻找你的 Mac（请确认 Mac 已打开「躺刷」）';
+  const OFFLINE_MESSAGE = '连不上 Mac，请确认它已打开「躺刷」', STEPPED_VOLUME_MESSAGE = '当前输出只能按档调音量';
   // Hold: the lens starts charging at 80ms (faint, so a tap never flashes it) and is 2.0× at 320ms; a tap waits 165ms for its twin.
   const HOLD_MS = 320, CHARGE_MS = 80, DOUBLE_TAP_MS = 165, DOUBLE_TAP_RADIUS = 64, TAP_SLOP = 8;
   // The axis is read after 14px, the rail edge commits after 6px; sideways only wins when clearly sideways (a lying thumb drifts diagonal).
@@ -1406,8 +1408,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function reportFailure(err) {
     if (err?.kind === 'auth' || err?.kind === 'cancelled' || Date.now() - lastFailureAt < FAILURE_TOAST_GAP_MS) return;
     lastFailureAt = Date.now();
-    toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
     haptic('warn');
+    // The card already says the Mac is lost, so it answers for itself unless a sheet covers it.
+    if (state.link === 'off' && !openSheetEl()) return hitstop(els.prompt);
+    toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
   }
   // Every audio-bearing request takes a sequence number, so a read that started before a volume write was acknowledged never restores
   // the pre-write value; `volumeRevision` ties an action to the drag or key step still pending.
@@ -1585,15 +1589,18 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const activeSleepMinutes = () => { const total = state.status?.sleepTimerTotalSec; return sleepRemaining() && total > 0 && total % 60 === 0 ? total / 60 : null; };
   // What the centre of the pad offers when the big screen is not ready to be swiped.
   const PROMPTS = {
-    off: { title: '正在寻找你的 Mac', sub: '请确认 Mac 已打开「躺刷」', action: '刷新', cmd: 'reconnect' },
-    opening: { title: '正在打开抖音', sub: '进入推荐流后即可盲操', action: '开刷中…', cmd: '' },
-    idle: { title: '抖音未运行', sub: '一键打开并进入推荐流', action: '一键开刷', cmd: 'launch' },
-    discover: { title: '抖音在精选页', sub: '切到推荐流再刷', action: '切到推荐', cmd: 'launch' },
-    other: { title: '抖音不在推荐流', sub: '切回推荐流再刷', action: '切回推荐', cmd: 'launch' },
-    background: { title: '抖音不在前台', sub: '切回大屏继续刷', action: '切回大屏', cmd: 'launch' },
+    off: { title: '正在寻找你的 Mac', sub: '打开 Mac 上的「躺刷」', action: '刷新', cmd: 'reconnect' },
+    searching: { title: '正在寻找你的 Mac', sub: '打开 Mac 上的「躺刷」', action: '正在刷新', cmd: '' },
+    opening: { title: '正在打开抖音', sub: '', action: '开刷中…', cmd: '' },
+    idle: { title: '抖音未运行', sub: '', action: '一键开刷', cmd: 'launch' },
+    discover: { title: '抖音在精选页', sub: '', action: '切到推荐', cmd: 'launch' },
+    other: { title: '抖音不在推荐流', sub: '', action: '切回推荐', cmd: 'launch' },
+    background: { title: '抖音不在前台', sub: '', action: '切回大屏', cmd: 'launch' },
   };
   function promptKind(s, online) {
     if (state.link === 'off') return 'off';
+    // A refresh asked for on the card is answered on the card: it stays up and its button turns until the Mac is there or not.
+    if (state.link === 'connecting' && (shownPromptKind === 'off' || shownPromptKind === 'searching')) return 'searching';
     if (!online) return '';
     if (state.watching || s.douyinOpening === true) return 'opening';
     if (s.douyinRunning === false) return 'idle';
@@ -1610,6 +1617,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     if (copy) {
       setText(els.promptTitle, copy.title);
       setText(els.promptSub, copy.sub);
+      setHidden(els.promptSub, !copy.sub);
       setText(els.promptLabel, copy.action);
       setAttr(els.promptBtn, 'data-cmd', copy.cmd);
       setDisabled(els.promptBtn, !copy.cmd);
@@ -1724,12 +1732,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     };
   }
   let toastTimer = 0, sayTimer = 0, introTimer = 0, lensTimer = 0;
+  // Eyes are on the big screen: a longer line stays longer.
+  const TOAST_MS = { base: 1400, perChar: 60 };
   function toast(text, tone) {
     els.toast.textContent = text;
     els.toast.classList.toggle('warn', tone === 'warn');
     els.toast.classList.add('on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => els.toast.classList.remove('on'), 1700);
+    toastTimer = setTimeout(() => els.toast.classList.remove('on'), TOAST_MS.base + TOAST_MS.perChar * text.length);
   }
   // A gesture's receipt is one large word; `armed` previews where a swipe past its threshold will land, until the finger lifts.
   function say(text, armed = false) {
@@ -2057,7 +2067,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function noticeHdmi() {
     if (hdmiNoticeShown) return;
     hdmiNoticeShown = true;
-    toast('当前为 HDMI 输出 · 改为按档调节音量', 'warn');
+    toast(STEPPED_VOLUME_MESSAGE, 'warn');
   }
   function beginVolume() {
     clearTimeout(railCollapseTimer);
@@ -3560,7 +3570,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   };
   // A capsule appears only after a short dwell counted from the last moment the video had none, so a quick run of swipes never flashes
   // one per video. After a pick lands the row shows its playing mark for a beat before the drawer lets go.
-  const SERIES_BAR_DWELL_MS = 320, SERIES_PICK_HOLD_MS = 420;
+  const SERIES_BAR_DWELL_MS = 320, SERIES_PICK_HOLD_MS = 420, SERIES_LEAVE_MS = 160; // the drawer has slid past the toast's place by then
   const series = {
     session: 0, open: false, forTitle: '', title: '', totalText: '', // forTitle: the status seriesTitle this list was read for
     items: [], nodes: new Map(), loading: false, loadingMore: false, // episodes in index order, merged by key
@@ -3735,7 +3745,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     setTimeout(() => {
       if (session !== series.session) return;
       closeSheets();
-      toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换');
+      setTimeout(() => toast(ep.index ? `已切到第 ${ep.index} 集` : '已切换'), SERIES_LEAVE_MS);
     }, SERIES_PICK_HOLD_MS);
   }
   // The arrow leaves the way the series goes and, once the Mac has answered, comes back round from behind.
@@ -4264,7 +4274,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       mergeStatus(data, ++audioSequence, requestSequence);
       let result = data.status || {};
       if (data.pending || result.douyinOpening) {
-        toast('正在打开并切到推荐流…');
         const deadline = Date.now() + 23000;
         do {
           await new Promise((done) => setTimeout(done, 700));
@@ -4293,7 +4302,6 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     rediscoverMac();
     if (!state.token) return showPair('missing');
     setLink('connecting');
-    toast('正在刷新连接…');
     startPolling();
   }
   // Commands that open with a tick and do one thing.
@@ -4542,7 +4550,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     volumeKeys.steps = (els.volHud.classList.contains('on') || els.rail.classList.contains('on') ? volumeKeys.steps : 0) + dir;
     if (stepped && Date.now() - volumeKeys.warnedAt > 1800) {
       volumeKeys.warnedAt = Date.now();
-      toast('当前输出设备不支持调音量 · 改为按档调节', 'warn');
+      toast(STEPPED_VOLUME_MESSAGE, 'warn');
       haptic('warn');
     } else haptic(!stepped && (state.volume === 0 || state.volume === 100) ? 'confirm' : 'detent');
     showVolumeKeyFeedback(before);
