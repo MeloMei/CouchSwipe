@@ -727,7 +727,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .ep-sk .ep-cover::after{display:none}
 
 /* ── photo viewer: always dark so the picture carries the light. The picture is one element that flies between its thumbnail and the stage
-   (transform + clip-path, never layout); script sizes it to fill the stage. Leaving keeps the layer live: a finger landing on the returning
+   (transform and corner radius, never layout); script sizes it to fill the stage. Cropped to a thumbnail it is a rounded frame scaled down
+   further along the cropped axis, with the photo inside scaled back: an animated clip-path would draw the photo anew on every frame. Leaving keeps the layer live: a finger landing on the returning
    picture takes it back. A photo not decoded yet stays invisible, so the previous one never lingers behind the spinner. ── */
 #photoLightbox{--lb-bg:#0C0C0E;--lb-ink:#F2F2F4;--lb-ink-2:rgba(242,242,244,.68);--lb-chip:rgba(255,255,255,.12);--sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
   position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;color:var(--lb-ink);touch-action:none;-webkit-user-select:none;user-select:none}
@@ -737,9 +738,10 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #photoLightbox.multi .lb-stage{bottom:calc(var(--sa-b) + 84px)}
 /* The picture and, while paging, its neighbour share the stage's one cell; the two elements trade roles on a page turn. */
 .lb-stage > *{grid-area:1/1}
-.lb-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;pointer-events:auto;will-change:transform;clip-path:inset(0 round 8px);-webkit-touch-callout:none}
-.lb-stage img.peer{pointer-events:none}
-.lb-stage.loading img:not(.peer){visibility:hidden}
+.lb-pic{max-width:100%;max-height:100%;overflow:hidden;border-radius:8px;pointer-events:auto;will-change:transform}
+.lb-pic img{display:block;width:100%;height:100%;object-fit:contain;will-change:transform;-webkit-touch-callout:none}
+.lb-pic.peer{pointer-events:none}
+.lb-stage.loading .lb-pic:not(.peer){visibility:hidden}
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
 .lb-fail{font-size:15px;color:var(--lb-ink-2)}
@@ -1020,7 +1022,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 <section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
   <div id="lbScrim" class="lb-scrim"></div>
   <div id="lbStage" class="lb-stage">
-    <img id="lbImg" alt="" referrerpolicy="no-referrer" draggable="false"><img id="lbPeer" class="peer" alt="" referrerpolicy="no-referrer" draggable="false" hidden><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+    <div id="lbImg" class="lb-pic"><img alt="" referrerpolicy="no-referrer" draggable="false"></div><div id="lbPeer" class="lb-pic peer" hidden><img alt="" referrerpolicy="no-referrer" draggable="false"></div><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
   </div>
   <div id="lbChrome" class="lb-chrome">
     <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -2567,7 +2569,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   });
 
   /* ── photo viewer ── */
-  // One picture element does everything: it flies between its thumbnail and the stage (transform + clip-path only), follows a finger
+  // One picture element does everything: it flies between its thumbnail and the stage (transform and corner radius), follows a finger
   // to dismiss, pinches, pans and pages. `view` is always the frame it rests on; a gesture or a flight in progress is adopted from the
   // screen (lbGrab), so any new touch takes over from where the picture is right now.
   const lightbox = { open: false, phase: 'closed', token: 0, images: [], index: 0, commentId: '', url: '', fit: null, returnFocus: null, pendingBack: false, side: 0, depth: null }; // side: where the neighbour on stage sits, 0 without one
@@ -2577,7 +2579,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   let lbGesture = null, lbLastTap = null;
   // The picture fills the stage but stops at 3× its pixels, so a sticker never turns to mush; zoom is relative to that fit, and a
   // release below restZoom settles back to it.
-  const LB = { maxUpscale: 3, clip: 'inset(0px round 8px)', fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
+  const LB = { maxUpscale: 3, whole: { shownX: 1, shownY: 1, radius: 8 }, fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
     pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3, topZoomSpeed: 0.004 };
   // The stylesheet's --spring as an oscillator (its damping ratio and frequency), because a release has to hand it the finger's own
   // speed and a CSS curve always starts from rest. A thrown, zoomed picture glides on a softer one; the way home is tighter, so the
@@ -2586,15 +2588,27 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   const LB_STILL = { x: 0, y: 0, scale: 0 };
   const loadedImages = new Set(), failedImages = new Set();
 
-  const lbTransform = (scale, x, y) => `translate3d(${x}px,${y}px,0) scale(${scale})`;
-  const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations());
+  // A frame of the picture: where it sits (scale, x, y), which share of it shows along each axis around its middle (shownX, shownY), the
+  // corner radius in its own pixels, and opacity. LB.whole is the uncropped rest.
+  const lbPhoto = (pic) => pic.firstElementChild;
+  const lbOuter = ({ scale, x, y, shownX, shownY }) => `translate3d(${x}px,${y}px,0) scale(${scale * shownX},${scale * shownY})`;
+  const lbInner = ({ shownX, shownY }) => `scale(${1 / shownX},${1 / shownY})`;
+  const lbCorner = ({ radius, shownX, shownY }) => `${radius / shownX}px / ${radius / shownY}px`;
+  const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations({ subtree: node.matches('.lb-pic') }));
   const lbOpacity = (node) => Number(getComputedStyle(node).opacity);
   // The frame on screen right now, running animations included.
-  function lbLook(img = els.lbImg) {
-    const style = getComputedStyle(img), m = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
-    return { scale: m.a, x: m.e, y: m.f, clip: style.clipPath === 'none' ? LB.clip : style.clipPath, opacity: Number(style.opacity) };
+  function lbLook(pic = els.lbImg) {
+    const matrix = (style) => new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+    const style = getComputedStyle(pic), outer = matrix(style), inner = matrix(getComputedStyle(lbPhoto(pic))), shownX = 1 / inner.a, shownY = 1 / inner.d;
+    return { scale: outer.a * inner.a, x: outer.e, y: outer.f, shownX, shownY, radius: parseFloat(style.borderTopLeftRadius) * shownX, opacity: Number(style.opacity) };
   }
-  const lbWrite = (img, frame) => Object.assign(img.style, { transform: lbTransform(frame.scale, frame.x, frame.y), clipPath: frame.clip, opacity: frame.opacity });
+  function lbWrite(pic, frame) {
+    pic._shown = { shownX: frame.shownX, shownY: frame.shownY };
+    Object.assign(pic.style, { transform: lbOuter(frame), borderRadius: lbCorner(frame), opacity: frame.opacity });
+    lbPhoto(pic).style.transform = lbInner(frame);
+  }
+  // Under a finger only the place changes; the crop stays as it was caught.
+  const lbPlace = (pic, place) => { pic.style.transform = lbOuter({ ...pic._shown, ...place }); };
   function lbCommit(frame) {
     lbWrite(els.lbImg, frame);
     Object.assign(view, { scale: frame.scale, x: frame.x, y: frame.y });
@@ -2614,23 +2628,27 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const offset = from - to, decay = damping * omega, ringing = omega * Math.sqrt(1 - damping * damping);
     return to + Math.exp(-decay * t) * (offset * Math.cos(ringing * t) + ((speed * 1000 + decay * offset) / ringing) * Math.sin(ringing * t));
   }
-  // One spring per channel, sampled once per frame and handed to the compositor, so a landing never waits for script.
+  // One spring per channel, sampled finely enough that the photo and the frame around it never drift apart, and handed to the compositor,
+  // so a landing never waits for script.
+  const LB_STEP_MS = 8;
   function springFrames(spring, from, to, velocity) {
-    const count = Math.round(spring.ms / 16);
-    return Array.from({ length: count + 1 }, (_, i) => {
-      const at = (key) => (i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000)));
-      return lbTransform(at('scale'), at('x'), at('y'));
-    });
+    const count = Math.round(spring.ms / LB_STEP_MS), channels = ['scale', 'x', 'y', 'shownX', 'shownY', 'radius'];
+    return Array.from({ length: count + 1 }, (_, i) => Object.fromEntries(channels.map((key) =>
+      [key, i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000))])));
   }
   // Moves a picture element from the frame on screen (or `from`, when the caller just set it) to `to`; resolves false if something
   // else took over first. Reduced motion keeps the end frame and only cross-fades.
-  function flyPicture(img, to, { velocity = LB_STILL, spring = LB_SPRING, from = lbLook(img) } = {}) {
-    img.getAnimations().forEach((a) => a.cancel());
-    const frame = { scale: 1, x: 0, y: 0, clip: LB.clip, opacity: 1, ...to }, reduced = reduceMotion.matches;
-    lbWrite(img, frame);
-    const tracks = reduced ? [] : [img.animate({ transform: springFrames(spring, from, frame, velocity) }, { duration: spring.ms })];
-    if (!reduced && from.clip !== frame.clip) tracks.push(img.animate({ clipPath: [from.clip, frame.clip] }, { duration: spring.ms, easing: SPRING.ease }));
-    if (from.opacity !== frame.opacity) tracks.push(img.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
+  function flyPicture(pic, to, { velocity = LB_STILL, spring = LB_SPRING, from = lbLook(pic) } = {}) {
+    pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+    const frame = { scale: 1, x: 0, y: 0, ...LB.whole, opacity: 1, ...to }, reduced = reduceMotion.matches, tracks = [];
+    lbWrite(pic, frame);
+    if (!reduced) {
+      const frames = springFrames(spring, from, frame, velocity), track = (el, property, look) => tracks.push(el.animate({ [property]: frames.map(look) }, { duration: spring.ms }));
+      track(pic, 'transform', lbOuter);
+      if (from.shownX !== frame.shownX || from.shownY !== frame.shownY) track(lbPhoto(pic), 'transform', lbInner);
+      if (from.radius !== frame.radius) track(pic, 'borderRadius', lbCorner);
+    }
+    if (from.opacity !== frame.opacity) tracks.push(pic.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
     return Promise.all(tracks.map((track) => track.finished)).then(() => true, () => false);
   }
   function lbFly(to, options) {
@@ -2670,8 +2688,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function lbDraw() {
     cancelAnimationFrame(lbFrame);
     lbFrame = 0;
-    els.lbImg.style.transform = lbTransform(view.scale, view.x, view.y);
-    if (lightbox.side) { const beside = pageFrame(view.x + lightbox.side * lbPageSpan()); els.lbPeer.style.transform = lbTransform(beside.scale, beside.x, 0); }
+    lbPlace(els.lbImg, view);
+    if (lightbox.side) lbPlace(els.lbPeer, pageFrame(view.x + lightbox.side * lbPageSpan()));
     if (lbPull) lbDim(lbPull.progress, lbPull.ceiling);
   }
   // While a drag pulls the picture away the stage lets go of its backdrop and controls, and the reader behind comes forward.
@@ -2712,14 +2730,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   function coverFrame(thumb, picture, centre) {
     if (!thumb || !picture.width || !picture.height || thumb.width < 8 || thumb.visible < thumb.height * 0.5) return null;
     const scale = Math.max(thumb.width / picture.width, thumb.layoutHeight / picture.height);
-    const insetX = Math.max(0, (picture.width - thumb.width / scale) / 2), insetY = Math.max(0, (picture.height - thumb.layoutHeight / scale) / 2);
-    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, clip: `inset(${insetY}px ${insetX}px ${insetY}px ${insetX}px round ${thumb.radius / scale}px)` };
+    const shownX = Math.min(1, thumb.width / scale / picture.width), shownY = Math.min(1, thumb.layoutHeight / scale / picture.height);
+    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, shownX, shownY, radius: thumb.radius / scale };
   }
   const lbThumbFrame = (btn) => coverFrame(thumbBox(btn), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
 
   // Loads the current picture onto the stage; resolves true once it is decoded and fitted, false when it failed.
   function renderPhoto() {
-    const { images, index } = lightbox, image = images[index], url = image.url, img = els.lbImg, failed = failedImages.has(url);
+    const { images, index } = lightbox, image = images[index], url = image.url, pic = els.lbImg, img = lbPhoto(pic), failed = failedImages.has(url);
     lightbox.url = url;
     lightbox.fit = null;
     els.photoLightbox.classList.toggle('multi', images.length > 1);
@@ -2729,17 +2747,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     els.lbPrev.disabled = index === 0;
     els.lbNext.disabled = index === images.length - 1;
     els.lbFail.hidden = !failed;
-    img.hidden = failed;
+    pic.hidden = failed;
     img.onload = img.onerror = null;
     // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
-    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); img.style.width = img.style.height = ''; }
+    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); pic.style.width = pic.style.height = ''; }
     if (failed) { els.lbStage.classList.remove('loading'); return Promise.resolve(false); }
     img.alt = image.alt;
     return new Promise((resolve) => {
       img.onload = () => {
         if (lightbox.url !== url) return resolve(false);
         loadedImages.add(url);
-        lightbox.fit = fitPhoto(img);
+        lightbox.fit = fitPhoto(pic);
         els.lbStage.classList.remove('loading');
         resolve(true);
       };
@@ -2751,17 +2769,17 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       if (img.getAttribute('src') !== url) img.src = url;
       // A photo already shown in the list, or beside the last one, comes straight from memory, so it is ready in this same frame.
       const ready = img.complete && img.naturalWidth > 0;
-      if (ready) { lightbox.fit = fitPhoto(img); resolve(true); }
+      if (ready) { lightbox.fit = fitPhoto(pic); resolve(true); }
       els.lbStage.classList.toggle('loading', !ready);
     });
   }
   // Sizes a picture to the stage and returns that size with the stage centre, measured in the same read, so callers need no other.
-  function fitPhoto(img) {
-    const { naturalWidth: width, naturalHeight: height } = img, stage = els.lbStage.getBoundingClientRect();
+  function fitPhoto(pic) {
+    const { naturalWidth: width, naturalHeight: height } = lbPhoto(pic), stage = els.lbStage.getBoundingClientRect();
     if (!width || !height || !stage.width || !stage.height) return null;
     const scale = Math.min(stage.width / width, stage.height / height, LB.maxUpscale);
     const fit = { width: Math.round(width * scale), height: Math.round(height * scale), centre: { x: stage.left + stage.width / 2, y: stage.top + stage.height / 2 } };
-    Object.assign(img.style, { width: fit.width + 'px', height: fit.height + 'px' });
+    Object.assign(pic.style, { width: fit.width + 'px', height: fit.height + 'px' });
     return fit;
   }
   // Rotation and the multi-photo nav both resize the stage.
@@ -2781,7 +2799,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
       index: clamp(Number(btn.dataset.index) || 0, 0, item.images.length - 1) });
     renderPhoto();
     const ready = lightbox.fit && !els.lbStage.classList.contains('loading') && !failedImages.has(lightbox.url);
-    const start = (ready && coverFrame(thumb, lightbox.fit, lightbox.fit.centre)) || { scale: reduceMotion.matches ? 1 : 0.94, x: 0, y: 0, clip: LB.clip, opacity: 0 };
+    const start = (ready && coverFrame(thumb, lightbox.fit, lightbox.fit.centre)) || { scale: reduceMotion.matches ? 1 : 0.94, x: 0, y: 0, ...LB.whole, opacity: 0 };
     liftThumb(btn);
     lbCommit(start);
     els.lbScrim.style.opacity = els.lbChrome.style.opacity = 0;
@@ -2798,7 +2816,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     lbFrame = 0;
     lbPull = null;
     lbAnimations().forEach((a) => a.cancel());
-    for (const img of [els.lbImg, els.lbPeer]) Object.assign(img.style, { transform: '', clipPath: '', opacity: '' });
+    for (const pic of [els.lbImg, els.lbPeer]) lbWrite(pic, { scale: 1, x: 0, y: 0, ...LB.whole, opacity: 1 });
     els.lbPeer.hidden = true;
     lbHoldDepth(1);
     els.lbScrim.style.opacity = els.lbChrome.style.opacity = '';
@@ -2839,7 +2857,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     lbFade(0, 0, { chromeDuration: 120 });
     lbMoveDepth(1, depth);
     lbDropPeer();
-    const look = lbLook(), landing = target || { scale: reduceMotion.matches ? look.scale : look.scale * 0.92, x: look.x, y: look.y, clip: look.clip, opacity: 0 };
+    const look = lbLook(), landing = target || { ...look, scale: reduceMotion.matches ? look.scale : look.scale * 0.92, opacity: 0 };
     lbFly(landing, { velocity, spring: LB_HOME, from: look }).then(async (landed) => {
       if (!landed || token !== lightbox.token) return;
       if (target) {
@@ -2864,25 +2882,25 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
   // Pages sit side by side one screen and a gap apart; a page shrinks as it leaves the middle, which gives the strip its depth.
   const lbPageSpan = () => innerWidth + LB.pageGap;
-  const pageFrame = (offset) => ({ scale: 1 - LB.pageShrink * Math.min(1, Math.abs(offset) / innerWidth), x: offset, y: 0, clip: LB.clip, opacity: 1 });
+  const pageFrame = (offset) => ({ scale: 1 - LB.pageShrink * Math.min(1, Math.abs(offset) / innerWidth), x: offset, y: 0, ...LB.whole, opacity: 1 });
   // Puts the neighbour on that side (1 next, -1 previous) next to the current picture; `side` stays 0 when there is none to show.
   function lbSeatPeer(side) {
-    const image = lightbox.images[lightbox.index + side], img = els.lbPeer, usable = image && !failedImages.has(image.url);
+    const image = lightbox.images[lightbox.index + side], pic = els.lbPeer, img = lbPhoto(pic), usable = image && !failedImages.has(image.url);
     lightbox.side = usable ? side : 0;
-    img.hidden = !usable;
+    pic.hidden = !usable;
     if (!usable) return;
-    img.getAnimations().forEach((a) => a.cancel());
-    img.onload = () => fitPhoto(img);
-    if (img.getAttribute('src') !== image.url) { img.style.width = img.style.height = ''; img.src = image.url; }
-    fitPhoto(img);
-    lbWrite(img, pageFrame(view.x + side * lbPageSpan()));
+    pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+    img.onload = () => fitPhoto(pic);
+    if (img.getAttribute('src') !== image.url) { pic.style.width = pic.style.height = ''; img.src = image.url; }
+    fitPhoto(pic);
+    lbWrite(pic, pageFrame(view.x + side * lbPageSpan()));
   }
   // The neighbour goes back to its place off the edge, in step with the picture beside it.
   function lbDropPeer(velocity) {
     if (!lightbox.side) return;
-    const side = lightbox.side, img = els.lbPeer;
+    const side = lightbox.side, pic = els.lbPeer;
     lightbox.side = 0;
-    flyPicture(img, pageFrame(side * lbPageSpan()), { velocity }).then((gone) => { if (gone && img === els.lbPeer && !lightbox.side) img.hidden = true; });
+    flyPicture(pic, pageFrame(side * lbPageSpan()), { velocity }).then((gone) => { if (gone && pic === els.lbPeer && !lightbox.side) pic.hidden = true; });
   }
   // A page turn is settled the moment it is asked for: the neighbour becomes the current picture at once and both glide on from where
   // they are at the finger's speed, so the next touch or turn takes over in mid-flight instead of waiting.
@@ -2895,7 +2913,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     [els.lbImg, els.lbPeer] = [els.lbPeer, els.lbImg];
     els.lbImg.classList.remove('peer');
     els.lbPeer.classList.add('peer');
-    els.lbPeer.alt = '';
+    lbPhoto(els.lbPeer).alt = '';
     Object.assign(lightbox, { index: next, side: -direction, phase: 'open', token: lightbox.token + 1 });
     haptic('detent');
     liftThumb(thumbButton());
@@ -2933,8 +2951,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     const spring = resting || scale !== thrown ? LB_SPRING : LB_GLIDE;
     const x = resting ? 0 : lbClampAxis(limits.x, view.x + velocity.x * carry), y = resting ? 0 : lbClampAxis(limits.y, view.y + velocity.y * carry), look = lbLook();
     lbDropPeer(velocity);
-    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.clip === LB.clip) {
-      lbCommit({ scale, x, y, clip: LB.clip, opacity: 1 });
+    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.shownX === 1 && look.shownY === 1 && look.radius === LB.whole.radius) {
+      lbCommit({ scale, x, y, ...LB.whole, opacity: 1 });
       return;
     }
     lbFly({ scale, x, y }, { velocity, spring, from: look });
@@ -3020,7 +3038,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
     }
     lbTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lbTouches.size === 1) {
-      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: e.target === els.lbImg, stage: lbMeasure(), since: performance.now(), trail: [], dim: lbDimNow() };
+      lbGesture = { kind: 'pending', x: e.clientX, y: e.clientY, onPicture: els.lbImg.contains(e.target), stage: lbMeasure(), since: performance.now(), trail: [], dim: lbDimNow() };
     } else if (lbTouches.size === 2) lbBeginPinch();
   });
   els.photoLightbox.addEventListener('pointermove', (e) => {
