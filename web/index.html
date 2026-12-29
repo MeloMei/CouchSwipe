@@ -100,7 +100,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 /* Frost grain grows with the level and breaks up 8-bit banding in the blur. The tile is written out here rather than kept in a token: a url()
    that arrives through var() becomes a new image at every restyle, so a control repainted its whole body on each frame that moved it. */
-.lg::after,i.grain{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+.lg::after,.air::after{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
 .lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:var(--gn);mix-blend-mode:var(--grain-blend)}
 .cap.conn > *,.cap.duo button,.gb,#modeChip > *,#prompt > *,.sbar > button,.sb-rule,.rail-num > *,.vhud > *,.nt-x > *,.rowsw > *,.sec > *{position:relative;z-index:3}
 /* A press slides one soft highlight under the pressed icon of a shared glass body. */
@@ -112,12 +112,13 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 /* Always a layer of its own: becoming one only while a sheet is up made every control and the air rasterise again on the first and the last
    frame of each opening and closing. */
 #app{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;will-change:transform}
+/* The grain is baked into the air it lies on. As a blended layer over it, it made the whole remote an off-screen group on every frame. */
 .air{position:absolute;left:0;right:0;top:-60px;bottom:-60px;background:var(--air);z-index:0;pointer-events:none}
+.air::after{content:"";position:absolute;inset:0;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-position:0 60px}
 /* The other palette's air, seen through a disc that opens from the theme key (toggleTheme). The disc scales and the air inside is scaled back
    by as much, so it stands still; it lies under the glass, which bends the rim on its way past. */
 .wave{position:absolute;left:calc(var(--x) - var(--r));top:calc(var(--y) - var(--r));z-index:0;width:calc(var(--r) * 2);height:calc(var(--r) * 2);border-radius:50%;overflow:hidden;pointer-events:none}
 .wave .air{left:calc(var(--r) - var(--x));top:calc(var(--r) - var(--y) - 60px);right:auto;bottom:auto;width:100vw;height:calc(100dvh + 120px);transform-origin:var(--x) calc(var(--y) + 60px);outline:2px solid var(--cv)}
-.grain{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:var(--grain);mix-blend-mode:var(--grain-blend);background-image:var(--noise)}
 #top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
 .cap.conn{min-width:0;padding:0 16px 0 15px;gap:9px;font-size:15px;font-weight:500}
@@ -466,7 +467,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 /* The layer carries spare canvas above its top edge, so landing past its place or being pulled down never shows a gap. */
 #nightSheet::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:140px;background:var(--cv)}
 #nightSheet.folding::before{display:none}
-#nightSheet .air{top:0;bottom:0}
+#nightSheet .air{top:0;bottom:0;will-change:auto}
+#nightSheet .air::after{background-position:0 0}
 /* This layer is opaque still air, so its glass has nothing behind it to bend or blur: it keeps tint, rim and grain but samples no backdrop,
    and the whole layer slides as one pre-rasterised plane instead of re-running a refraction pass per control per frame. */
 #nightSheet .lg{-webkit-backdrop-filter:none;backdrop-filter:none}
@@ -798,7 +800,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 </svg>
 
 <div id="app" class="arrive">
-  <i class="air" id="air"></i><i class="wave" id="wave" hidden><i class="air"></i></i><i class="grain"></i>
+  <i class="air" id="air"></i><i class="wave" id="wave" hidden><i class="air"></i></i>
   <header id="top">
     <button id="connCap" class="cap conn lg" data-rf="cap" data-cmd="conn">
       <i id="lamp" class="lamp hollow wait"></i><span id="conn">连接中</span>
@@ -921,7 +923,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 </section>
 
 <section id="nightSheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nightTitle">
-  <i class="air"></i><i class="grain"></i>
+  <i class="air"></i>
   <div class="nt-body" data-rise="-26">
     <div class="nt-h" data-sheet-grab="up"><h3 id="nightTitle">收工</h3><button class="nt-x lg" data-cmd="close" aria-label="关闭"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div class="nt-fill" data-sheet-grab="up"></div>
@@ -1190,7 +1192,7 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
   }
   // The new palette opens as a circle from the key that asked for it: its air spreads under the glass on the compositor, and every control
   // changes the moment the rim gets to it. Nothing is a picture, so nothing stops answering; another tap turns the wave round where it is.
-  const WAVE = { ms: 520, stepMs: 8, fromPx: 22, leadMs: 20, parts: '#app > .grain, .cap, #axBanner, #zone > :not(.swp), .swp > *, #dock' };
+  const WAVE = { ms: 520, stepMs: 8, fromPx: 22, leadMs: 20, parts: '.cap, #axBanner, #zone > :not(.swp), .swp > *, #dock' };
   function startWave(source) {
     const centre = (el) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
     const { x, y } = centre(source), reach = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
