@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchBrowser } from './shoot.mjs';
+import { startMockMac } from './mock_mac.mjs';
 import { Remote } from './remote.mjs';
 
 const PARALLEL_FLOWS = 4;
@@ -271,16 +272,12 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     await remote.sent({ action: 'favorite' });
   });
 
-  flow('更多菜单 · 手势说明、收工', {}, async (remote) => {
+  flow('更多菜单 · 手势说明，且不再重复放收工', {}, async (remote) => {
     await openMenu(remote);
+    assert.equal(await remote.locate('button', '收工'), null, '更多菜单不应重复出现收工入口');
     await remote.tap('button', '手势说明');
     await remote.ready('dialog', '手势说明');
     await remote.tap('button', '知道了');
-    await remote.isHome();
-    await openMenu(remote);
-    await remote.tap('button', '收工');
-    await remote.ready('dialog', '收工');
-    await remote.tap('button', '关闭');
     await remote.isHome();
   });
 
@@ -640,5 +637,209 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     assert.equal(await pressBack(), true);
     await remote.sees('再返回一次退出');
     assert.equal(await pressBack(), false);
+  });
+
+  // ── 可靠性、桥接与手势边界补盲 ──
+
+  flow('收工 · 离线设定时与取消定时失败时乐观回滚', {}, async (remote) => {
+    await openNight(remote);
+    await remote.tap('button', /^30\s*分$/);
+    await remote.sent(timer(30, true));
+    await remote.ready('timer', /^(30:00|29:5\d)$/);
+    // 离线后改选 45 分，请求失败后必须回滚回原本的 30 分定时而非跑假倒计时
+    await remote.setScene('offline');
+    await remote.tap('button', /^45\s*分$/);
+    await remote.ready('timer', /^29:\d\d$/);
+    assert.equal((await remote.locate('button', /^30\s*分$/)).pressed, 'true');
+    assert.equal((await remote.locate('button', /^45\s*分$/)).pressed, 'false');
+    // 离线状态下取消定时，失败后必须回滚恢复原倒计时
+    await remote.tap('button', '取消');
+    await remote.ready('timer', /^2[89]:\d\d$/);
+    // 恢复在线并取消定时，再离线从空闲态点 15 分，失败后必须回滚回「未开启」
+    await remote.setScene('default');
+    await remote.ready('timer', '未开启');
+    await remote.setScene('offline');
+    await remote.tap('button', /^15\s*分$/);
+    await remote.ready('timer', '未开启');
+    assert.equal((await remote.locate('button', /^15\s*分$/)).pressed, 'false');
+  });
+
+  flow('长轮询 · 状态变更即时推送与写后穿透刷新', {}, async (remote) => {
+    await remote.until('进入长轮询挂起态', async () => (await remote.mac()).heldPending >= 1);
+    const t0 = Date.now();
+    await remote.setMac({ muted: true, volume: 77 });
+    await remote.ready('button', '已静音，点按取消');
+    assert.ok(Date.now() - t0 < 1500, '长轮询下 Mac 状态变更应即时推送而非等待固定轮询');
+    // 再次等挂起长轮询，验证右侧拖动结束的 refreshStatus(true) 能穿透挂起长轮询
+    await remote.until('重新进入长轮询挂起态', async () => (await remote.mac()).heldPending >= 1);
+    const plainBefore = (await remote.mac()).plainStatusCount;
+    await remote.swipePad([0.96, 0.6], [0.96, 0.48]);
+    await remote.until('写后纠偏刷新穿透长轮询', async () => (await remote.mac()).plainStatusCount > plainBefore);
+    remote.checked = remote.commands.length;
+  });
+
+  flow('连接 · 切网与新 IP 探活热切换', {}, async (remote) => {
+    const secondCommands = [];
+    const secondMac = await startMockMac({
+      token: remote.mock.token,
+      onCommand: (cmd) => secondCommands.push(cmd),
+    });
+    try {
+      await fetch(`${secondMac.origin}/__mock/set`, { method: 'POST', body: JSON.stringify({ host: 'Mac-Studio.local' }) });
+      const config = JSON.stringify({ baseUrl: remote.mock.origin, token: remote.mock.token });
+      await remote.phone.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `
+          window.__bridgeCalls = [];
+          window.AndroidRemote = {
+            getConfigJson: () => ${JSON.stringify(config)},
+            saveHost: (h, p, s, l) => { window.__bridgeCalls.push(['saveHost', h, p, s, l]); return true; },
+            saveToken: (t) => { window.__bridgeCalls.push(['saveToken', t]); return true; },
+            setLinkConnected: (ok) => { window.__bridgeCalls.push(['setLinkConnected', ok]); },
+            setKeepScreenOn: (on) => { window.__bridgeCalls.push(['setKeepScreenOn', on]); },
+            rediscoverMac: () => { window.__bridgeCalls.push(['rediscoverMac']); },
+            readClipboard: () => ${JSON.stringify(`${secondMac.origin}/?t=${remote.mock.token}`)},
+          };
+        `,
+      });
+      await remote.reload();
+      await remote.ready('button', /^已连接 MacBook-Pro/);
+      await remote.until('连上原 Mac 进入长轮询', async () => (await remote.mac()).heldPending >= 1);
+      // 推一个不可达端口不应破坏当前连接
+      await remote.phone.eval(`window.__applyNativeRemoteConfig({ baseUrl: 'http://127.0.0.1:1' })`);
+      await remote.quiet();
+      await remote.ready('button', /^已连接 MacBook-Pro/);
+      // 推可达的新 Mac 地址：即使当前 state.link === 'ok' 也并行探活并热切
+      await remote.phone.eval(`window.__applyNativeRemoteConfig({ baseUrl: ${JSON.stringify(secondMac.origin)} })`);
+      await remote.ready('button', /^已连接 Mac-Studio/);
+      const calls = await remote.phone.eval('window.__bridgeCalls');
+      assert.ok(calls.some((c) => c[0] === 'saveHost' && c[2] === secondMac.port), '热切后应调用 saveHost');
+      assert.ok(calls.some((c) => c[0] === 'saveToken' && c[1] === remote.mock.token), '热切后应调用 saveToken 落盘');
+      assert.ok(calls.some((c) => c[0] === 'setLinkConnected' && c[1] === true), '连上后应上报 setLinkConnected(true)');
+      // 触发网络切换：立即中止旧长轮询并在新地址重连，后续手势发到 secondMac
+      const secondPlainBefore = (await (await fetch(`${secondMac.origin}/__mock/state`)).json()).plainStatusCount;
+      await remote.phone.eval('window.__onNativeNetworkChanged()');
+      await remote.until('切网后立刻在新地址重探', async () => (await (await fetch(`${secondMac.origin}/__mock/state`)).json()).plainStatusCount > secondPlainBefore);
+      await remote.tap('button', '收藏');
+      await remote.until('操作落到新 Mac', () => secondCommands.some((c) => c.action === 'favorite'));
+      assert.deepEqual(secondCommands, [{ action: 'favorite' }]);
+      // 校验安全区和键盘高度写入 CSS 变量
+      await remote.phone.eval('window.__applyNativeInsets({ top: 34, right: 0, bottom: 24, left: 0, ime: 280 })');
+      const insets = await remote.phone.eval(`(() => {
+        const s = getComputedStyle(document.documentElement);
+        return [s.getPropertyValue('--safe-top').trim(), s.getPropertyValue('--safe-bottom').trim(), s.getPropertyValue('--ime-bottom').trim()];
+      })()`);
+      assert.deepEqual(insets, ['34px', '24px', '280px']);
+    } finally {
+      await secondMac.close();
+    }
+  });
+
+  flow('触控板 · 底栏最右更多起手上滑切视频且斜滑锁竖轴', {}, async (remote) => {
+    const { x, y } = await remote.ready('button', '更多');
+    await remote.phone.swipe([x, y], [x, y - 260]);
+    await remote.sent({ action: 'next' });
+    await remote.isHome();
+    // 约 35° 斜滑（dx=135, dy=-200，|dx|/|dy| < 1.5）：锁定竖轴切视频，不触发快进
+    const [cx, cy] = await remote.pad(0.42, 0.72);
+    await remote.phone.swipe([cx, cy], [cx + 135, cy - 200]);
+    await remote.sent({ action: 'next' });
+    await remote.isHome();
+  });
+
+  flow('评论 · 读取失败降级到大屏触控滚屏模式完整链路', WITH_SERIES, async (remote) => {
+    await remote.setMac({ commentError: '大屏评论节点未就绪' });
+    await remote.tap('button', '评论');
+    await remote.sent({ action: 'comments_open' });
+    await remote.sees('没读到评论');
+    await remote.tap('button', '改用大屏触控滚屏');
+    await remote.ready('button', '退出评论滚屏');
+    // 触控板竖向拖动发 scroll
+    await remote.drag(await remote.pad(0.45, 0.75), await remote.pad(0.45, 0.35));
+    await remote.until('发出评论滚屏指令', () => remote.commands.slice(remote.checked).some((c) => c.action === 'scroll' && c.area === 'comment'));
+    await remote.quiet();
+    for (const cmd of remote.commands.slice(remote.checked)) assert.equal(cmd.action, 'scroll');
+    remote.checked = remote.commands.length;
+    await remote.tap('button', '退出评论滚屏');
+    await remote.sent({ action: 'comment' });
+    await remote.gone('button', '退出评论滚屏');
+    await remote.isHome();
+  });
+
+  flow('评论 · 看图指针丢失不卡死且失败图片可点击重试', WITH_SERIES, async (remote) => {
+    await remote.setMac({ failMedia: ['pic-film-a'] });
+    await openComments(remote);
+    await scrollUntil(remote, '翻到加载失败的图片', async () => (await remote.locate('button', '图片加载失败，点击重试'))?.reachable);
+    // 恢复媒体服务后点击重试，图片恢复为查看大图
+    await remote.setMac({ failMedia: [] });
+    await remote.tap('button', '图片加载失败，点击重试');
+    await remote.ready('button', '查看大图');
+    await remote.tap('button', '查看大图');
+    await remote.ready('dialog', '查看图片');
+    // 模拟双指缩放中途触发 lostpointercapture（滑出边缘/系统打断）后绝不卡死在 pinch 态
+    await remote.phone.eval(`(() => {
+      const lb = document.getElementById('photoLightbox');
+      const rect = lb.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      lb.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 21, clientX: cx - 30, clientY: cy, bubbles: true }));
+      lb.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 22, clientX: cx + 30, clientY: cy, bubbles: true }));
+      lb.dispatchEvent(new PointerEvent('pointermove', { pointerId: 21, clientX: cx - 70, clientY: cy, bubbles: true }));
+      lb.dispatchEvent(new PointerEvent('pointermove', { pointerId: 22, clientX: cx + 70, clientY: cy, bubbles: true }));
+      lb.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 21, clientX: cx - 70, clientY: cy, bubbles: true }));
+      lb.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 22, clientX: cx + 70, clientY: cy, bubbles: true }));
+    })()`);
+    await remote.tap('button', '关闭图片');
+    await remote.gone('dialog', '查看图片');
+    await remote.tap('button', '关闭评论');
+    await remote.sent({ action: 'comments_close' });
+    await remote.isHome();
+  });
+
+  flow('收工 · 关屏释放 Wake Lock 并通知原生关闭常亮', {}, async (remote) => {
+    const config = JSON.stringify({ baseUrl: remote.mock.origin, token: remote.mock.token });
+    await remote.phone.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `
+        window.__powerLog = { wakeRequested: 0, wakeReleased: 0, keepOn: [] };
+        Object.defineProperty(navigator, 'wakeLock', {
+          configurable: true,
+          value: {
+            request: async () => {
+              window.__powerLog.wakeRequested++;
+              const listeners = [];
+              return {
+                addEventListener: (type, fn) => { if (type === 'release') listeners.push(fn); },
+                release: async () => { window.__powerLog.wakeReleased++; listeners.forEach((fn) => fn()); },
+              };
+            },
+          },
+        });
+        window.AndroidRemote = {
+          getConfigJson: () => ${JSON.stringify(config)},
+          setKeepScreenOn: (on) => { window.__powerLog.keepOn.push(Boolean(on)); },
+          setLinkConnected: () => {},
+        };
+      `,
+    });
+    await remote.reload();
+    await remote.ready('button', /^已连接 MacBook-Pro/);
+    await remote.until('已获取 Wake Lock 并开启屏幕常亮', async () => {
+      const log = await remote.phone.eval('window.__powerLog');
+      return log.wakeRequested >= 1 && log.keepOn.at(-1) === true;
+    });
+    await openNight(remote);
+    await slideToConfirm(remote, 1);
+    await remote.sent({ sleep: { mode: 'now', quitDouyin: true } });
+    await remote.until('收工关屏后释放 Wake Lock 并关闭常亮', async () => {
+      const log = await remote.phone.eval('window.__powerLog');
+      return log.wakeReleased >= 1 && log.keepOn.at(-1) === false;
+    });
+    // 再次触控屏幕恢复常亮与 Wake Lock
+    const beforeReq = (await remote.phone.eval('window.__powerLog')).wakeRequested;
+    await remote.tapAt(await remote.pad(0.45, 0.5));
+    await remote.until('触控交互后恢复屏幕常亮', async () => {
+      const log = await remote.phone.eval('window.__powerLog');
+      return log.keepOn.at(-1) === true && log.wakeRequested > beforeReq;
+    });
+    // 此时抖音已退出，轻点会发 play_pause 并在 Mac 端失败（不影响验证，消费该命令记录即可）
+    await remote.sent({ action: 'play_pause' });
   });
 });
