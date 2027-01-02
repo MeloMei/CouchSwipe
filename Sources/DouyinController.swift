@@ -177,9 +177,18 @@ private func visibleIntersection(_ rect: CGRect?, in bounds: CGRect, minSide: CG
 /// Caches LAN IPv4 and local mDNS hostname with `NWPathMonitor` invalidation and active IP-change callbacks.
 private final class NetworkInfoCache {
     private static let ttlNs: UInt64 = 3_000_000_000
-    private let lock = OSAllocatedUnfairLock(initialState: (ip: "", host: "", updatedAt: UInt64(0))), monitor = NWPathMonitor()
+    private struct State {
+        var ip = ""
+        var host = ""
+        var updatedAt: UInt64 = 0
+        var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)?
+    }
+    private let lock = OSAllocatedUnfairLock(initialState: State()), monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.melomei.couchswipe.net", qos: .utility)
-    var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)?
+    var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)? {
+        get { lock.withLock { $0.onLANIPChanged } }
+        set { lock.withLock { $0.onLANIPChanged = newValue } }
+    }
 
     init() {
         monitor.pathUpdateHandler = { [weak self] _ in
@@ -199,12 +208,14 @@ private final class NetworkInfoCache {
         if !force && cached.updatedAt > 0 && now &- cached.updatedAt < Self.ttlNs { return (cached.ip, cached.host) }
         let host = (SCDynamicStoreCopyLocalHostName(nil) as String?)?.nilIfEmpty.map { "\($0).local" } ?? ProcessInfo.processInfo.hostName.nilIfEmpty ?? "localhost"
         let fresh = (Self.readLANIPv4(), host)
-        let previousIP = lock.withLock { s -> String in
+        let (previousIP, callback) = lock.withLock { s -> (String, ((String, String) -> Void)?) in
             let prev = s.ip
-            s = (fresh.0, fresh.1, DispatchTime.now().uptimeNanoseconds)
-            return prev
+            s.ip = fresh.0
+            s.host = fresh.1
+            s.updatedAt = DispatchTime.now().uptimeNanoseconds
+            return (prev, s.onLANIPChanged)
         }
-        if !previousIP.isEmpty && previousIP != fresh.0 { onLANIPChanged?(previousIP, fresh.0) }
+        if !previousIP.isEmpty && previousIP != fresh.0 { callback?(previousIP, fresh.0) }
         return fresh
     }
 
@@ -834,19 +845,53 @@ final class DouyinController {
         }
     }
 
-    /// Detects player playback state without blind toggling: inspects active `xgplayer` / live card DOM classes first,
-    /// falling back to CoreAudio `AudioProcess` active output stream status.
+    private static func isRecommendMediaCard(_ node: CommentNode) -> Bool {
+        node.domID == "slider-card" || node.domID == "sliderVideo" || node.classes.contains(where: recommendCardClasses.contains)
+    }
+
+    /// Detects player playback state without blind toggling: locks onto the largest visible active media card first
+    /// (falling back to non-empty visible regions), then inspects visible `xgplayer` / live card DOM classes.
     static func classifyPlayerPlaybackState(in root: CommentNode, windowFrame: CGRect,
                                             reader: CommentReader = CommentReader(deadline: .now() + 0.2, limit: 160)) -> PlaybackProbeState {
         guard windowFrame.width >= 120, windowFrame.height >= 120, let top = try? reader.read(root) else { return .unknown }
-        var queue = [top], idx = 0, sawPaused = false, sawPlaying = false
+        if let r = top.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { return .unknown }
+
+        var activeCard: CommentNode?
+        if isRecommendMediaCard(top) {
+            if visibleIntersection(top.frame, in: windowFrame, minSide: 120) != nil { activeCard = top }
+        } else {
+            var wrappers = top.children, wIdx = 0, bestArea: CGFloat = 0
+            while wIdx < wrappers.count && wIdx < 48 {
+                guard let node = try? reader.read(wrappers[wIdx]) else { break }; wIdx += 1
+                if node.domID == "fullscreen_capture_feedback" || node.matches("douyin-navigation") ||
+                   skipCardSubtree.contains(where: node.matches) { continue }
+                if isRecommendMediaCard(node) {
+                    if let r = visibleIntersection(node.frame, in: windowFrame, minSide: 120), r.width * r.height > bestArea {
+                        bestArea = r.width * r.height; activeCard = node
+                    }
+                    if node.frame != nil { continue }
+                }
+                if let r = node.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
+                if (node.role == "AXGroup" || node.role == "AXList" || node.role == "AXWebArea"), wrappers.count < 48 {
+                    wrappers.append(contentsOf: node.children.prefix(48 - wrappers.count))
+                }
+            }
+        }
+
+        let searchRoot = activeCard ?? top
+        var queue = [searchRoot], idx = 0, sawPaused = false, sawPlaying = false
         while idx < queue.count && idx < 160 {
             let node = queue[idx]; idx += 1
-            if skipCardSubtree.contains(where: node.matches) || node.matches("douyin-navigation") { continue }
-            if let r = node.frame, !r.isEmpty, visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
-            if node.classes.contains("xgplayer-paused") { sawPaused = true; break }
-            if node.classes.contains("xgplayer-playing") { sawPlaying = true }
-            if visibleIntersection(node.frame, in: windowFrame, minSide: 120) != nil && node.classes.contains("LivePlayer_Preview") { sawPlaying = true }
+            if skipCardSubtree.contains(where: node.matches) || node.matches("douyin-navigation") ||
+               node.domID == "fullscreen_capture_feedback" { continue }
+            if let r = node.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
+            if let r = node.frame, !r.isEmpty, visibleIntersection(r, in: windowFrame, minSide: 16) != nil {
+                if node.classes.contains("xgplayer-paused") { sawPaused = true; break }
+                if node.classes.contains("xgplayer-playing") { sawPlaying = true }
+                if visibleIntersection(r, in: windowFrame, minSide: 120) != nil && node.classes.contains("LivePlayer_Preview") {
+                    sawPlaying = true
+                }
+            }
             guard !["AXStaticText", "AXImage", "AXLink"].contains(node.role) else { continue }
             for childRef in node.children {
                 guard queue.count < 160, let child = try? reader.read(childRef) else { break }
@@ -2073,21 +2118,26 @@ final class CommentReader {
     private func rows(in entries: [CommentNode], viewport: CGRect, parentID: String?, seeking selector: CommentSelector? = nil) throws -> [DouyinCommentItem] {
         let ordered = entries.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }.sorted { ($0.frame?.minY ?? .infinity) < ($1.frame?.minY ?? .infinity) }
         let visible = ordered.indices.filter { ordered[$0].frame?.intersection(viewport).isEmpty == false }
-        var items = try visible.compactMap { try parseRow(ordered[$0], viewport: viewport, parentID: parentID) }, scanned = Set(visible)
-        if remaining > 64, secondsLeft > 0.12, let after = ordered.firstIndex(where: { ($0.frame?.minY ?? .infinity) >= viewport.maxY }),
-           let item = try? parseRow(ordered[after], viewport: viewport, parentID: parentID) { items.append(item); scanned.insert(after) }
-        if remaining > 64, secondsLeft > 0.12, let before = ordered.lastIndex(where: { ($0.frame?.maxY ?? .infinity) <= viewport.minY }),
-           let item = try? parseRow(ordered[before], viewport: viewport, parentID: parentID) { items.insert(item, at: 0); scanned.insert(before) }
-        var resolved = Self.disambiguateDuplicateCommentIDs(items)
+        var byIndex: [Int: DouyinCommentItem] = [:], scanned = Set(visible)
+        for idx in visible {
+            if let item = try parseRow(ordered[idx], viewport: viewport, parentID: parentID) { byIndex[idx] = item }
+        }
+        if remaining > 64, secondsLeft > 0.12, let after = ordered.firstIndex(where: { ($0.frame?.minY ?? .infinity) >= viewport.maxY }), !scanned.contains(after) {
+            if let item = try? parseRow(ordered[after], viewport: viewport, parentID: parentID) { byIndex[after] = item; scanned.insert(after) }
+        }
+        if remaining > 64, secondsLeft > 0.12, let before = ordered.lastIndex(where: { ($0.frame?.maxY ?? .infinity) <= viewport.minY }), !scanned.contains(before) {
+            if let item = try? parseRow(ordered[before], viewport: viewport, parentID: parentID) { byIndex[before] = item; scanned.insert(before) }
+        }
+        func orderedItems() -> [DouyinCommentItem] {
+            Self.disambiguateDuplicateCommentIDs(byIndex.keys.sorted().compactMap { byIndex[$0] })
+        }
+        var resolved = orderedItems()
         if let selector, !resolved.contains(where: selector.matchesIdentity) {
-            var byIndex = Dictionary(uniqueKeysWithValues: zip(
-                (scanned.sorted()),
-                items
-            ))
             for idx in ordered.indices where !scanned.contains(idx) {
+                scanned.insert(idx)
                 guard let item = try parseRow(ordered[idx], viewport: viewport, parentID: parentID, seeking: selector) else { continue }
                 byIndex[idx] = item
-                let candidate = Self.disambiguateDuplicateCommentIDs(byIndex.keys.sorted().compactMap { byIndex[$0] })
+                let candidate = orderedItems()
                 if candidate.contains(where: selector.matchesIdentity) { resolved = candidate; break }
             }
         }
@@ -2307,10 +2357,18 @@ final class CommentReader {
             for radius in 1...totalSlots where remaining > 56 && secondsLeft > 0.12 {
                 var hit = false
                 for s in [center - radius, center + radius] where (0..<totalSlots).contains(s) && parsedBySlot[s] == nil {
-                    if let r = try? fetchSlot(s), r.playing { hit = true; break }
+                    if let r = try? fetchSlot(s), r.playing {
+                        if s + 1 < totalSlots { _ = try? fetchSlot(s + 1) }
+                        hit = true
+                        break
+                    }
                 }
                 if hit { break }
             }
+        }
+        if needPlaying, let playingSlot = parsedBySlot.values.first(where: \.playing)?.slot,
+           playingSlot + 1 < totalSlots, parsedBySlot[playingSlot + 1] == nil, remaining > 16 {
+            _ = try? fetchSlot(playingSlot + 1)
         }
         if let seeking, seeking.index == nil, parsedBySlot.count < totalSlots {
             for s in 0..<totalSlots where parsedBySlot[s] == nil && remaining > 56 && secondsLeft > 0.12 {

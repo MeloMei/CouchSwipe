@@ -659,8 +659,25 @@ private func checkStabilityAndDesktopPolish(liveServerPort: Int, controller: Dou
     let vpWin = CGRect(x: 0, y: 0, width: 1280, height: 800)
     let pausedTree = grp([grp([], cls: ["xgplayer-paused"], f: vpWin)], id: "sliderVideo", f: vpWin)
     let playingTree = grp([grp([], cls: ["xgplayer-playing"], f: vpWin)], id: "sliderVideo", f: vpWin)
+    let zeroCardRect = CGRect(x: 0, y: 800, width: 1280, height: 0)
+    let preloadPausedSlide = grp([grp([grp([], cls: ["xgplayer-paused"], f: zeroCardRect)], id: "sliderVideo", cls: ["sliderVideo"], f: zeroCardRect)],
+                                 cls: ["dySwiperSlide", "page-recommend-container"], f: zeroCardRect)
+    let activePlayingSlide = grp([grp([grp([], cls: ["xgplayer-playing"], f: vpWin)], id: "sliderVideo", cls: ["sliderVideo"], f: vpWin)],
+                                 cls: ["dySwiperSlide", "page-recommend-container"], f: vpWin)
+    let partialPausedRect = CGRect(x: 0, y: 0, width: 1280, height: 180)
+    let mainPlayingRect = CGRect(x: 0, y: 180, width: 1280, height: 620)
+    let partialPausedSlide = grp([grp([grp([], cls: ["xgplayer-paused"], f: partialPausedRect)], id: "sliderVideo", cls: ["sliderVideo"], f: partialPausedRect)],
+                                 cls: ["dySwiperSlide", "page-recommend-container"], f: partialPausedRect)
+    let mainPlayingSlide = grp([grp([grp([], cls: ["xgplayer-playing"], f: mainPlayingRect)], id: "sliderVideo", cls: ["sliderVideo"], f: mainPlayingRect)],
+                               cls: ["dySwiperSlide", "page-recommend-container"], f: mainPlayingRect)
+    let slideListWithPreload = grp([grp([preloadPausedSlide, activePlayingSlide])], id: "slidelist", cls: ["slidelist", "recommend-slidelist"], f: vpWin)
+    let slideListWithTransition = grp([grp([partialPausedSlide, mainPlayingSlide, preloadPausedSlide])], id: "slidelist", cls: ["slidelist", "recommend-slidelist"], f: vpWin)
+    let slideListPreloadOnly = grp([grp([preloadPausedSlide])], id: "slidelist", cls: ["slidelist", "recommend-slidelist"], f: vpWin)
     try check(DouyinController.classifyPlayerPlaybackState(in: pausedTree, windowFrame: vpWin) == .paused &&
-              DouyinController.classifyPlayerPlaybackState(in: playingTree, windowFrame: vpWin) == .playing, "播放器暂停/播放态识别失败")
+              DouyinController.classifyPlayerPlaybackState(in: playingTree, windowFrame: vpWin) == .playing &&
+              DouyinController.classifyPlayerPlaybackState(in: slideListWithPreload, windowFrame: vpWin) == .playing &&
+              DouyinController.classifyPlayerPlaybackState(in: slideListWithTransition, windowFrame: vpWin) == .playing &&
+              DouyinController.classifyPlayerPlaybackState(in: slideListPreloadOnly, windowFrame: vpWin) == .unknown, "播放器暂停/播放态识别失败")
 
     var spkDev = AudioHAL.Output(id: 88, name: "Built-in", volumeAdjustable: true, hasMute: true)
     var spkLevel: Float32 = 0.5, spkMuted = false, douyinPlaying = false
@@ -778,6 +795,17 @@ private func checkStabilityAndDesktopPolish(liveServerPort: Int, controller: Dou
     try check(Set(ids).count == 3 && CommentSelector(["id": ids[1]])?.unique(in: sameSnap.comments)?.id == ids[1] &&
               CommentSelector(["id": ids[2]])?.unique(in: sameSnap.comments)?.id == ids[2], "相同默认头像同名短评序号消歧失败")
 
+    let placeholderRow = { (y: CGFloat) in grp([txt("加载占位")], f: CGRect(x: 920, y: y, width: 490, height: 48)) }
+    let mixedSnap = try CommentReader(deadline: .now() + 1).snapshot(panel: momoPanel([
+        placeholderRow(70),
+        momoRow(defaultAv, "沙发", y: 130),
+        placeholderRow(260),
+        momoRow(defaultAv, "沙发", y: 320),
+        placeholderRow(820),
+        momoRow(defaultAv, "沙发", y: 1200)
+    ]), viewport: cVP, seeking: CommentSelector(["id": ids[2]]))
+    try check(mixedSnap.comments.map(\.id) == ids, "夹杂占位 AXGroup 时评论索引配对错位")
+
     try check(CommentReader.parseExplicitEpisodeNumber("第一百零八集") == 108 &&
               CommentReader.parseExplicitEpisodeNumber("EP09") == 9 &&
               CommentReader.parseExplicitEpisodeNumber("65集") == 65, "分集号解析失败")
@@ -811,6 +839,32 @@ private func checkStabilityAndDesktopPolish(liveServerPort: Int, controller: Dou
     try tightReader.performSeriesAction(.open, selector: nil, controls: StaticSeriesControls(win: makeSeriesWindow(longRows, "共120集")), result: &longSnap)
     try check(longSnap.open && longSnap.currentIndex == 55 && longSnap.hasNext && longSnap.episodes.count < 32 &&
               longSnap.episodes.contains(where: { $0.index == 55 && $0.playing }), "百集短剧按视口裁剪读取失败")
+
+    final class ScrolledLongSeriesControls: SeriesControls {
+        var playing = 55, pressed: [String] = []
+        let makeWin: ([CommentNode], String) -> CommentNode
+        init(makeWin: @escaping ([CommentNode], String) -> CommentNode) { self.makeWin = makeWin }
+        func window() throws -> CommentNode {
+            let rows = (1...120).map { i -> CommentNode in
+                let y = CGFloat(120 + (i - 1) * 76)
+                let f = CGRect(x: 1210, y: y, width: 380, height: 68)
+                return grp([grp([img("https://example.com/\(i).jpg", "第\(i)集"), txt(i == playing ? "播放中" : "02:10"),
+                                 CommentNode(role: "AXHeading", text: "第\(i)集")], id: "ep-\(i)", cls: i == playing ? ["video-playing-item"] : [], press: true)],
+                           cls: ["related-list-item-in-small-card"], f: f)
+            }
+            return makeWin(rows, "共120集")
+        }
+        func press(_ node: CommentNode) throws {
+            pressed.append(node.domID)
+            if let idx = Int(node.domID.dropFirst(3)) { playing = idx }
+        }
+        func scroll(_ node: CommentNode, in viewport: CGRect, delta: Int32) throws {}
+    }
+    let scrolledControls = ScrolledLongSeriesControls(makeWin: makeSeriesWindow)
+    var nextAfterScroll = DouyinSeriesSnapshot()
+    try CommentReader(deadline: .now() + 1.5).performSeriesAction(.next, selector: nil, controls: scrolledControls, result: &nextAfterScroll)
+    try check(nextAfterScroll.error == nil && nextAfterScroll.currentIndex == 56 && scrolledControls.pressed == ["ep-56"],
+              "长合集滑离当前集后点下一集不应误报末集")
 
     let virtRows = (51...65).map { i -> CommentNode in
         grp([grp([img("https://example.com/\(i).jpg", "第\(i)集"), txt(i == 58 ? "播放中" : "01:45"),
