@@ -4971,7 +4971,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
   window.__handleNativeBack = () => {
     if (closePhoto(false)) return true;
     if (openSheetEl()) { closeSheets(); return true; }
-    if (pairOpen()) { dismissPair(); return true; }
+    if (pairOpen() && !els.pairClose.hidden) { dismissPair(); return true; }
     if (Date.now() - lastRootBackAt < 2000) return false;
     lastRootBackAt = Date.now();
     haptic('tick');

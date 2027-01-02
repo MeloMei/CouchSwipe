@@ -1641,7 +1641,7 @@ final class DouyinController {
     }
     private func releaseSpeedHoldIfNeededLocked() {
         speedWatchdogTimer?.cancel(); speedWatchdogTimer = nil
-        if speedHolding { setSpeedHoldFlagLocked(false); _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
+        if speedHolding { _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []); setSpeedHoldFlagLocked(false) }
     }
     private func flushPendingKeyUpLocked() {
         guard let p = pendingKeyUp else { return }; pendingKeyUp = nil; p.timer.cancel()

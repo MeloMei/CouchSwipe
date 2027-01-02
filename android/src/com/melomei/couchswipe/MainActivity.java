@@ -76,7 +76,7 @@ public final class MainActivity extends Activity {
     private boolean linkConnected, webKeepScreenOn = true, keepScreenOnApplied = true;
     private boolean railCovered, touchInFlight;
     private int activeVolDir, resolveGen, insetTopPx, insetBottomPx;
-    private long lastDiscoveryStartAt, forceDiscoverUntilMs, lastInteractionAt, lastLockedBackAt;
+    private long lastDiscoveryStartAt, forceDiscoverUntilMs, lastInteractionAt;
 
     static Object bindBack(Activity a, Runnable action) {
         if (Build.VERSION.SDK_INT < 33) return null;
@@ -368,29 +368,8 @@ public final class MainActivity extends Activity {
 
     private void handleBack() {
         if (webView == null || !pageLoaded) { finish(); return; }
-        webView.evaluateJavascript(
-                "(function(){"
-                + "var p=document.getElementById('pair'),c=document.getElementById('pairClose');"
-                + "var locked=Boolean(p&&p.classList.contains('open')&&c&&c.hidden);"
-                + "var fn=window.__handleNativeBack;"
-                + "if(!fn)return 'exit';"
-                + "if(locked&&/if\\s*\\(\\s*pairOpen\\(\\)\\s*\\)\\s*\\{\\s*dismissPair\\(\\)/.test(String(fn)))return 'locked';"
-                + "return fn()?'handled':'exit';"
-                + "})()",
-                val -> {
-                    if ("\"handled\"".equals(val)) return;
-                    if ("\"locked\"".equals(val)) {
-                        long now = SystemClock.elapsedRealtime();
-                        if (now - lastLockedBackAt < 2000L) {
-                            finish();
-                        } else {
-                            lastLockedBackAt = now;
-                            haptic("tick");
-                        }
-                        return;
-                    }
-                    finish();
-                });
+        webView.evaluateJavascript("window.__handleNativeBack ? window.__handleNativeBack() : false",
+                val -> { if (!"true".equals(val)) finish(); });
     }
 
     private void onDeferredResume() {
