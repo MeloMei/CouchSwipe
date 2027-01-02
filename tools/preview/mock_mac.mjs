@@ -74,6 +74,8 @@ function freshMac() {
     liked: false,
     host: 'MacBook-Pro.local',
     ip: '192.168.31.20',
+    commentError: null,
+    failMedia: new Set(),
   };
 }
 
@@ -100,13 +102,38 @@ export function startMockMac({
   let sceneName = 'default';
   let simulatedLatency = latency;
   let boundPort = port;
+  let statusRev = 1;
+  let plainStatusCount = 0;
+  let heldStatusCount = 0;
   const hungResponses = new Set();
+  const heldRequests = new Set();
   const timers = new Set();
 
   const later = (ms, fn) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
     timers.add(timer);
   };
+
+  function releaseHeldRequests({ unauthorized = false } = {}) {
+    for (const held of [...heldRequests]) {
+      heldRequests.delete(held);
+      clearTimeout(held.timer);
+      if (held.res.writableEnded || held.res.destroyed) continue;
+      if (unauthorized) sendJSON(held.res, 401, 'Unauthorized', { ok: false, error: 'unauthorized' });
+      else sendJSON(held.res, 200, 'OK', statusDictionary());
+    }
+  }
+  function bumpRev() {
+    statusRev++;
+    if (sceneName === 'offline') return;
+    for (const held of [...heldRequests]) {
+      if (held.afterRev < statusRev) {
+        heldRequests.delete(held);
+        clearTimeout(held.timer);
+        if (!held.res.writableEnded && !held.res.destroyed) sendJSON(held.res, 200, 'OK', statusDictionary());
+      }
+    }
+  }
 
   function setScene(name) {
     if (!(name in SCENE_SETUP)) throw new Error(`unknown scene: ${name}`);
@@ -115,9 +142,17 @@ export function startMockMac({
     mac = freshMac();
     sceneName = name;
     SCENE_SETUP[name](mac);
-    if (name !== 'offline') {
+    statusRev++;
+    if (name === 'offline') {
+      for (const held of [...heldRequests]) {
+        heldRequests.delete(held);
+        clearTimeout(held.timer);
+        held.res.destroy();
+      }
+    } else {
       for (const res of hungResponses) res.destroy();
       hungResponses.clear();
+      releaseHeldRequests({ unauthorized: name === 'unauthorized' });
     }
   }
   setScene(scene);
@@ -142,6 +177,7 @@ export function startMockMac({
       mac.sleepDeadline = 0;
       mac.sleepTotalSec = 0;
       runSleepSequence(mac.quitOnSleep);
+      statusRev++;
     }
   }
 
@@ -162,6 +198,7 @@ export function startMockMac({
     const remaining = sleepRemaining();
     return {
       ok: true,
+      rev: statusRev,
       appVersion: readVersion(),
       accessibility: mac.accessibility,
       douyinRunning: mac.running,
@@ -210,6 +247,7 @@ export function startMockMac({
     }
     if (!mac.accessibility) return commentError(AUTH_MISSING);
     if (!mac.running) return commentError(NOT_RUNNING);
+    if (action === 'open' && mac.commentError) return commentError(mac.commentError);
     if (action === 'open') mac.comments.open = true;
     else if (action === 'close') mac.comments.open = false;
     else if (action === 'more') {
@@ -336,7 +374,10 @@ export function startMockMac({
     if (!mac.running) {
       mac.opening = true;
       mac.feedState = 'not_running';
-      later(2200, () => { Object.assign(mac, { running: true, frontmost: true, feedState: 'recommend', opening: false, feedError: null }); });
+      later(2200, () => {
+        Object.assign(mac, { running: true, frontmost: true, feedState: 'recommend', opening: false, feedError: null });
+        bumpRev();
+      });
       return { ok: true, pending: true };
     }
     return { ok: true, warm: true };
@@ -368,6 +409,7 @@ export function startMockMac({
 
     if (action === 'next' || action === 'prev') {
       mac.seriesRevealAt = Date.now() + 700;
+      later(700, bumpRev);
     }
     if (action === 'quit_douyin') {
       quitDouyin();
@@ -518,6 +560,7 @@ export function startMockMac({
 
   function serveMedia(res, pathname) {
     const name = decodeURIComponent(pathname.slice('/media/'.length)).replace(/\.svg$/, '');
+    if (mac.failMedia.has(name)) return sendJSON(res, 503, 'Service Unavailable', { ok: false, error: 'Media Unavailable' });
     const body = renderMedia(name);
     if (!body) return sendJSON(res, 404, 'Not Found', { ok: false, error: 'Not Found' });
     return respond(res, 200, 'OK', 'image/svg+xml; charset=utf-8', body);
@@ -539,6 +582,7 @@ export function startMockMac({
       return sendJSON(res, 200, 'OK', {
         scene: sceneName, video: mac.video, volume: mac.volume, muted: mac.muted, commentsOpen: mac.comments.open,
         seriesOpen: mac.series.open, sleepRemainingSec: sleepRemaining(), latency: simulatedLatency, running: mac.running, feedState: mac.feedState,
+        rev: statusRev, heldPending: heldRequests.size, plainStatusCount, heldStatusCount,
       });
     }
     const body = JSON.parse((await readBody(req))?.toString() || '{}');
@@ -549,11 +593,13 @@ export function startMockMac({
     if (url.pathname === '/__mock/set') {
       if ('latency' in body) simulatedLatency = Math.max(0, Number(body.latency) || 0);
       if ('video' in body) { mac.video = ((Number(body.video) % VIDEOS.length) + VIDEOS.length) % VIDEOS.length; mac.seriesRevealAt = 0; }
-      for (const key of ['volume', 'muted', 'accessibility', 'running', 'frontmost', 'feedState', 'feedError', 'audioDevice', 'volumeAdjustable']) {
+      for (const key of ['volume', 'muted', 'accessibility', 'running', 'frontmost', 'feedState', 'feedError', 'audioDevice', 'volumeAdjustable', 'host', 'commentError']) {
         if (key in body) mac[key] = body[key];
       }
+      if ('failMedia' in body) mac.failMedia = new Set(Array.isArray(body.failMedia) ? body.failMedia : []);
       if ('episode' in body && currentSeries()) mac.episodes.set(mac.video, Number(body.episode));
-      return sendJSON(res, 200, 'OK', { ok: true });
+      bumpRev();
+      return sendJSON(res, 200, 'OK', { ok: true, rev: statusRev });
     }
     return sendJSON(res, 404, 'Not Found', { ok: false, error: 'Not Found' });
   }
@@ -577,7 +623,29 @@ export function startMockMac({
         const supplied = extractToken(req, url);
         if (sceneName === 'unauthorized' || supplied !== token) return sendJSON(res, 401, 'Unauthorized', { ok: false, error: 'unauthorized' });
         const route = `${req.method} ${url.pathname}`;
-        if (route === 'GET /api/status') return sendJSON(res, 200, 'OK', statusDictionary());
+        if (route === 'GET /api/status') {
+          const waitParam = url.searchParams.get('wait'), revParam = url.searchParams.get('rev');
+          const waitSec = waitParam !== null ? Number(waitParam) : NaN;
+          const afterRev = revParam !== null ? Number(revParam) : NaN;
+          if (Number.isFinite(waitSec) && waitSec > 0 && Number.isInteger(afterRev) && afterRev >= 0) {
+            heldStatusCount++;
+            checkSleepExpired();
+            if (statusRev > afterRev) return sendJSON(res, 200, 'OK', statusDictionary());
+            if (res.destroyed || res.writableEnded) return undefined;
+            const held = { res, afterRev, timer: 0 };
+            held.timer = setTimeout(() => {
+              if (!heldRequests.delete(held)) return;
+              if (!res.writableEnded && !res.destroyed) sendJSON(res, 200, 'OK', statusDictionary());
+            }, Math.min(waitSec, 10) * 1000);
+            heldRequests.add(held);
+            res.on('close', () => {
+              if (heldRequests.delete(held)) clearTimeout(held.timer);
+            });
+            return undefined;
+          }
+          plainStatusCount++;
+          return sendJSON(res, 200, 'OK', statusDictionary());
+        }
         if (route === 'GET /api/comments') {
           const snapshot = mac.accessibility ? (mac.running ? commentSnapshot(base) : commentError(NOT_RUNNING)) : commentError(AUTH_MISSING);
           return sendJSON(res, 200, 'OK', { ...snapshot, ok: snapshot.error === null });
@@ -595,12 +663,14 @@ export function startMockMac({
           onCommand(route === 'POST /api/sleep' ? { sleep: payload } : payload); // in arrival order, whatever the outcome
           if (route === 'POST /api/sleep') {
             const outcome = handleSleep(payload);
+            if (outcome.ok) bumpRev();
             const status = statusDictionary();
             const response = { ok: outcome.ok, status };
             if (outcome.error) response.error = outcome.error;
             return sendJSON(res, 200, 'OK', response);
           }
           const outcome = await handleAction(payload, base);
+          if (outcome.ok) bumpRev();
           const panelAction = Boolean(outcome.comments || outcome.series);
           const status = statusDictionary({ pending: Boolean(outcome.pending) });
           const response = { ok: outcome.ok, status };
@@ -638,6 +708,8 @@ export function startMockMac({
         setScene,
         close: () => new Promise((done) => {
           for (const timer of timers) clearTimeout(timer);
+          for (const held of heldRequests) { clearTimeout(held.timer); held.res.destroy(); }
+          heldRequests.clear();
           for (const res of hungResponses) res.destroy();
           server.closeAllConnections();
           server.close(() => done());

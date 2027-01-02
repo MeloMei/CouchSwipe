@@ -23,7 +23,9 @@
 <style>
 /* ── tokens: zero chroma, two faces; --cv equals bg_light / bg_dark in the Android colors.xml, so the system bars never show a seam ── */
 :root{
-  --sa-t:env(safe-area-inset-top,0px);--sa-b:env(safe-area-inset-bottom,0px);--dock-h:66px;
+  --safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;--ime-bottom:0px;
+  --sa-t:max(env(safe-area-inset-top,0px),var(--safe-top,0px));--sa-r:max(env(safe-area-inset-right,0px),var(--safe-right,0px));
+  --sa-b:max(env(safe-area-inset-bottom,0px),var(--safe-bottom,0px));--sa-l:max(env(safe-area-inset-left,0px),var(--safe-left,0px));--dock-h:66px;
   /* Critically damped: fast, no overshoot, safe to interrupt. A press sinks at once (.press shortens --tap) and eases back. */
   --ease:cubic-bezier(.22,1,.36,1);--tap:.24s;
   /* Springs for things that arrive or land (never for things that leave): --spring settles in .45s with a 2% overshoot, --bounce in .6s with
@@ -123,7 +125,7 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .wave .air{left:calc(var(--r) - var(--x));top:calc(var(--r) - var(--y) - 60px);right:auto;bottom:auto;width:100vw;height:calc(100dvh + 120px);transform-origin:var(--x) calc(var(--y) + 60px);outline:2px solid var(--cv)}
 /* The grain's average tone stands in for the grain: this air is rasterised at the scale it starts from, where noise would cost the first frame. */
 .wave .air::after{background:rgb(128 128 128/.1)}
-#top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#top{flex:none;position:relative;z-index:3;height:calc(var(--sa-t) + 54px);padding:calc(var(--sa-t) + 10px) calc(var(--sa-r) + 14px) 0 calc(var(--sa-l) + 14px);display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cap{height:44px;border-radius:22px;display:flex;align-items:center;--ra:170deg}
 .cap.conn{min-width:0;padding:0 16px 0 15px;gap:9px;font-size:15px;font-weight:500}
 #conn{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -143,6 +145,8 @@ svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.75;strok
 .tmr svg{font-size:14px}
 .cap.duo{flex:none;padding:0 3px;overflow:hidden}
 .cap.duo button{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
+.cap.duo button > svg{transition:opacity .2s}
+body.mac-lost .cap.duo button[data-cmd="night-sheet"] > svg{opacity:.36}
 /* The remote settles in once per launch: capsules, counter, dock, each a step behind the last. Only the glass itself may fade; an opacity on
    a parent would cut the glass off from the page it bends. No control starts further off than half its height, so a tap aimed at where it
    will rest already lands on it. */
@@ -229,16 +233,19 @@ body.holding .run svg{animation:run 1.05s ease-in-out infinite}
   background:linear-gradient(to bottom,transparent 22px,var(--ru) 22px) 50% 0/54% 23px repeat-y,linear-gradient(to bottom,transparent 114px,var(--fill2) 114px) 0 0/100% 115px repeat-y;
   -webkit-mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent);mask-image:linear-gradient(transparent,#fff 24%,#fff 76%,transparent)}
 body.mode-comment #ticks{opacity:1;will-change:transform}
-#modeChip{position:absolute;top:8px;left:50%;z-index:3;height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
-  opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
+#modeChip{position:absolute;top:10px;left:50%;z-index:3;max-width:calc(100% - 28px);height:40px;padding:0 12px 0 14px;border-radius:20px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap;
+  opacity:0;visibility:hidden;transform:translate3d(-50%,-6px,0);transition:opacity .15s,transform .22s var(--ease),top .22s var(--ease),visibility 0s .22s}
 #modeChip svg{font-size:16px}
 #modeChip .x{font-size:14px;color:var(--mu)}
-body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),visibility 0s}
+body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .16s .1s,transform .22s var(--ease),top .22s var(--ease),visibility 0s}
+body.ax-off #modeChip{top:58px}
 /* Accessibility is off on the Mac: a glass capsule hung under the top ones. It floats over the pad, so nothing below it ever moves. */
-#axBanner{position:absolute;top:10px;left:50%;z-index:3;width:max-content;max-width:calc(100% - 28px);height:40px;padding:0 16px 0 13px;border-radius:20px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;white-space:nowrap;--ra:170deg;
+#axBanner{position:absolute;top:10px;left:50%;z-index:3;width:max-content;max-width:calc(100% - 28px);height:40px;padding:0 16px 0 13px;border-radius:20px;display:flex;align-items:center;gap:8px;overflow:hidden;font-size:14px;font-weight:500;white-space:nowrap;--ra:170deg;
   opacity:0;visibility:hidden;transform:translate3d(-50%,-8px,0);transition:opacity .15s,transform .22s var(--ease),visibility 0s .22s}
 #axBanner.on{opacity:1;visibility:visible;transform:translate3d(-50%,0,0);transition:opacity .2s,transform var(--spring-t) var(--spring),visibility 0s}
-#axBanner svg{font-size:18px}
+#axBanner svg{font-size:18px;flex:none}
+#axBanner span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.vol-hud-on :is(#axBanner.on,#modeChip){opacity:0;pointer-events:none}
 /* Centre prompt: when Douyin is not on the feed (or the Mac is lost) the way forward sits where the thumb already is. */
 #prompt{position:absolute;left:50%;top:50%;z-index:3;width:min(calc(100% - 56px),356px);min-height:72px;padding:10px 10px 10px 24px;border-radius:36px;display:flex;align-items:center;gap:12px;
   opacity:0;visibility:hidden;transform:translate3d(-50%,calc(-50% + 8px),0);transition:opacity .2s,transform .24s var(--ease),visibility 0s .24s}
@@ -348,8 +355,8 @@ body.mode-comment #modeChip{opacity:1;visibility:visible;transform:translate3d(-
 /* The series capsule lifts the counter by 64px and the toast with it; over the finish-up layer the toast sits in the empty air under the
    title, clear of every control. */
 body.has-series #toast{bottom:calc(var(--sa-b) + var(--dock-h) + 138px)}
-body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
-#dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 14px calc(var(--sa-b) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
+body.night-open #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
+#dock{flex:none;position:relative;z-index:3;height:var(--dock-h);margin:0 calc(var(--sa-r) + 14px) calc(var(--sa-b) + 14px) calc(var(--sa-l) + 14px);padding:0 7px;border-radius:33px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;--ra:172deg}
 .gb{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:25px}
 .gb.on{background:var(--fillc)}
 /* The Mac is gone: the keys that need it go dim and only More stays lit. */
@@ -365,7 +372,7 @@ body:has(#nightSheet.open) #toast{top:calc(var(--sa-t) + 72px);bottom:auto}
 #muteBtn.on .wave{opacity:0;transform:scale(.3);transition:opacity .1s var(--wait-in),transform .16s var(--ease) var(--wait-in)}
 #muteBtn.on > .dual :is(.o,.f){transition-delay:.13s}
 #moreBtn > svg{transition:transform var(--spring-t) var(--spring)}
-body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
+body.more-open #moreBtn svg{transform:rotate(90deg)}
 #updateDot{position:absolute;top:11px;right:11px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px rgb(var(--gt)/.9)}
 
 /* ── sheets: every overlay shares one open / close pipeline. Reading surfaces are matte cards, never glass. Scrim and card are separate
@@ -379,10 +386,8 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .panel{position:absolute;left:8px;right:8px;bottom:calc(8px + var(--sa-b));padding:10px 16px 12px;border-radius:28px;background:var(--card);box-shadow:var(--shadow),0 0 0 .5px var(--ru);
   transform:translate3d(0,110%,0);will-change:transform}
 .sheet.open .panel{transform:none}
-/* A closed sheet waits just past its edge with its raster kept (it is inert, so it takes no focus), and each row that rises on arrival is a
-   layer before and after: an opening only moves what is already drawn. Until its turn comes after launch it is on .standby. */
+/* A closed sheet waits just past its edge with its raster kept (it is inert, so it takes no focus). Until its turn comes after launch it is on .standby. */
 .sheet :is(.panel,.mr),#nightSheet{visibility:visible}
-[data-rise] > *{will-change:transform}
 /* Depth: while a sheet is up the whole remote sinks away from the glass. The backstage it leaves behind starts the colour of its own edge and
    darkens as it sinks, so the rounded corners never pop in; `sunk` outlives `deep` until the remote is all the way back. */
 #backstage{position:absolute;inset:0;z-index:-1;background:#B4B4B7;opacity:0;pointer-events:none}
@@ -419,9 +424,9 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 .demo.down{--dy:-1}
 .demo.side,.demo.edge{--dy:0;--dx:1}
 .demo.edge i{left:12px;top:9px;width:3px;height:14px;border-radius:1.5px}
-.demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .65px var(--mu);opacity:1;transform:scale(1.9)}
+.demo:is(.tap,.twice,.hold)::before{background:none;box-shadow:0 0 0 .75px var(--mu);opacity:1;transform:scale(1.9)}
 .demo.twice::before{box-shadow:0 0 0 .65px var(--mu),0 0 0 1.75px var(--card),0 0 0 2.4px var(--mu);transform:scale(1.55)}
-.demo.hold::before{box-shadow:0 0 0 .8px var(--i2)}
+.demo.hold::before{background:var(--fill2);box-shadow:0 0 0 1.25px var(--ink);transform:scale(1.75)}
 .demo:is(.up,.down)::before{opacity:.55;transform:translate3d(0,calc(var(--dy) * 6px),0) scale(.6)}
 .demo:is(.up,.down) i{transform:translate3d(0,calc(var(--dy) * -4px),0)}
 .demo.side::before{opacity:.55;transform:translate3d(-5px,0,0) scale(.6)}
@@ -445,14 +450,14 @@ body:has(#moreSheet.open) #moreBtn svg{transform:rotate(90deg)}
 #moreSheet{transition:visibility 0s .2s}
 #moreSheet.open{transition:visibility 0s}
 #moreSheet .scrim{background:transparent;transition:none;will-change:auto}
-.mr{position:absolute;right:14px;bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
-  opacity:0;transform:scale(.8);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
+.mr{position:absolute;right:calc(var(--sa-r) + 14px);bottom:calc(var(--sa-b) + 24px + var(--dock-h));width:min(304px,calc(100% - var(--sa-l) - var(--sa-r) - 28px));max-height:calc(100% - var(--sa-t) - var(--sa-b) - var(--dock-h) - 96px);border-radius:26px;display:flex;flex-direction:column;
+  opacity:0;transform:scale(.94);transform-origin:calc(100% - 33px) calc(100% + 34px);transition:opacity .14s,transform .2s var(--ease);--ra:160deg}
 #moreSheet.open .mr{opacity:1;transform:none;transition:opacity .12s,transform var(--spring-t) var(--spring)}
 /* The menu's glass is clear enough to read through, so whatever sits on the pad behind it steps out first and returns once it has folded. */
 .swp,#rail{transition:opacity .16s .08s}
-body:has(#moreSheet.open) :is(.swp,#rail){opacity:0;transition:opacity .1s}
-body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transform var(--spring-t) var(--spring)}
-#moreSheet .mr{will-change:transform}
+body.more-open :is(.swp,#rail,#axBanner,#modeChip){opacity:0;transition:opacity .1s}
+body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transform var(--spring-t) var(--spring)}
+#moreSheet .mr{will-change:transform,opacity}
 .mr-scroll{position:relative;z-index:3;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:6px;display:flex;flex-direction:column;scrollbar-width:none}
 .mr-scroll::-webkit-scrollbar{display:none}
 .mi{flex:none;height:48px;padding:0 14px;border-radius:20px;display:flex;align-items:center;gap:13px;text-align:left;font-size:15.5px;transition:background-color .12s}
@@ -480,8 +485,9 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .rs .fl{position:absolute;inset:0;background:var(--ink);transform:scaleX(var(--p));transform-origin:0 50%}
 /* A tapped stop springs the knob across; under a finger it is glued to the finger. */
 .rs:not(.drag) :is(.nw,.fl){transition:transform var(--spring-t) var(--spring)}
-.rs .dt{position:absolute;top:17px;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--fill2)}
-.rs .nw{position:absolute;inset:0;transform:translate3d(calc(var(--p) * 100%),0,0);pointer-events:none}
+.rs .dt{position:absolute;top:16px;width:2px;height:8px;margin-left:-1px;border-radius:1px;z-index:1;pointer-events:none;background:var(--mu);opacity:.55;transition:background-color .15s,opacity .15s}
+.rs .dt.passed{background:var(--inv);opacity:.72}
+.rs .nw{position:absolute;inset:0;z-index:2;transform:translate3d(calc(var(--p) * 100%),0,0);pointer-events:none}
 .rs .kb{position:absolute;left:-13px;top:11px;width:26px;height:18px;border-radius:9px;background:var(--kb);box-shadow:var(--kbsh);transition:transform var(--bounce-t) var(--bounce),background-color .22s,box-shadow .22s}
 .rs.drag .kb{transform:scale(1.5,1.35);transition:transform .16s var(--ease),background-color .12s,box-shadow .12s;background:rgb(255 255 255/.1);-webkit-backdrop-filter:blur(.6px) brightness(1.15);backdrop-filter:var(--rf,) blur(.6px) brightness(1.15);
   box-shadow:inset 0 1px 1px rgb(255 255 255/.95),inset 0 -1px 1px rgb(255 255 255/.4),inset 0 0 8px rgb(255 255 255/.45),0 0 0 .5px rgb(0 0 0/.18),0 3px 10px rgb(0 0 0/.22)}
@@ -505,7 +511,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 /* This layer is opaque still air, so its glass has nothing behind it to bend or blur: it keeps tint, rim and grain but samples no backdrop,
    and the whole layer slides as one pre-rasterised plane instead of re-running a refraction pass per control per frame. */
 #nightSheet .lg{-webkit-backdrop-filter:none;backdrop-filter:none}
-.nt-body{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;gap:12px;padding:calc(var(--sa-t) + 10px) 18px calc(var(--sa-b) + 22px)}
+.nt-body{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;gap:12px;padding:calc(var(--sa-t) + 10px) calc(var(--sa-r) + 18px) calc(var(--sa-b) + 22px) calc(var(--sa-l) + 18px)}
 .nt-h{flex:none;height:44px;display:flex;align-items:center;justify-content:space-between}
 .nt-h h3{font-size:20px;font-weight:600;padding-left:4px}
 .nt-x{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:21px}
@@ -535,7 +541,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .ntm-c{position:relative;display:grid;grid-template-columns:repeat(4,1fr);height:60px;padding:4px;border-radius:30px;--ti:0}
 .ntm-c .ln{position:absolute;top:4px;bottom:4px;left:4px;z-index:2;width:calc((100% - 8px) / 4);border-radius:26px;background:var(--lit);opacity:0;translate:calc(var(--ti) * 100%) 0;transition:translate var(--spring-t) var(--spring),opacity .15s}
 .ntm-c.lit .ln{opacity:1}
-.ntm-c button{position:relative;z-index:3;display:flex;align-items:baseline;justify-content:center;gap:2px;padding-top:16px;font-size:20px;transition:color .2s,transform var(--tap) var(--ease)}
+.ntm-c button{position:relative;z-index:3;display:grid;place-items:center;font-size:20px;line-height:1;transition:color .2s,transform var(--tap) var(--ease)}
+.ntm-c button > span{display:inline-flex;align-items:baseline;gap:2px;line-height:1}
 .ntm-c button small{font-size:12px;color:var(--i2)}
 .ntm-c button[aria-pressed="true"]{color:var(--lit-ink)}
 .ntm-c button[aria-pressed="true"] small{color:inherit;opacity:.7}
@@ -554,7 +561,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 #quitOnly.armed #quitFuse{opacity:.6}
 /* Slide to confirm (GlassSlideToConfirm): pass 90% or flick past 70% to run; let go early and it settles back critically damped. Held, the
    knob swells into a clear lens and bends the fill edge inside it. */
-.sld{flex:none;position:relative;height:74px;border-radius:37px;touch-action:none;cursor:grab}
+.sld{flex:none;position:relative;height:74px;margin-top:16px;border-radius:37px;touch-action:none;cursor:grab}
 .sld-well{position:absolute;inset:5px;z-index:1;border-radius:32px;overflow:hidden}
 .sld-fill{position:absolute;inset:0;border-radius:32px;background:var(--lit);opacity:.92;transform:translate3d(-100%,0,0);will-change:transform}
 /* A held knob drags a tail of light behind it; it rides the fill's edge, so it costs nothing to follow. */
@@ -576,7 +583,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 #pair{position:fixed;inset:0;z-index:30;overflow:hidden;background:var(--cv);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .18s var(--ease),visibility 0s .18s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
 .pair-in{position:absolute;inset:0;max-width:428px;margin:0 auto;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  padding:calc(var(--sa-t) + 24px) 24px calc(var(--sa-b) + 32px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
+  padding:calc(var(--sa-t) + 24px) calc(var(--sa-r) + 24px) calc(max(var(--sa-b),var(--ime-bottom,0px)) + 32px) calc(var(--sa-l) + 24px);scroll-padding-bottom:calc(max(var(--sa-b),var(--ime-bottom,0px)) + 32px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
 .pair-in > :not(.sofa){flex:none}
 /* Four drawings in one frame, each its own layer, so the seat can give and the window can light without redrawing anything. */
 .sofa{flex:1 1 0;min-height:0;position:relative;margin-bottom:12px;--porcelain:#FFFFFF;--porcelain-2:#DEDEE1;--pane:.1;--pane-2:.04;--lip:rgb(255 255 255/.95);--lip-2:rgb(17 17 19/.1);--crease:rgb(0 0 0/.1);--cast:rgb(20 20 24/.2)}
@@ -643,13 +650,13 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   .rd-title,.sr-title{transform-origin:0 50%;animation-name:titleFold}
   .rd-count,.sr-sub{animation-name:factsFold}
 }}
-@keyframes headFold{to{transform:translate3d(0,-16px,0)}}
+@keyframes headFold{to{transform:translate3d(0,-10px,0)}}
 @keyframes gripFold{50%,to{opacity:0}}
 @keyframes titleFold{to{transform:translate3d(0,var(--fold-y,0),0) scale(.86)}}
 @keyframes factsFold{70%,to{opacity:0}}
 .rd-bar{display:flex;align-items:center;gap:2px;height:46px}
-.rd-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
-.rd-count{font-size:15px;font-weight:500;color:var(--mu)}
+.rd-title{flex:1;min-width:0;overflow:hidden;display:flex;align-items:baseline;gap:8px;font-size:19px;font-weight:600;color:var(--ink);white-space:nowrap}
+.rd-count{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:500;color:var(--mu)}
 /* Three sizes, three letters, one thumb under the chosen one. Each stop is a 44px target; the capsule around them is drawn slimmer. */
 .rd-size{flex:none;position:relative;display:flex;height:44px;margin-right:2px}
 .rd-size::before{content:"";position:absolute;inset:3px 0;border-radius:19px;background:var(--fillc)}
@@ -685,6 +692,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .c-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--fs)*.8);font-weight:600;color:var(--i2)}
 .c-tag{flex:none;display:inline-flex;align-items:center;height:calc(var(--fs)*1.08);padding:0 .55em;border-radius:99px;background:var(--fillc);color:var(--i2);font-size:max(11px,calc(var(--fs)*.6));font-weight:600;line-height:1}
 .c-tag.author{background:var(--ink);color:var(--inv)}
+:root[data-theme="dark"] .c-tag.author{background:rgb(242 242 244/.18);color:var(--ink);box-shadow:inset 0 0 0 .5px rgb(242 242 244/.14)}
 /* Interaction marks (作者赞过, 作者回复过…) describe what happened to the comment, not who wrote it, so they whisper beside the time. */
 .c-tag.status{height:auto;padding:.22em .6em;background:var(--fillc);color:var(--mu);font-size:inherit;font-weight:500}
 .c-likes{flex:none;margin-left:auto;padding-left:8px;display:inline-flex;align-items:center;gap:4px;font-size:calc(var(--fs)*.72);font-weight:500;line-height:1;color:var(--mu)}
@@ -708,7 +716,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .c-img-btn img{display:block;width:100%;height:100%;object-fit:cover}
 .c-media.one .c-img-btn{max-width:min(220px,78%);max-height:240px;min-width:112px;min-height:64px}
 .c-media.grid .c-img-btn{aspect-ratio:1;border-radius:10px}
-.c-img-btn.failed{display:grid;place-items:center;cursor:default}
+.c-img-btn.failed{display:grid;place-items:center;cursor:pointer}
 .c-media.one .c-img-btn.failed{display:inline-grid;min-width:0;min-height:0;height:40px;padding:0 14px}
 .c-img-fail{padding:0 6px;font-size:max(12px,calc(var(--fs)*.64));line-height:1.3;color:var(--mu);text-align:center}
 .c-meta{margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:max(12px,calc(var(--fs)*.68));line-height:1.3;color:var(--mu)}
@@ -786,7 +794,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
    (transform and corner radius, never layout); script sizes it to fill the stage. Cropped to a thumbnail it is a rounded frame scaled down
    further along the cropped axis, with the photo inside scaled back: an animated clip-path would draw the photo anew on every frame. Leaving keeps the layer live: a finger landing on the returning
    picture takes it back. A photo not decoded yet stays invisible, so the previous one never lingers behind the spinner. ── */
-#photoLightbox{--lb-bg:#0C0C0E;--lb-ink:#F2F2F4;--lb-ink-2:rgba(242,242,244,.68);--lb-chip:rgba(255,255,255,.12);--sa-l:env(safe-area-inset-left,0px);--sa-r:env(safe-area-inset-right,0px);
+#photoLightbox{--lb-bg:#0C0C0E;--lb-ink:#F2F2F4;--lb-ink-2:rgba(242,242,244,.68);--lb-chip:rgba(255,255,255,.12);
   position:fixed;inset:0;z-index:25;visibility:hidden;pointer-events:none;color:var(--lb-ink);touch-action:none;-webkit-user-select:none;user-select:none}
 #photoLightbox.open,#photoLightbox.leaving{visibility:visible;pointer-events:auto}
 .lb-scrim{position:absolute;inset:0;background:var(--lb-bg)}
@@ -800,7 +808,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 .lb-stage.loading .lb-pic:not(.peer){visibility:hidden}
 .lb-spin{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;color:var(--lb-ink-2);opacity:0;transition:opacity .15s .12s}
 .lb-stage.loading .lb-spin{opacity:1}
-.lb-fail{font-size:15px;color:var(--lb-ink-2)}
+.lb-fail{display:flex;flex-direction:column;align-items:center;gap:12px;font-size:15px;color:var(--lb-ink-2);pointer-events:auto}
+.lb-retry{height:40px;padding:0 18px;border-radius:20px;background:var(--lb-chip);color:var(--lb-ink);font-size:14px;font-weight:500}
 .lb-chrome{position:absolute;inset:0;pointer-events:none}
 .lb-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--lb-chip);color:var(--lb-ink);font-size:20px;pointer-events:auto}
 .lb-btn:disabled{opacity:.3;cursor:default}
@@ -950,7 +959,6 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       <button class="mi" data-cmd="reconnect"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>刷新连接</button>
       <button class="mi" data-cmd="pair"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>重新配对</button>
       <button class="mi" data-cmd="help-sheet"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>手势说明</button>
-      <button class="mi" data-cmd="night-sheet"><svg class="i" aria-hidden="true"><use href="#i-power"/></svg>收工</button>
       <hr>
       <button id="volKeysSwitch" class="mi mi-sw" role="switch" aria-checked="true" data-cmd="toggle-vol-keys" hidden><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg><span>实体音量键控 Mac</span><i class="switch"></i></button>
       <div class="ga">
@@ -994,10 +1002,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       <div class="ntm-r"><div id="nightValue" role="timer" aria-live="off"></div><i id="nightRun" aria-hidden="true"></i><div id="nightSub" aria-live="polite"></div></div>
       <div class="ntm-c lg" id="timerChips" role="group" aria-label="定时时长">
         <i class="ln" id="timerBase"></i>
-        <button data-cmd="sleep-chip" data-min="15" aria-pressed="false">15<small>分</small></button>
-        <button data-cmd="sleep-chip" data-min="30" aria-pressed="false">30<small>分</small></button>
-        <button data-cmd="sleep-chip" data-min="45" aria-pressed="false">45<small>分</small></button>
-        <button data-cmd="sleep-chip" data-min="60" aria-pressed="false">60<small>分</small></button>
+        <button data-cmd="sleep-chip" data-min="15" aria-pressed="false"><span>15<small>分</small></span></button>
+        <button data-cmd="sleep-chip" data-min="30" aria-pressed="false"><span>30<small>分</small></span></button>
+        <button data-cmd="sleep-chip" data-min="45" aria-pressed="false"><span>45<small>分</small></span></button>
+        <button data-cmd="sleep-chip" data-min="60" aria-pressed="false"><span>60<small>分</small></span></button>
       </div>
     </div>
     <button id="quitSwitch" class="rowsw lg" role="switch" aria-checked="true" data-cmd="toggle-quit"><span>息屏时退出抖音</span><i class="switch"></i></button>
@@ -1081,7 +1089,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 <section id="photoLightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="查看图片">
   <div id="lbScrim" class="lb-scrim"></div>
   <div id="lbStage" class="lb-stage">
-    <div id="lbImg" class="lb-pic"><img alt="" referrerpolicy="no-referrer" draggable="false"></div><div id="lbPeer" class="lb-pic peer" hidden><img alt="" referrerpolicy="no-referrer" draggable="false"></div><i class="spin lb-spin" aria-hidden="true"></i><p id="lbFail" class="lb-fail" hidden>图片加载失败</p>
+    <div id="lbImg" class="lb-pic"><img alt="" referrerpolicy="no-referrer" draggable="false"></div><div id="lbPeer" class="lb-pic peer" hidden><img alt="" referrerpolicy="no-referrer" draggable="false"></div><i class="spin lb-spin" aria-hidden="true"></i><div id="lbFail" class="lb-fail" hidden><span>图片加载失败</span><button type="button" class="lb-retry" data-cmd="photo-retry">点击重试</button></div>
   </div>
   <div id="lbChrome" class="lb-chrome">
     <button id="lbClose" class="lb-btn lb-close" type="button" data-cmd="photo-close" aria-label="关闭图片"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -1204,6 +1212,25 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
   const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : '');
   const list = (v) => (Array.isArray(v) ? v : []);
+  // iOS Safari < 18.4 lacks requestIdleCallback; fall back cleanly to a short timer.
+  const scheduleIdle = (fn, timeout = 300) => (
+    typeof window.requestIdleCallback === 'function'
+      ? window.requestIdleCallback(fn, { timeout })
+      : setTimeout(() => fn({ didTimeout: true, timeRemaining: () => 0 }), Math.min(timeout, 50))
+  );
+  function createBoundedSet(limit) {
+    const map = new Map();
+    return {
+      has: (v) => map.has(v),
+      add(v) {
+        if (map.has(v)) map.delete(v);
+        map.set(v, true);
+        if (map.size > limit) map.delete(map.keys().next().value);
+      },
+      delete: (v) => map.delete(v),
+      clear: () => map.clear(),
+    };
+  }
   const prefs = (() => {
     const defaults = { quitDouyin: true, volumeKeys: true };
     try { return Object.assign(defaults, JSON.parse(storage.get(KEY.prefs) || '{}')); } catch { return defaults; }
@@ -1324,10 +1351,11 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   // Edge refraction from bilalgursen/liquid-glass (MIT) refractionMap.ts: offset = -dir · strength · ratio⁸, baked into an
   // feDisplacementMap image. The field is smooth, so it is baked on a coarse grid (16 texels across the short side) and stretched;
   // one map serves every control of the same shape. Strength is a share of a 390-unit basis (one phone width).
-  const RF_BASIS = 390, RF_TEXELS = 16;
+  const RF_BASIS = 390, RF_TEXELS = 16, RF_MAX_FILTERS = 24;
   const RF_STRENGTH = { dock: 0.045, cap: 0.04, lens: 0.07, rail: 0.035, num: 0.05, prompt: 0.035, menu: 0.028, row: 0.032, knob: 0.06 };
   const RF_OK = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#rf) blur(1px)');
   const rfFilters = new Map();
+  let rfSeq = 0;
   function createRefractionMap(width, height, radius, strength) {
     const texel = Math.min(1, RF_TEXELS / Math.min(width, height));
     const w = Math.max(2, Math.round(width * texel)), h = Math.max(2, Math.round(height * texel));
@@ -1357,7 +1385,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   // A control nobody can see yet stays out of the boot frame: it is baked once the page goes idle after first paint, or when its layer opens
   // first, so neither the first paint nor the first open of a sheet waits on a map.
   let idleBake = 0;
-  const bakeWhenIdle = () => { idleBake ||= requestIdleCallback(() => { idleBake = 0; refractPending(document, true); }, { timeout: 3000 }); };
+  const bakeWhenIdle = () => { idleBake ||= scheduleIdle(() => { idleBake = 0; refractPending(document, true); }, 3000); };
   const isUnseen = (el) => Boolean(el.closest('.sheet:not(.open)')) || (!el._rf && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
   function measureRefraction(el, bakeHidden) {
     el._rfPending = !bakeHidden && isUnseen(el);
@@ -1365,19 +1393,30 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (el._rfPending || !width || !height) return null;
     return { width, height, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, strength: RF_STRENGTH[el.dataset.rf] || RF_STRENGTH.cap };
   }
+  function pruneRefractionFilters() {
+    if (rfFilters.size <= RF_MAX_FILTERS) return;
+    const active = new Set([...document.querySelectorAll('[data-rf]')].map((el) => el._rf).filter(Boolean));
+    for (const [key, entry] of rfFilters) {
+      if (rfFilters.size <= RF_MAX_FILTERS) break;
+      if (active.has(entry.id)) continue;
+      entry.node.remove();
+      rfFilters.delete(key);
+    }
+  }
   function refractionFilter({ width, height, radius, strength }) {
     const key = `${width}x${height}r${radius}s${strength}`;
-    let id = rfFilters.get(key);
-    if (id) return id;
+    const existing = rfFilters.get(key);
+    if (existing) { rfFilters.delete(key); rfFilters.set(key, existing); return existing.id; }
     const map = createRefractionMap(width, height, radius, strength);
     if (!map) return '';
-    id = 'rf' + rfFilters.size;
-    rfFilters.set(key, id);
+    const id = 'rf' + (rfSeq++);
     const box = { x: 0, y: 0, width, height };
-    els.rfDefs.appendChild(svgNode('filter', { id, ...box, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, [
+    const node = els.rfDefs.appendChild(svgNode('filter', { id, ...box, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, [
       svgNode('feImage', { href: map.href, ...box, preserveAspectRatio: 'none', result: 'map' }),
       svgNode('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: map.scale, xChannelSelector: 'R', yChannelSelector: 'G' }),
     ]));
+    rfFilters.set(key, { id, node });
+    pruneRefractionFilters();
     return id;
   }
   // Every control is measured before the first filter is written: interleaved, each one would restyle the page for the next to read.
@@ -1397,11 +1436,13 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
   const glassName = (g) => (g < 38 ? '清透' : g < 66 ? '标准' : '磨砂');
   const glassFraction = (g) => (g - GLASS.min) / (GLASS.max - GLASS.min);
+  const glassDetents = [];
   function buildGlassControl() {
     for (const [name, value] of GLASS.presets) {
       const left = (glassFraction(value) * 100).toFixed(2) + '%', detent = createEl('i', 'dt'), button = createEl('button', '', name);
       detent.style.left = button.style.left = left;
       els.glassRange.insertBefore(detent, els.glassNow);
+      glassDetents.push({ detent, value });
       button.type = 'button';
       Object.assign(button.dataset, { cmd: 'glass-preset', v: String(value) });
       els.glassPresets.appendChild(button);
@@ -1411,6 +1452,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.glassRange.style.setProperty('--p', glassFraction(glassLevel).toFixed(4));
     els.glassRange.setAttribute('aria-valuenow', String(glassLevel));
     els.glassRange.setAttribute('aria-valuetext', `${glassName(glassLevel)} ${glassLevel}%`);
+    for (const { detent, value } of glassDetents) detent.classList.toggle('passed', value <= glassLevel);
     for (const b of els.glassPresets.children) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === glassLevel));
   }
   // The only way the level changes. Landing on a named stop is a hitstop: one small swell of the knob, no positional overshoot.
@@ -1453,14 +1495,21 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
   /* ── network ── */
   class ApiError extends Error { constructor(kind, data) { super(kind); this.kind = kind; this.data = data; } }
-  let connectionGen = 0, pairAttempt = null, statusController = null, pendingVolume = null;
+  let connectionGen = 0, pairAttempt = null, statusController = null, remoteProbeController = null, pendingVolume = null, pendingMute = null;
   const requests = new Set();
+  function abortRemoteProbe() {
+    if (!remoteProbeController) return;
+    requests.delete(remoteProbeController);
+    remoteProbeController.abort();
+    remoteProbeController = null;
+  }
   function invalidateConnection() {
     connectionGen++;
     stopPolling();
+    abortRemoteProbe();
     resetStatusStream();
     if (pairAttempt) clearTimeout(pairAttempt.discoveryTimeout);
-    pairAttempt = pendingVolume = null;
+    pairAttempt = pendingVolume = pendingMute = null;
     state.audioFresh = false;
     volumeKeyStream.take();
     for (const controller of requests) controller.abort();
@@ -1521,13 +1570,19 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (macLost() && !openSheetEl()) return hitstop(els.prompt);
     toast(err?.kind === 'http' ? (cleanText(err.data?.error) || 'Mac 端未能执行') : OFFLINE_MESSAGE, 'warn');
   }
-  // Every audio-bearing request takes a sequence number, so a read that started before a volume write was acknowledged never restores
-  // the pre-write value; `volumeRevision` ties an action to the drag or key step still pending.
+  // Every audio-bearing request takes a sequence number, so a read that started before a volume or mute write was acknowledged never restores
+  // the pre-write value; `volume` / `mute` revisions tie an action to the drag, key step or mute tap still pending.
   let audioSequence = 0, lastAudioSequence = 0;
-  function act(action, extra, volumeRevision) {
+  function act(action, extra, audioLock) {
     const sequence = ++audioSequence;
+    const volumeRevision = typeof audioLock === 'number' ? audioLock : audioLock?.volume;
+    const muteRevision = typeof audioLock === 'object' ? audioLock?.mute : undefined;
     return api('/api/action', { action, ...extra }, undefined, action === 'quit_douyin' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS).then(
-      (data) => { mergeStatus(data, sequence, confirmVolume(volumeRevision) ? lastAudioSequence : sequence); return data; },
+      (data) => {
+        const confirmed = confirmVolume(volumeRevision) | confirmMute(muteRevision);
+        mergeStatus(data, sequence, confirmed ? lastAudioSequence : sequence);
+        return data;
+      },
       (err) => {
         if (err.kind === 'cancelled') return undefined;
         reportFailure(err);
@@ -1537,16 +1592,22 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     );
   }
   function confirmVolume(revision) {
-    if (revision !== pendingVolume) return false;
+    if (revision === undefined || revision !== pendingVolume) return false;
     pendingVolume = null;
+    lastAudioSequence = ++audioSequence;
+    return true;
+  }
+  function confirmMute(revision) {
+    if (revision === undefined || revision !== pendingMute) return false;
+    pendingMute = null;
     lastAudioSequence = ++audioSequence;
     return true;
   }
   function sleepCommand(body) {
     const sequence = ++audioSequence;
     return api('/api/sleep', body, undefined, body.mode === 'now' ? POWER_TIMEOUT_MS : REQUEST_TIMEOUT_MS).then(
-      (data) => { mergeStatus(data, sequence); refreshStatus(); return data; },
-      (err) => { reportFailure(err); if (err.kind !== 'cancelled') refreshStatus(); return null; },
+      (data) => { mergeStatus(data, sequence); return data; },
+      (err) => { reportFailure(err); if (err.kind !== 'cancelled') refreshStatus(true); return null; },
     );
   }
   // Coalesces a high-rate value stream into at most one in-flight request per interval.
@@ -1582,7 +1643,13 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   const scrollStream = createStream(SCROLL_STREAM_MS, (deltaY) => (Math.round(deltaY) ? act('scroll', { deltaY: Math.round(deltaY), area: 'comment' }) : null), sum);
 
   /* ── status ── */
-  let rediscoveryTimer = 0;
+  let rediscoveryTimer = 0, lastLinkConnected = null;
+  function syncNativeLinkConnected(force = false) {
+    const connected = state.link === 'ok';
+    if (!force && connected === lastLinkConnected) return;
+    lastLinkConnected = connected;
+    callBridge('setLinkConnected', connected);
+  }
   function syncRediscovery() {
     const active = nativeBridge() && state.link === 'off' && (!pairAttempt || pairAttempt.automatic) && document.visibilityState === 'visible';
     if (active && !rediscoveryTimer) { rediscoverMac(); rediscoveryTimer = setInterval(rediscoverMac, 8000); }
@@ -1590,14 +1657,19 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   function setLink(link) {
     if (state.link === link) return;
+    const prev = state.link;
     state.link = link;
     if (link !== 'ok') { state.audioFresh = false; dropQueuedVolumeKeys(false); }
+    else if (prev !== 'ok') { failedImages.clear(); idlePowerOff = false; }
+    syncNativeLinkConnected();
     syncRediscovery();
+    syncKeepScreenOn();
     renderStatus();
   }
   // The Mac stamps every status with a revision that moves on each visible change: it orders snapshots whatever order the network
   // delivers them in, and is what a held request waits on. Statuses without one come from a Mac that predates holding.
   let statusRev = null, holdUnsupported = false, lastStatusSequence = 0;
+  let confirmedSleep = { remaining: 0, total: 0, statusAt: 0 };
   function resetStatusStream() { statusRev = null; holdUnsupported = false; pollFailures = 0; }
   function mergeStatus(data, sequence, audioResponseSequence = sequence) {
     if (!data || typeof data !== 'object') return;
@@ -1607,19 +1679,29 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     // Equal revisions describe the same state, so request order still decides between them.
     const newerRevision = rev !== null && (statusRev === null || rev > statusRev);
     if (rev !== null) statusRev = rev;
-    if (pendingVolume === null && (newerRevision || audioResponseSequence >= lastAudioSequence)) {
+    const freshAudio = newerRevision || audioResponseSequence >= lastAudioSequence;
+    if (freshAudio && (pendingVolume === null || pendingMute === null)) {
       lastAudioSequence = Math.max(lastAudioSequence, audioResponseSequence);
-      if (typeof src.volume === 'number') state.volume = Math.round(src.volume);
-      else if (src.volume === null) state.volume = null;
-      if (typeof src.muted === 'boolean') state.muted = src.muted;
-      if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
-      if ('volume' in src) state.audioFresh = true;
+      if (pendingVolume === null) {
+        if (typeof src.volume === 'number') state.volume = Math.round(src.volume);
+        else if (src.volume === null) state.volume = null;
+        if (typeof src.volumeAdjustable === 'boolean') state.volumeAdjustable = src.volumeAdjustable;
+        if ('volume' in src) state.audioFresh = true;
+      }
+      if (pendingMute === null && typeof src.muted === 'boolean') state.muted = src.muted;
     }
     // A slower heartbeat must not restore the page or opening flag from before an action's receipt.
     if (newerRevision || sequence >= lastStatusSequence) {
       lastStatusSequence = Math.max(lastStatusSequence, sequence);
       state.status = Object.assign(state.status || {}, src);
-      if (typeof src.sleepTimerRemainingSec === 'number') state.statusAt = Date.now();
+      if (typeof src.sleepTimerRemainingSec === 'number') {
+        state.statusAt = Date.now();
+        confirmedSleep = {
+          remaining: src.sleepTimerRemainingSec,
+          total: typeof src.sleepTimerTotalSec === 'number' ? src.sleepTimerTotalSec : (state.status.sleepTimerTotalSec ?? 0),
+          statusAt: state.statusAt,
+        };
+      }
     }
     renderStatus();
   }
@@ -1744,12 +1826,15 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     setText(els.conn, online ? macName : link === 'auth' ? '未配对' : link === 'off' ? (nativeBridge() ? '正在寻找 Mac' : '未连接') : '连接中');
     setAttr(els.connCap, 'aria-label', online ? `已连接 ${macName} · 打开收工与定时息屏` : link === 'auth' ? '未配对 · 点按配对' : '未连接 · 点按刷新连接');
     setClass(els.axBanner, 'on', online && s.accessibility === false);
+    setClass(document.body, 'ax-off', online && s.accessibility === false);
     setClass(els.muteBtn, 'on', state.muted);
     setAttr(els.muteBtn, 'aria-pressed', String(state.muted));
     setAttr(els.muteBtn, 'aria-label', state.muted ? '已静音，点按取消' : '静音');
     const prompt = promptKind(s, online);
     renderPrompt(prompt);
-    setClass(els.dock, 'lost', macLost());
+    const lost = macLost();
+    setClass(els.dock, 'lost', lost);
+    setClass(document.body, 'mac-lost', lost);
     if (online) wasOnline = true;
     renderSeriesBar(online && !prompt && s.hasSeries === true);
     if (!gesture.volume) renderRailIdle();
@@ -1764,6 +1849,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     setHidden(els.capTimer, !remaining);
     if (remaining) setText(els.sleepTime, formatDuration(remaining));
     if (els.nightSheet.classList.contains('open')) renderNight();
+    syncSleepTicker();
   }
 
   /* ── tonight: every swipe sent tonight, kept on this phone ── */
@@ -1912,10 +1998,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   // Once the remote has settled, what is on standby is painted ahead of its first use: one piece at a time, and never under a finger,
   // because each one holds up the screen while its shaders compile. The timeout is for WebView, which offers no idle time on a still page.
   const STANDBY_GAP_MS = 120, STANDBY_WAIT_MS = 300, standby = [...document.querySelectorAll('.standby')];
-  const admitStandby = () => setTimeout(() => requestIdleCallback(() => {
+  const admitStandby = () => setTimeout(() => scheduleIdle(() => {
     if (gesture.id === null) standby.shift()?.classList.remove('standby');
     if (standby.length) admitStandby();
-  }, { timeout: STANDBY_WAIT_MS }), STANDBY_GAP_MS);
+  }, STANDBY_WAIT_MS), STANDBY_GAP_MS);
   // The remote settles in from the markup's .arrive on launch, and once more when the pairing overlay lifts off a live Mac.
   els.dock.addEventListener('animationend', (e) => {
     if (e.target !== els.dock) return;
@@ -2006,6 +2092,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   els.dock.addEventListener('click', (e) => { const button = e.target.closest('[data-act]'); if (button) popIcon(button, button.dataset.act === 'favorite'); });
   function setMode(mode) {
     state.mode = mode;
+    if (mode !== 'comment') { stopMomentum(); scrollStream.take(); }
     document.body.classList.toggle('mode-comment', mode === 'comment');
     els.cmtBtn.classList.toggle('on', mode === 'comment' || reader.open);
   }
@@ -2017,12 +2104,20 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   function toggleMute() {
     const previous = state.muted;
+    const muteRev = pendingMute = ++audioSequence;
     state.muted = !previous;
     renderStatus();
     popIcon(els.muteBtn);
     haptic('tick');
-    act('mute_toggle').then((data) => {
-      if (data === null) { state.muted = previous; renderStatus(); } else if (data) setTimeout(refreshStatus, 300);
+    act('mute_toggle', undefined, { mute: muteRev }).then((data) => {
+      if (data === null) {
+        if (pendingMute === muteRev) {
+          pendingMute = null;
+          state.muted = previous;
+          renderStatus();
+        }
+        refreshStatus(true);
+      }
     });
   }
 
@@ -2189,7 +2284,11 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     act('speed_up');
   }
 
-  let hdmiNoticeShown = false, railCollapseTimer = 0;
+  let hdmiNoticeShown = false, railCollapseTimer = 0, volumeRefreshTimer = 0;
+  function setVolHudVisible(on) {
+    setClass(els.volHud, 'on', on);
+    setClass(document.body, 'vol-hud-on', on);
+  }
   function noticeHdmi() {
     if (hdmiNoticeShown) return;
     hdmiNoticeShown = true;
@@ -2197,7 +2296,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   function beginVolume() {
     clearTimeout(railCollapseTimer);
-    els.volHud.classList.remove('on');
+    clearTimeout(volumeRefreshTimer);
+    setVolHudVisible(false);
     const base = state.volume ?? 50, stepped = state.volumeAdjustable === false;
     gesture.volume = { base, level: base, anchorY: gesture.y0, travel: pad.height * VOLUME_TRAVEL_RATIO, stepped, steps: 0, stepAnchorY: gesture.y0, stretch: 0 };
     hdmiNoticeShown = false;
@@ -2295,7 +2395,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     renderStatus();
     clearTimeout(railCollapseTimer);
     railCollapseTimer = setTimeout(() => { if (!gesture.volume) els.rail.classList.remove('on', 'step'); }, RAIL_COLLAPSE_MS);
-    setTimeout(refreshStatus, 450);
+    clearTimeout(volumeRefreshTimer);
+    volumeRefreshTimer = setTimeout(() => { if (!gesture.volume) refreshStatus(true); }, 450);
   }
   function endScroll(cancelled) {
     gesture.scrolling = false;
@@ -2303,13 +2404,14 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (!cancelled && Math.abs(vy) > 0.3) startMomentum(-vy);
   }
 
-  function beginGesture(e) {
+  function beginGesture(e, fromHandoff = false) {
     stopMomentum();
     swipeFlight?.land();
     gesture.id = e.pointerId;
     try { els.zone.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    // Touches handed off from the dock or series capsule always lock as video-swipe candidates, never the right-edge volume rail.
     Object.assign(gesture, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: e.timeStamp, axis: null, moved: false, holding: false,
-      scrolling: false, volume: null, lastY: e.clientY, samples: [], edge: zonePoint(e.clientX, e.clientY).x > pad.width * EDGE_RATIO });
+      scrolling: false, volume: null, lastY: e.clientY, samples: [], edge: !fromHandoff && zonePoint(e.clientX, e.clientY).x > pad.width * EDGE_RATIO });
     pushSample(e.clientX, e.clientY, e.timeStamp);
     secondTap = false;
     if (pendingTap) {
@@ -2342,7 +2444,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     handoff = null;
     if (Math.abs(dx) >= Math.abs(dy) * HORIZONTAL_BIAS) return;
     releasePress(); // the button's pressed look ends with the handoff
-    beginGesture(start);
+    beginGesture(start, true);
     onPointerMove(e);
   }, true);
   for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { handoff = null; }, true);
@@ -2549,6 +2651,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     ));
   }
 
+  function syncSheetBodyClasses() {
+    setClass(document.body, 'more-open', els.moreSheet.classList.contains('open'));
+    setClass(document.body, 'night-open', els.nightSheet.classList.contains('open'));
+  }
   function openSheet(sheet) {
     if (wave) landWave(); // a sheet comes up in one palette
     for (const el of [sheet, ...sheet.querySelectorAll('.standby')]) el.classList.remove('standby'); // asked for before its turn
@@ -2561,13 +2667,14 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       sheet.classList.add('late');
       handoffTimer = setTimeout(clearHandoff, 400);
     }
-    const slide = slideOf(sheet), fresh = !sheet.classList.contains('open') && (slide ? !slide.glide.moving() : getComputedStyle(sheet).visibility === 'hidden');
+    const slide = slideOf(sheet), fresh = !sheet.classList.contains('open') && (slide ? !slide.glide.moving() : !sheet.classList.contains('leaving'));
     sheetOpenedAt = performance.now();
     if (fresh && slide) slide.glide.restAt(slide.span = slide.mover.offsetHeight * (slide.toward > 0 ? 1.1 : 1.05)); // the resting places in the stylesheet: clear of the edge, shadow included
     sheet.classList.remove('leaving');
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     sheet.inert = false;
+    syncSheetBodyClasses();
     slide?.glide.send(0, { delay });
     sinkHome(Boolean(slide), { delay });
     if (fresh) riseRows(sheet, delay);
@@ -2597,6 +2704,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       }
       if (!keep) sinkHome(false, { speed: slide && speed !== undefined ? -speed / slide.span : undefined });
     });
+    syncSheetBodyClasses();
     if (readerWasOpen) onReaderHidden();
     if (seriesWasOpen) onSeriesHidden();
   }
@@ -2688,32 +2796,31 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   let lbGesture = null, lbLastTap = null;
   // The picture fills the stage but stops at 3× its pixels, so a sticker never turns to mush; zoom is relative to that fit, and a
   // release below restZoom settles back to it.
-  const LB = { maxUpscale: 3, whole: { shownX: 1, shownY: 1, radius: 8 }, fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
+  const LB = { maxUpscale: 3, whole: { shownX: 1, shownY: 1 }, fadeMs: 200, maxZoom: 4, tapZoom: 2.5, dismissPx: 110, dismissSpeed: 0.55, pageSpeed: 0.4,
     pageGap: 24, pageShrink: 0.12, recede: 0.94, rubber: 0.33, restZoom: 1.12, topSpeed: 3, topZoomSpeed: 0.004 };
   // The stylesheet's --spring as an oscillator (its damping ratio and frequency), because a release has to hand it the finger's own
   // speed and a CSS curve always starts from rest. A thrown, zoomed picture glides on a softer one; the way home is tighter, so the
   // list is back under the finger sooner.
   const LB_SPRING = { damping: 0.78, omega: 18.2, ms: SPRING.ms }, LB_GLIDE = { damping: 0.86, omega: 10.5, ms: 720 }, LB_HOME = { damping: 0.9, omega: 24, ms: 300 };
   const LB_STILL = { x: 0, y: 0, scale: 0 };
-  const loadedImages = new Set(), failedImages = new Set();
+  const loadedImages = createBoundedSet(300), failedImages = createBoundedSet(120);
 
-  // A frame of the picture: where it sits (scale, x, y), which share of it shows along each axis around its middle (shownX, shownY), the
-  // corner radius in its own pixels, and opacity. LB.whole is the uncropped rest.
+  // A frame of the picture: where it sits (scale, x, y), which share of it shows along each axis around its middle (shownX, shownY),
+  // and opacity. Compositor-only (transform + opacity): borderRadius stays static so flights never trigger per-frame repaint.
   const lbPhoto = (pic) => pic.firstElementChild;
   const lbOuter = ({ scale, x, y, shownX, shownY }) => `translate3d(${x}px,${y}px,0) scale(${scale * shownX},${scale * shownY})`;
   const lbInner = ({ shownX, shownY }) => `scale(${1 / shownX},${1 / shownY})`;
-  const lbCorner = ({ radius, shownX, shownY }) => `${radius / shownX}px / ${radius / shownY}px`;
   const lbAnimations = () => [els.lbImg, els.lbPeer, els.lbScrim, els.lbChrome].flatMap((node) => node.getAnimations({ subtree: node.matches('.lb-pic') }));
   const lbOpacity = (node) => Number(getComputedStyle(node).opacity);
   // The frame on screen right now, running animations included.
   function lbLook(pic = els.lbImg) {
     const matrix = (style) => new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
     const style = getComputedStyle(pic), outer = matrix(style), inner = matrix(getComputedStyle(lbPhoto(pic))), shownX = 1 / inner.a, shownY = 1 / inner.d;
-    return { scale: outer.a * inner.a, x: outer.e, y: outer.f, shownX, shownY, radius: parseFloat(style.borderTopLeftRadius) * shownX, opacity: Number(style.opacity) };
+    return { scale: outer.a * inner.a, x: outer.e, y: outer.f, shownX, shownY, opacity: Number(style.opacity) };
   }
   function lbWrite(pic, frame) {
     pic._shown = { shownX: frame.shownX, shownY: frame.shownY };
-    Object.assign(pic.style, { transform: lbOuter(frame), borderRadius: lbCorner(frame), opacity: frame.opacity });
+    Object.assign(pic.style, { transform: lbOuter(frame), opacity: frame.opacity });
     lbPhoto(pic).style.transform = lbInner(frame);
   }
   // Under a finger only the place changes; the crop stays as it was caught.
@@ -2741,7 +2848,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   // so a landing never waits for script.
   const LB_STEP_MS = 8;
   function springFrames(spring, from, to, velocity) {
-    const count = Math.round(spring.ms / LB_STEP_MS), channels = ['scale', 'x', 'y', 'shownX', 'shownY', 'radius'];
+    const count = Math.round(spring.ms / LB_STEP_MS), channels = ['scale', 'x', 'y', 'shownX', 'shownY'];
     return Array.from({ length: count + 1 }, (_, i) => Object.fromEntries(channels.map((key) =>
       [key, i === count ? to[key] : springAt(spring, from[key], to[key], velocity[key] || 0, (i / count) * (spring.ms / 1000))])));
   }
@@ -2755,7 +2862,6 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
       const frames = springFrames(spring, from, frame, velocity), track = (el, property, look) => tracks.push(el.animate({ [property]: frames.map(look) }, { duration: spring.ms }));
       track(pic, 'transform', lbOuter);
       if (from.shownX !== frame.shownX || from.shownY !== frame.shownY) track(lbPhoto(pic), 'transform', lbInner);
-      if (from.radius !== frame.radius) track(pic, 'borderRadius', lbCorner);
     }
     if (from.opacity !== frame.opacity) tracks.push(pic.animate({ opacity: [from.opacity, frame.opacity] }, { duration: reduced ? 150 : LB.fadeMs, easing: 'ease-out' }));
     return Promise.all(tracks.map((track) => track.finished)).then(() => true, () => false);
@@ -2827,12 +2933,20 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     document.querySelectorAll('.c-img-btn.lifted').forEach((node) => { if (node !== keep) node.classList.remove('lifted'); });
     keep?.classList.add('lifted');
   }
-  // Where a thumbnail sits on screen: layout size and centre, because a thumbnail just pressed is still scaled by its press feedback.
-  function thumbBox(btn) {
+  // Where a thumbnail sits at rest (scale=1): when readerPanel is receded by `depth`, unscale around the panel's centre mathematically
+  // instead of mutating readerPanel.style.scale and forcing a synchronous reflow on the first frame of closing.
+  function thumbBox(btn, depth = 1) {
     if (!btn?.isConnected) return null;
     const box = btn.getBoundingClientRect(), list = els.cmtScroll.getBoundingClientRect(), top = headerEdge(COMMENT_VIEW);
-    return { cx: box.left + box.width / 2, cy: box.top + box.height / 2, height: box.height, visible: Math.min(box.bottom, list.bottom) - Math.max(box.top, top),
-      width: btn.offsetWidth, layoutHeight: btn.offsetHeight, radius: parseFloat(getComputedStyle(btn).borderTopLeftRadius) || 12 };
+    const scale = depth > 0 && depth !== 1 ? depth : 1;
+    let cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+    if (scale !== 1) {
+      const panel = readerPanel.getBoundingClientRect(), pcx = panel.left + panel.width / 2, pcy = panel.top + panel.height / 2;
+      cx = pcx + (cx - pcx) / scale;
+      cy = pcy + (cy - pcy) / scale;
+    }
+    return { cx, cy, height: box.height / scale, visible: (Math.min(box.bottom, list.bottom) - Math.max(box.top, top)) / scale,
+      width: btn.offsetWidth, layoutHeight: btn.offsetHeight };
   }
   // The stage picture (`picture` px, resting on `centre`) as a frame that exactly covers that thumbnail (object-fit: cover), or null
   // when the thumbnail is mostly off screen.
@@ -2840,12 +2954,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (!thumb || !picture.width || !picture.height || thumb.width < 8 || thumb.visible < thumb.height * 0.5) return null;
     const scale = Math.max(thumb.width / picture.width, thumb.layoutHeight / picture.height);
     const shownX = Math.min(1, thumb.width / scale / picture.width), shownY = Math.min(1, thumb.layoutHeight / scale / picture.height);
-    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, shownX, shownY, radius: thumb.radius / scale };
+    return { scale, opacity: 1, x: thumb.cx - centre.x, y: thumb.cy - centre.y, shownX, shownY };
   }
-  const lbThumbFrame = (btn) => coverFrame(thumbBox(btn), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
+  const lbThumbFrame = (btn, depth = 1) => coverFrame(thumbBox(btn, depth), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
 
   // Loads the current picture onto the stage; resolves true once it is decoded and fitted, false when it failed.
-  function renderPhoto() {
+  function renderPhoto(forceReload = false) {
     const { images, index } = lightbox, image = images[index], url = image.url, pic = els.lbImg, img = lbPhoto(pic), failed = failedImages.has(url);
     lightbox.url = url;
     lightbox.fit = null;
@@ -2858,8 +2972,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.lbFail.hidden = !failed;
     pic.hidden = failed;
     img.onload = img.onerror = null;
-    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
-    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); pic.style.width = pic.style.height = ''; }
+    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture,
+    // and clearing a failed image's src ensures a retry always triggers a fresh network request.
+    if (failed || forceReload || img.getAttribute('src') !== url || (img.complete && img.naturalWidth === 0)) {
+      img.removeAttribute('src');
+      pic.style.width = pic.style.height = '';
+    }
     if (failed) { els.lbStage.classList.remove('loading'); return Promise.resolve(false); }
     img.alt = image.alt;
     return new Promise((resolve) => {
@@ -2958,15 +3076,14 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   // has scrolled away it just fades. The thumbnail takes over at the last frame and the picture dissolves over it, so nothing jumps.
   function returnPhoto(velocity) {
     const token = ++lightbox.token, thumb = thumbButton(), depth = lbDepthNow();
-    lbHoldDepth(1); // the thumbnail is measured where it will be once the reader has come forward
-    const target = reduceMotion.matches ? null : lbThumbFrame(thumb);
+    const target = reduceMotion.matches ? null : lbThumbFrame(thumb, depth), look = lbLook();
     lightbox.phase = 'closing';
     els.photoLightbox.classList.replace('open', 'leaving');
     liftThumb(target ? thumb : null);
     lbFade(0, 0, { chromeDuration: 120 });
     lbMoveDepth(1, depth);
     lbDropPeer();
-    const look = lbLook(), landing = target || { ...look, scale: reduceMotion.matches ? look.scale : look.scale * 0.92, opacity: 0 };
+    const landing = target || { ...look, scale: reduceMotion.matches ? look.scale : look.scale * 0.92, opacity: 0 };
     lbFly(landing, { velocity, spring: LB_HOME, from: look }).then(async (landed) => {
       if (!landed || token !== lightbox.token) return;
       if (target) {
@@ -3000,6 +3117,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (!usable) return;
     pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
     img.onload = () => fitPhoto(pic);
+    img.onerror = () => {
+      failedImages.add(image.url);
+      img.removeAttribute('src');
+      pic.style.width = pic.style.height = '';
+      if (pic === els.lbPeer && lightbox.side === side) { pic.hidden = true; lightbox.side = 0; }
+    };
     if (img.getAttribute('src') !== image.url) { pic.style.width = pic.style.height = ''; img.src = image.url; }
     fitPhoto(pic);
     lbWrite(pic, pageFrame(view.x + side * lbPageSpan()));
@@ -3060,7 +3183,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     const spring = resting || scale !== thrown ? LB_SPRING : LB_GLIDE;
     const x = resting ? 0 : lbClampAxis(limits.x, view.x + velocity.x * carry), y = resting ? 0 : lbClampAxis(limits.y, view.y + velocity.y * carry), look = lbLook();
     lbDropPeer(velocity);
-    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.shownX === 1 && look.shownY === 1 && look.radius === LB.whole.radius) {
+    if (Math.abs(look.scale - scale) < 0.001 && Math.abs(look.x - x) < 0.5 && Math.abs(look.y - y) < 0.5 && look.opacity === 1 && look.shownX === 1 && look.shownY === 1) {
       lbCommit({ scale, x, y, ...LB.whole, opacity: 1 });
       return;
     }
@@ -3141,6 +3264,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
 
   els.photoLightbox.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button') || (!lightbox.open && lightbox.phase !== 'closing')) return;
+    try { els.photoLightbox.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     if (!lbTouches.size) {
       lbGrab();
       if (lightbox.phase === 'closing') reclaimPhoto(); else lightbox.phase = 'open';
@@ -3168,11 +3292,27 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     lbGesture = null;
     if (lbFrame) lbDraw(); // the last move lands before anything reads the frame it left behind
     lbPull = null;
-    if (e.type === 'pointercancel') { lbSettle(); lbRestoreBackdrop(); return; }
+    if (e.type === 'pointercancel' || e.type === 'lostpointercapture') { lbSettle(); lbRestoreBackdrop(); return; }
     if (g.kind === 'pinch') { lbSettle(lbVelocity(g.trail)); lbRestoreBackdrop(); } else lbFinish(g, e.clientX, e.clientY);
+  }
+  function lbAbortTouches() {
+    if (!lbTouches.size && !lbGesture) return;
+    lbTouches.clear();
+    lbGesture = null;
+    lbPull = null;
+    if (lbFrame) lbDraw();
+    if (lightbox.open) { lbSettle(); lbRestoreBackdrop(); }
   }
   els.photoLightbox.addEventListener('pointerup', lbEndTouch);
   els.photoLightbox.addEventListener('pointercancel', lbEndTouch);
+  els.photoLightbox.addEventListener('lostpointercapture', lbEndTouch);
+  function retryCurrentPhoto() {
+    const url = lightbox.images[lightbox.index]?.url;
+    if (!url) return;
+    failedImages.delete(url);
+    haptic('tick');
+    renderPhoto(true);
+  }
   document.addEventListener('keydown', (e) => {
     if (!lightbox.open) return;
     const handled = { Escape: () => closePhoto(false), ArrowLeft: () => stepPhoto(-1), ArrowRight: () => stepPhoto(1) }[e.key];
@@ -3216,12 +3356,13 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     for (const { key, version, build, paint } of rows) {
       live.add(key);
       let node = nodes.get(key);
-      if (!node || node.version !== version) {
+      const replaced = Boolean(node && node.version !== version);
+      if (!node || replaced) {
         const row = build();
         if (node) node.el.replaceWith(row); else if (animateNew) { row.classList.add('enter'); row.style.setProperty('--i', entered++); }
         nodes.set(key, node = { el: row, version });
       }
-      paint?.(node.el, animateNew);
+      paint?.(node.el, animateNew && !replaced);
       const slot = previous ? previous.nextSibling : container.firstChild;
       if (slot !== node.el) container.insertBefore(node.el, slot);
       previous = node.el;
@@ -3351,7 +3492,8 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   const COMMENT_PANEL = { field: 'comments', read: (raw) => readSnapshot(raw), fallback: 'Mac 端没能读取评论', timeout: 6000 };
   // What a comment says is fixed: a change there rebuilds its row. Likes, age and the expand label move on their own and are repainted
   // in place, so neither a refresh nor new replies ever rebuild a row the reader is looking at.
-  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'images', 'text', 'tags'], COMMENT_FACTS = ['meta', 'likes', 'expandLabel'];
+  const COMMENT_FIELDS = ['author', 'avatarUrl', 'segments', 'text', 'tags'], COMMENT_FACTS = ['meta', 'likes', 'expandLabel'];
+  const imagesSignature = (images) => images.map((img) => `${img.url}\u001f${img.alt}`).join('\u001e');
   const COMMENT_VIEW = {
     header: els.commentSheet.querySelector('.rd-head'), scroller: els.cmtScroll, footMargin: 520, skeleton: els.cmtSkeleton, problem: els.cmtState, list: els.cmtFeed,
     foot: els.cmtFoot, more: els.cmtMore, refresh: els.cmtRefresh, title: els.cmtStateTitle, text: els.cmtStateText, legacy: els.cmtLegacy,
@@ -3405,7 +3547,19 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   function updateComment(known, next) {
     const take = (fields) => fields.filter((key) => JSON.stringify(known[key]) !== JSON.stringify(next[key]) && (known[key] = next[key], true)).length > 0;
-    const rewritten = take(COMMENT_FIELDS), facts = take(COMMENT_FACTS), replies = mergeComments(known.replies, next.replies);
+    let rewritten = take(COMMENT_FIELDS);
+    if (imagesSignature(known.images) !== imagesSignature(next.images)) {
+      known.images = next.images;
+      rewritten = true;
+    } else {
+      // Absorb dimension updates silently so minor layout jitter never rebuilds the row or replays reply entrance animations.
+      known.images.forEach((img, i) => {
+        const updated = next.images[i];
+        if (updated.width > 0) img.width = updated.width;
+        if (updated.height > 0) img.height = updated.height;
+      });
+    }
+    const facts = take(COMMENT_FACTS), replies = mergeComments(known.replies, next.replies);
     if (rewritten) known.rev++;
     return rewritten || facts || replies.added > 0 || replies.changed;
   }
@@ -3476,10 +3630,43 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     btn.style.aspectRatio = `${boxWidth} / ${boxHeight}`; // a narrow reply column shrinks the width; the ratio keeps the height in step
   }
   function markPhotoFailed(btn) {
-    btn.disabled = true;
+    btn.disabled = false;
     btn.classList.add('failed');
+    btn.classList.remove('loaded');
+    btn.dataset.cmd = 'reader-photo-retry';
+    btn.setAttribute('aria-label', '图片加载失败，点击重试');
     btn.style.width = btn.style.aspectRatio = '';
-    btn.replaceChildren(createEl('span', 'c-img-fail', '图片加载失败'));
+    btn.replaceChildren(createEl('span', 'c-img-fail', '加载失败 · 点击重试'));
+  }
+  function loadThumbPhoto(btn, item, image, index, single) {
+    const count = item.images.length;
+    btn.disabled = false;
+    btn.classList.remove('failed', 'loaded');
+    Object.assign(btn.dataset, { cmd: 'reader-photo', id: item.id, index: String(index) });
+    btn.setAttribute('aria-label', single ? '查看大图' : `查看大图 ${index + 1} / ${count}`);
+    if (failedImages.has(image.url)) return markPhotoFailed(btn);
+    const sizeKnown = image.width > 0 && image.height > 0, img = newImage(image.alt);
+    if (single) sizeSinglePhoto(btn, image.width, image.height);
+    img.fetchPriority = 'high'; // the drawer holds only a handful of comments; lazy loading would just make the WebView wait
+    if (loadedImages.has(image.url)) btn.classList.add('loaded');
+    img.addEventListener('load', () => {
+      loadedImages.add(image.url);
+      if (single && !sizeKnown) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
+      btn.classList.add('loaded');
+    });
+    img.addEventListener('error', () => { failedImages.add(image.url); markPhotoFailed(btn); });
+    img.src = image.url;
+    // A rebuilt row finds the photo already decoded, so its true shape is set now instead of flashing the placeholder square.
+    if (single && !sizeKnown && img.complete && img.naturalWidth) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
+    btn.replaceChildren(img);
+  }
+  function retryThumbPhoto(btn) {
+    const item = findComment(btn.dataset.id), index = Number(btn.dataset.index);
+    const image = item?.images[index];
+    if (!image) return;
+    failedImages.delete(image.url);
+    haptic('tick');
+    loadThumbPhoto(btn, item, image, index, item.images.length === 1);
   }
   function buildMedia(item) {
     const count = item.images.length, single = count === 1;
@@ -3487,23 +3674,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     item.images.forEach((image, index) => {
       const btn = media.appendChild(createEl('button', 'c-img-btn'));
       btn.type = 'button';
-      Object.assign(btn.dataset, { cmd: 'reader-photo', id: item.id, index: String(index) });
-      btn.setAttribute('aria-label', single ? '查看大图' : `查看大图 ${index + 1} / ${count}`);
-      if (failedImages.has(image.url)) return markPhotoFailed(btn);
-      const sizeKnown = image.width > 0 && image.height > 0, img = newImage(image.alt);
-      if (single) sizeSinglePhoto(btn, image.width, image.height);
-      img.fetchPriority = 'high'; // the drawer holds only a handful of comments; lazy loading would just make the WebView wait
-      if (loadedImages.has(image.url)) btn.classList.add('loaded');
-      img.addEventListener('load', () => {
-        loadedImages.add(image.url);
-        if (single && !sizeKnown) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
-        btn.classList.add('loaded');
-      });
-      img.addEventListener('error', () => { failedImages.add(image.url); markPhotoFailed(btn); });
-      img.src = image.url;
-      // A rebuilt row finds the photo already decoded, so its true shape is set now instead of flashing the placeholder square.
-      if (single && !sizeKnown && img.complete && img.naturalWidth) sizeSinglePhoto(btn, img.naturalWidth, img.naturalHeight);
-      btn.appendChild(img);
+      loadThumbPhoto(btn, item, image, index, single);
     });
     return media;
   }
@@ -3625,6 +3796,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     }
   }
   function openReader() {
+    failedImages.clear();
     reader.open = true;
     reader.keepBigScreen = false;
     haptic('tick');
@@ -3661,6 +3833,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (needsOpen) act('comment').then((data) => { if (data === null) setMode('video'); });
   }
   function forgetComments() {
+    failedImages.clear();
     reader.nodes.forEach((node) => node.el.remove());
     reader.nodes.clear();
     reader.expanding.clear();
@@ -3810,11 +3983,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.serRing.hidden = true;
     els.serList.classList.remove('ring-moving');
   }
+  const formatSeriesTotal = (text) => text.replace(/(共|更新至第)\s*(\d+)\s*集/g, '$1 $2 集');
   function renderSeries(animateNew = false) {
     const hasItems = series.items.length > 0, wasPlaying = els.serList.querySelector('.ep.playing');
     renderDrawerView(SERIES_VIEW, series, !hasItems || seriesComplete());
     setText(els.serTitle, series.title || series.forTitle || '合集');
-    setText(els.serSub, series.totalText || (hasItems ? `已载入 ${series.items.length} 集` : ''));
+    setText(els.serSub, series.totalText ? formatSeriesTotal(series.totalText) : (hasItems ? `已载入 ${series.items.length} 集` : ''));
     reconcileRows(els.serList, series.nodes, series.items.map((ep) => ({
       key: episodeKey(ep), version: `${ep.index}|${ep.title}|${ep.duration}|${ep.coverUrl}`, build: () => buildEpisode(ep) })), animateNew);
     const rowOf = (ep) => series.nodes.get(episodeKey(ep)).el, playing = series.items.find((ep) => ep.playing), nowPlaying = playing && rowOf(playing);
@@ -4002,21 +4176,35 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     renderNight();
     openSheet(els.nightSheet);
   }
+  let sleepOpSeq = 0;
+  function restoreConfirmedSleep() {
+    state.status = Object.assign(state.status || {}, {
+      sleepTimerRemainingSec: confirmedSleep.remaining,
+      sleepTimerTotalSec: confirmedSleep.total,
+    });
+    state.statusAt = confirmedSleep.statusAt;
+    renderSleep();
+  }
   function setLocalSleep(seconds) {
     state.status = Object.assign(state.status || {}, { sleepTimerRemainingSec: seconds, sleepTimerTotalSec: seconds });
     state.statusAt = Date.now();
     renderSleep();
   }
   function startSleep(minutes) {
-    const value = clamp(Math.round(minutes), 1, 180);
+    const value = clamp(Math.round(minutes), 1, 180), op = ++sleepOpSeq;
     setLocalSleep(value * 60);
     haptic('confirm');
-    sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin });
+    sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin }).then((data) => {
+      if (data === null && op === sleepOpSeq) restoreConfirmedSleep();
+    });
   }
   function sleepCancel() {
+    const op = ++sleepOpSeq;
     setLocalSleep(0);
     haptic('tick');
-    sleepCommand({ mode: 'cancel' });
+    sleepCommand({ mode: 'cancel' }).then((data) => {
+      if (data === null && op === sleepOpSeq) restoreConfirmedSleep();
+    });
   }
   // The last screen of the night goes out like an old television: the picture folds onto its middle line, the line draws in to a point, and
   // the remote comes back up out of the dark. It is only a picture: the layer is already closed and touches reach the remote throughout.
@@ -4041,9 +4229,17 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   function lockAndSleepDisplay(quitDouyin) {
     closeSheets();
     haptic('heavy');
+    const op = ++sleepOpSeq;
     setLocalSleep(0);
     let failed = false;
-    sleepCommand({ mode: 'now', quitDouyin }).then((data) => { failed = data === null; });
+    sleepCommand({ mode: 'now', quitDouyin }).then((data) => {
+      failed = data === null;
+      if (failed) {
+        if (op === sleepOpSeq) restoreConfirmedSleep();
+      } else {
+        enterSleepStandby();
+      }
+    });
     lightsOut(() => { if (!failed) toast(quitDouyin ? '正在退出抖音并锁屏关屏' : '正在停播并锁屏关屏'); });
   }
   // Quitting Douyin alone costs a cold start, so the first tap only arms the button; a second tap within three seconds does it.
@@ -4225,8 +4421,9 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   function clearPairNotice() { Object.assign(pair, { error: null, settings: false }); renderPairLine(); }
   const userIsPairing = () => pairOpen() && (pair.reason === 'manual' || Boolean(pair.error) || pair.manualOpen || pair.cameraBusy);
 
-  // Android's WebView has the clipboard call but refuses every read, so paste is offered only where it can work.
+  // Android's WebView blocks navigator.clipboard.readText, so prefer the native bridge when available.
   async function detectPaste() {
+    if (typeof nativeBridge()?.readClipboard === 'function') { updatePair({ canPaste: true }); return; }
     if (typeof navigator.clipboard?.readText !== 'function') return;
     const permission = await navigator.permissions?.query({ name: 'clipboard-read' }).catch(() => null);
     updatePair({ canPaste: permission?.state !== 'denied' });
@@ -4391,7 +4588,14 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   }
   async function pasteToken() {
     if (pairConnecting() || pair.done) return;
-    try { els.pairInput.value = await navigator.clipboard.readText(); submitPair(); } catch { els.pairInput.focus(); }
+    try {
+      const bridge = nativeBridge();
+      const text = typeof bridge?.readClipboard === 'function'
+        ? await Promise.resolve(bridge.readClipboard())
+        : await navigator.clipboard.readText();
+      if (typeof text === 'string' && text.trim()) { els.pairInput.value = text; submitPair(); }
+      else els.pairInput.focus();
+    } catch { els.pairInput.focus(); }
   }
   // The pasted link holds the token: it is wiped once the overlay has fully faded, never while it is still on screen.
   els.pair.addEventListener('transitionend', (e) => { if (e.target === els.pair && e.propertyName === 'opacity' && !pairOpen()) els.pairInput.value = ''; });
@@ -4430,7 +4634,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
         do {
           await new Promise((done) => setTimeout(done, 700));
           if (generation !== connectionGen || state.link === 'auth') return;
-          await refreshStatus();
+          await refreshStatus(true);
           if (generation !== connectionGen) return;
           if (state.link === 'ok' && state.status?.douyinOpening === false) { result = state.status; break; }
         } while (Date.now() < deadline);
@@ -4468,6 +4672,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     'reader-expand': (btn) => expandReplies(btn.dataset.id),
     'reader-legacy': useBigScreenScroll,
     'reader-photo': openPhoto,
+    'reader-photo-retry': retryThumbPhoto,
     'series-open': openSeries,
     'series-next': nextEpisode,
     'series-select': (btn) => selectEpisode(btn.dataset.key),
@@ -4475,6 +4680,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     'series-retry': ticked(seriesPager.first),
     'series-more': ticked(() => seriesPager.more(true)),
     'photo-close': () => closePhoto(false),
+    'photo-retry': retryCurrentPhoto,
     'photo-prev': () => stepPhoto(-1),
     'photo-next': () => stepPhoto(1),
     mute: toggleMute,
@@ -4549,14 +4755,87 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   document.addEventListener('pointerup', releasePress, true);
   document.addEventListener('pointercancel', releasePress, true);
 
-  /* ── platform ── */
-  let wakeLock = null, fullscreenTried = false;
+  /* ── platform: screen power, sleep ticker & rollover ── */
+  const IDLE_POWER_OFF_MS = 60000;
+  let wakeLock = null, wakeLockRequesting = false, wakeLockDenied = false, fullscreenTried = false;
+  let sleepStandby = false, idlePowerOff = false, idlePowerTimer = 0, lastKeepScreenOn = null;
+  let sleepTickTimer = 0, nightRolloverTimer = 0;
+  const wantsKeepScreenOn = () => document.visibilityState === 'visible' && !sleepStandby && !idlePowerOff;
   async function requestWakeLock() {
-    if (!('wakeLock' in navigator) || wakeLock || document.visibilityState !== 'visible') return;
+    if (!('wakeLock' in navigator) || wakeLock || wakeLockRequesting || wakeLockDenied || !wantsKeepScreenOn()) return;
+    wakeLockRequesting = true;
     try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } catch { /* denied or insecure origin */ }
+      const lock = await navigator.wakeLock.request('screen');
+      if (!wantsKeepScreenOn() || wakeLock) {
+        lock.release().catch(() => {});
+        return;
+      }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } catch {
+      if (wantsKeepScreenOn()) wakeLockDenied = true;
+    } finally {
+      wakeLockRequesting = false;
+    }
+  }
+  function releaseWakeLock() {
+    if (!wakeLock) return;
+    const lock = wakeLock;
+    wakeLock = null;
+    lock.release().catch(() => {});
+  }
+  function resetIdlePowerTimer() {
+    clearTimeout(idlePowerTimer);
+    idlePowerTimer = 0;
+    const needsIdleWatch = wantsKeepScreenOn() && (state.link === 'off' || state.link === 'auth' || !state.token);
+    if (!needsIdleWatch) return;
+    idlePowerTimer = setTimeout(() => {
+      idlePowerTimer = 0;
+      idlePowerOff = true;
+      syncKeepScreenOn();
+    }, IDLE_POWER_OFF_MS);
+  }
+  function syncKeepScreenOn(force = false) {
+    const wantOn = wantsKeepScreenOn();
+    resetIdlePowerTimer();
+    if (wantOn) requestWakeLock(); else releaseWakeLock();
+    if (force || wantOn !== lastKeepScreenOn) {
+      lastKeepScreenOn = wantOn;
+      callBridge('setKeepScreenOn', wantOn);
+    }
+  }
+  function enterSleepStandby() {
+    sleepStandby = true;
+    syncKeepScreenOn();
+  }
+  function noteUserActivity() {
+    const wasOff = sleepStandby || idlePowerOff;
+    sleepStandby = idlePowerOff = false;
+    resetIdlePowerTimer();
+    if (wasOff || lastKeepScreenOn !== true) syncKeepScreenOn();
+    else requestWakeLock();
+  }
+  function syncSleepTicker() {
+    const needTick = document.visibilityState === 'visible' && sleepRemaining() > 0;
+    if (needTick && !sleepTickTimer) {
+      sleepTickTimer = setInterval(() => {
+        if (document.visibilityState !== 'visible') { syncSleepTicker(); return; }
+        renderSleep();
+      }, 1000);
+    } else if (!needTick && sleepTickTimer) {
+      clearInterval(sleepTickTimer);
+      sleepTickTimer = 0;
+    }
+  }
+  function scheduleNightRollover() {
+    clearTimeout(nightRolloverTimer);
+    const now = new Date(), next = new Date(now);
+    next.setHours(NIGHT_ROLLOVER_HOURS, 0, 1, 0);
+    if (next <= now) next.setDate(next.getDate() + 1);
+    nightRolloverTimer = setTimeout(() => {
+      if (rollTonight()) bumpTonight(0);
+      scheduleNightRollover();
+    }, Math.max(1000, next - now));
   }
   // A plain browser tab still gets an immersive remote after the first touch.
   function ensureFullscreen() {
@@ -4565,7 +4844,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     fullscreenTried = true;
     document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
   }
-  document.addEventListener('pointerdown', requestWakeLock, true);
+  document.addEventListener('pointerdown', noteUserActivity, true);
   document.addEventListener('pointerup', (e) => { if (!els.pair.contains(e.target)) ensureFullscreen(); }, true);
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
@@ -4576,24 +4855,25 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     syncVolumeKeysIntercept();
     if (document.visibilityState === 'visible') {
       fullscreenTried = false;
-      requestWakeLock();
+      wakeLockDenied = false;
+      syncKeepScreenOn();
       if (rollTonight()) bumpTonight(0);
+      syncSleepTicker();
       // Audio may have changed on the Mac while away: it is read afresh before anything leans on the old reading.
       if (state.token && state.link !== 'auth') startPolling();
     } else {
       state.audioFresh = false;
       dropQueuedVolumeKeys(false);
       abortGesture();
+      lbAbortTouches();
       stopMomentum();
       stopPolling();
+      syncSleepTicker();
+      syncKeepScreenOn();
     }
   });
-  window.addEventListener('pagehide', abortGesture);
-  setInterval(() => {
-    if (document.visibilityState !== 'visible') return;
-    renderSleep();
-    if (rollTonight()) bumpTonight(0);
-  }, 1000);
+  window.addEventListener('pagehide', () => { abortGesture(); lbAbortTouches(); });
+  scheduleNightRollover();
 
   /* ── native bridge: updates, config, QR, back ── */
   const RELEASES = 'https://github.com/MeloMei/CouchSwipe/releases';
@@ -4636,6 +4916,31 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     els.updateRelease.hidden = !failed;
     updateReleaseUrl = typeof releaseUrl === 'string' && releaseUrl.startsWith(RELEASES + '/') ? releaseUrl : RELEASES;
   };
+  // Probes a newly discovered Mac address in parallel without disrupting the live link; switches over immediately if 200 OK.
+  const REMOTE_PROBE_TIMEOUT_MS = 2500;
+  async function probeAndSwitchEndpoint(endpoint, token) {
+    abortRemoteProbe();
+    const generation = connectionGen, controller = remoteProbeController = new AbortController();
+    try {
+      const data = await requestEndpoint({ baseUrl: endpoint.baseUrl, token }, '/api/status', undefined, controller, REMOTE_PROBE_TIMEOUT_MS);
+      if (remoteProbeController !== controller || generation !== connectionGen || pairAttempt) return;
+      remoteProbeController = null;
+      const bridge = nativeBridge();
+      if (bridge && typeof bridge.saveHost === 'function' && typeof bridge.saveToken === 'function') {
+        if (bridge.saveHost(endpoint.host, endpoint.port, endpoint.scheme, '')) bridge.saveToken(token);
+      }
+      invalidateConnection();
+      state.baseUrl = endpoint.baseUrl;
+      state.token = token;
+      setLink('ok');
+      mergeStatus(data, ++audioSequence);
+      startPolling(false);
+    } catch {
+      /* ignore unreachable candidate; live link stays untouched */
+    } finally {
+      if (remoteProbeController === controller) remoteProbeController = null;
+    }
+  }
   function applyNativeConfig(cfg, live) {
     if (!cfg || typeof cfg !== 'object') return;
     if (typeof cfg.volumeKeysEnabled === 'boolean') setVolumeKeysEnabled(cfg.volumeKeysEnabled, false);
@@ -4646,11 +4951,35 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     if (!token) return;
     // The Mac is back where it was: no reason to sit out the rest of the retry backoff.
     if (endpoint.baseUrl === state.baseUrl && token === state.token) { if (state.link === 'off') startPolling(); return; }
-    if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return;
+    if (state.baseUrl && (state.link === 'ok' || state.link === 'connecting')) return probeAndSwitchEndpoint(endpoint, token);
     return connectCandidate({ ...endpoint, token, isLocal: false }, false, true);
   }
   window.__applyNativeRemoteConfig = (config) => {
     try { return applyNativeConfig(typeof config === 'string' ? JSON.parse(config) : config, true); } catch { /* malformed native config */ }
+  };
+  window.__onNativeNetworkChanged = () => {
+    abortRemoteProbe();
+    stopPolling();
+    resetStatusStream();
+    if (pairAttempt && !pairAttempt.automatic) return;
+    if (!state.token || state.link === 'auth') return;
+    if (nativeBridge() && !state.baseUrl) { rediscoverMac(); return; }
+    startPolling(true);
+    if (state.link === 'off') rediscoverMac();
+  };
+  window.__applyNativeInsets = (raw) => {
+    let insets = raw;
+    if (typeof raw === 'string') { try { insets = JSON.parse(raw); } catch { return; } }
+    if (!insets || typeof insets !== 'object') return;
+    const px = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? `${Math.round(v * 100) / 100}px` : null);
+    const root = document.documentElement.style;
+    for (const [key, prop] of [['top', '--safe-top'], ['right', '--safe-right'], ['bottom', '--safe-bottom'], ['left', '--safe-left'], ['ime', '--ime-bottom']]) {
+      const value = px(insets[key]);
+      if (value !== null) root.setProperty(prop, value);
+    }
+    if (insets.ime > 0 && pairOpen() && document.activeElement === els.pairInput) {
+      requestAnimationFrame(() => els.pairManualBox.scrollIntoView({ block: 'nearest' }));
+    }
   };
   window.__onNativeQrResult = (candidate) => { updatePair({ cameraBusy: false }); return connectCandidate(candidate); };
   window.__onNativeQrError = (reason, message) => {
@@ -4666,7 +4995,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   window.__handleNativeBack = () => {
     if (closePhoto(false)) return true;
     if (openSheetEl()) { closeSheets(); return true; }
-    if (pairOpen()) { dismissPair(); return true; }
+    if (pairOpen() && !els.pairClose.hidden) { dismissPair(); return true; }
     if (Date.now() - lastRootBackAt < 2000) return false;
     lastRootBackAt = Date.now();
     haptic('tick');
@@ -4713,10 +5042,10 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   function showVolumeKeyFeedback(before) {
     const covered = Boolean(openSheetEl() || lightbox.open), surface = covered ? els.volHud : els.rail;
     if (covered) els.rail.classList.remove('on', 'step');
-    else { els.volHud.classList.remove('on'); quietSay(); els.lens.classList.remove('blip'); }
+    else { setVolHudVisible(false); quietSay(); els.lens.classList.remove('blip'); }
     // A readout that was not showing starts on the old value, so the digits roll forward instead of flashing.
     if (!surface.classList.contains('on') && typeof before === 'number') setRoll(covered ? els.vhudRoll : els.railRoll, before, true);
-    surface.classList.add('on');
+    if (covered) setVolHudVisible(true); else els.rail.classList.add('on');
     if (els.rail.classList.contains('on')) {
       const stepped = state.volumeAdjustable === false;
       showRailMode(stepped);
@@ -4725,7 +5054,7 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
     }
     renderVolumeHud();
     clearTimeout(railCollapseTimer);
-    railCollapseTimer = setTimeout(() => { els.volHud.classList.remove('on'); if (!gesture.volume) els.rail.classList.remove('on', 'step'); }, VOLUME_KEY_HUD_MS);
+    railCollapseTimer = setTimeout(() => { setVolHudVisible(false); if (!gesture.volume) els.rail.classList.remove('on', 'step'); }, VOLUME_KEY_HUD_MS);
   }
   function renderVolumeHud() {
     if (!els.volHud.classList.contains('on')) return;
@@ -4761,11 +5090,12 @@ body:has(#moreSheet.open) :is(.sbar.on,#prompt.on){opacity:0;transition:opacity 
   applyReaderSize(READER_SIZES.includes(savedSize) ? savedSize : 'm', false);
   setMode('video');
   renderStatus();
+  syncNativeLinkConnected(true);
   syncVolumeKeysIntercept(true);
   resetSlide();
   if (initialPair !== undefined) connectCandidate(initialPair);
   else if (state.token) { startPolling(); maybeShowIntro(); } else onUnauthorized();
-  requestWakeLock();
+  syncKeepScreenOn(true);
   callBridge('pageReady');
 })();
 </script>

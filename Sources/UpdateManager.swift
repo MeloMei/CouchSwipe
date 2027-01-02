@@ -206,14 +206,36 @@ final class UpdateManager: ObservableObject {
         guard swap() else { return false }; try? fm.removeItem(at: staged); _ = launch(target); return false
     }
 
+    static let relaunchAppearTimeout: TimeInterval = 12.0, relaunchStabilityWindow: TimeInterval = 1.5
+
     private static func launchAndCheck(_ target: URL) -> Bool {
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path); let startedAt = Date()
-        guard ProcessRunner.run("/usr/bin/env", ["-u", "ELECTRON_RUN_AS_NODE", "/usr/bin/open", "-g", target.path], timeout: 10).exitCode == 0 else { return false }
-        Thread.sleep(forTimeInterval: 2)
-        return NSRunningApplication.runningApplications(withBundleIdentifier: expectedBundleID).contains { app in
-            app.processIdentifier > 0 && app.processIdentifier != getpid() && !app.isTerminated && (app.launchDate ?? .distantPast) >= startedAt &&
-            app.bundleURL?.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path && kill(app.processIdentifier, 0) == 0
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+        let startedAt = Date().addingTimeInterval(-1.0), expectedPath = target.resolvingSymlinksInPath().path
+        guard ProcessRunner.run("/usr/bin/env", ["-u", "ELECTRON_RUN_AS_NODE", "/usr/bin/open", "-g", target.path], timeout: 20).exitCode == 0 else {
+            return false
         }
+        func matchingCandidate() -> NSRunningApplication? {
+            NSRunningApplication.runningApplications(withBundleIdentifier: expectedBundleID).first { app in
+                app.processIdentifier > 0 && app.processIdentifier != getpid() && !app.isTerminated &&
+                    (app.launchDate ?? .distantPast) >= startedAt &&
+                    app.bundleURL?.resolvingSymlinksInPath().path == expectedPath &&
+                    kill(app.processIdentifier, 0) == 0
+            }
+        }
+        // First launch of a freshly extracted bundle can pause several seconds inside XProtect / syspolicyd before registering.
+        let appearDeadline = DispatchTime.now() + relaunchAppearTimeout
+        var launched: NSRunningApplication?
+        while DispatchTime.now() < appearDeadline {
+            if let app = matchingCandidate() { launched = app; break }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        guard let app = launched ?? matchingCandidate() else { return false }
+        let pid = app.processIdentifier, stableDeadline = DispatchTime.now() + relaunchStabilityWindow
+        while DispatchTime.now() < stableDeadline {
+            Thread.sleep(forTimeInterval: 0.15)
+            if app.isTerminated || kill(pid, 0) != 0 { return false }
+        }
+        return !app.isTerminated && kill(pid, 0) == 0
     }
 }
 

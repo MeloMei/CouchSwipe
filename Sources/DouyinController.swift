@@ -139,7 +139,8 @@ struct DouyinSeriesSnapshot {
     var open = false; var title: String? = nil; var totalText: String? = nil; var episodes: [DouyinSeriesEpisode] = []; var error: String? = nil
     var currentIndex: Int? { let m = episodes.filter(\.playing); return m.count == 1 ? m[0].index : nil }
     var totalCount: Int? { totalText?.firstMatch(of: #/\d+/#).flatMap { Int($0.output) } }
-    var hasNext: Bool { currentIndex.map { $0 < max(episodes.count, totalCount ?? 0) } ?? false }
+    var maxKnownIndex: Int { max(episodes.map(\.index).max() ?? 0, episodes.count, totalCount ?? 0) }
+    var hasNext: Bool { currentIndex.map { $0 < maxKnownIndex } ?? false }
     func toDictionary() -> [String: Any] {
         ["open": open, "title": null(title), "totalText": null(totalText), "currentIndex": null(currentIndex),
          "hasNext": hasNext, "episodes": episodes.map { $0.toDictionary() }, "error": null(error)]
@@ -173,22 +174,49 @@ private func visibleIntersection(_ rect: CGRect?, in bounds: CGRect, minSide: CG
     return r
 }
 
-/// Caches LAN IPv4 and local mDNS hostname with `NWPathMonitor` invalidation and a 3s TTL fallback.
+/// Caches LAN IPv4 and local mDNS hostname with `NWPathMonitor` invalidation and active IP-change callbacks.
 private final class NetworkInfoCache {
     private static let ttlNs: UInt64 = 3_000_000_000
-    private let lock = OSAllocatedUnfairLock(initialState: (ip: "", host: "", updatedAt: UInt64(0))), monitor = NWPathMonitor()
+    private struct State {
+        var ip = ""
+        var host = ""
+        var updatedAt: UInt64 = 0
+        var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)?
+    }
+    private let lock = OSAllocatedUnfairLock(initialState: State()), monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "com.melomei.couchswipe.net", qos: .utility)
+    var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)? {
+        get { lock.withLock { $0.onLANIPChanged } }
+        set { lock.withLock { $0.onLANIPChanged = newValue } }
+    }
+
     init() {
-        monitor.pathUpdateHandler = { [weak self] _ in self?.lock.withLock { $0.updatedAt = 0 } }
-        monitor.start(queue: DispatchQueue(label: "com.melomei.couchswipe.net", qos: .utility))
+        monitor.pathUpdateHandler = { [weak self] _ in
+            guard let self else { return }
+            self.lock.withLock { $0.updatedAt = 0 }
+            _ = self.refresh(force: true)
+        }
+        monitor.start(queue: queue)
     }
     deinit { monitor.cancel() }
 
-    func snapshot() -> (ip: String, host: String) {
+    func snapshot() -> (ip: String, host: String) { refresh(force: false) }
+
+    @discardableResult
+    private func refresh(force: Bool) -> (ip: String, host: String) {
         let now = DispatchTime.now().uptimeNanoseconds, cached = lock.withLock { $0 }
-        if cached.updatedAt > 0 && now &- cached.updatedAt < Self.ttlNs { return (cached.ip, cached.host) }
+        if !force && cached.updatedAt > 0 && now &- cached.updatedAt < Self.ttlNs { return (cached.ip, cached.host) }
         let host = (SCDynamicStoreCopyLocalHostName(nil) as String?)?.nilIfEmpty.map { "\($0).local" } ?? ProcessInfo.processInfo.hostName.nilIfEmpty ?? "localhost"
         let fresh = (Self.readLANIPv4(), host)
-        lock.withLock { $0 = (fresh.0, fresh.1, DispatchTime.now().uptimeNanoseconds) }; return fresh
+        let (previousIP, callback) = lock.withLock { s -> (String, ((String, String) -> Void)?) in
+            let prev = s.ip
+            s.ip = fresh.0
+            s.host = fresh.1
+            s.updatedAt = DispatchTime.now().uptimeNanoseconds
+            return (prev, s.onLANIPChanged)
+        }
+        if !previousIP.isEmpty && previousIP != fresh.0 { callback?(previousIP, fresh.0) }
+        return fresh
     }
 
     private static func readLANIPv4() -> String {
@@ -236,24 +264,54 @@ final class DouyinController {
         "next": 125, "prev": 126, "play_pause": 49, "like": 6, "comment": 7, "favorite": 8,
         "clear_screen": 38, "web_fullscreen": 16, "seek_forward": 124, "seek_backward": 123
     ]
+    static let textInputRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+    private static let inputSensitiveKeyCodes: Set<CGKeyCode> = [4, 6, 7, 8, 16, 38, 49]
     private static let notFrontmostError = "抖音未切到前台，请重试", sleepCancelled = ActionOutcome.fail("收工操作已取消")
+    private static let hdmiSleepDuckSteps = 10, sleepWakeDriftThresholdSec: TimeInterval = 15.0
     typealias KeyEventSink = (_ keyCode: CGKeyCode, _ keyDown: Bool, _ flags: CGEventFlags) -> Bool
     private typealias WatchGeneration = (launch: UInt64, manual: UInt64)
     private struct HostSnapshot: Equatable { var accessibility: Bool; var pid: pid_t?; var frontmost: Bool }
+    enum PlaybackProbeState: Equatable { case playing, paused, unknown }
+    private enum SleepAudioHold: Equatable { case systemMuted(confirmedPaused: Bool), inAppDucked(steps: Int) }
+
+    struct FocusInspector {
+        var isTextInputFocused: () -> Bool
+        var escapeFocus: () -> Void
+    }
+
+    struct DisplayDescriptor: Equatable {
+        let id: CGDirectDisplayID; let builtin: Bool; let main: Bool
+        var active = true, asleep = false, mirrored = false; let bounds: CGRect
+        var isUsableExternal: Bool {
+            !builtin && active && !asleep && !mirrored &&
+                bounds.origin.x.isFinite && bounds.origin.y.isFinite && bounds.width >= 640 && bounds.height >= 480
+        }
+    }
 
     private struct SharedState {
-        var sleepDeadline: Date? = nil, sleepTotalSec = 0, sleepTimer: DispatchSourceTimer? = nil, sleepGeneration: UInt64 = 0
+        var sleepDeadline: Date? = nil, sleepStartedWall: Date? = nil
+        var sleepStartedMonoNs: UInt64 = 0, sleepDeadlineMonoNs: UInt64 = 0
+        var sleepTotalSec = 0, sleepTimer: DispatchSourceTimer? = nil, sleepGeneration: UInt64 = 0
+        var systemResting = false, lastRestMonoNs: UInt64 = 0, lastWakeMonoNs: UInt64 = 0
+        var sleepAudioHold: SleepAudioHold? = nil, speedHolding = false
         var lastClientSeenAt: Date? = nil, lastActionLabel: String? = nil, lastActionAt: Date? = nil
         var feed = DouyinFeedSnapshot(), feedPID: pid_t? = nil, feedUpdatedAt = Date.distantPast, feedRefreshPending = false
-        var launchGeneration: UInt64 = 0, manualNavigationGeneration: UInt64 = 0, feedSettleCount: UInt64 = 0
+        var feedStableCount = 0, feedIncludesSeries = false, enhancedPID: pid_t? = nil
+        var launchGeneration: UInt64 = 0, lastQuitLaunchGeneration: UInt64 = 0, manualNavigationGeneration: UInt64 = 0, feedSettleCount: UInt64 = 0
         var feedSettling: (launch: UInt64, manual: UInt64, token: UInt64, scheduled: Bool)? = nil
         var statusRevision = UInt64(Date().timeIntervalSince1970 * 1000), heldClientRequests = 0
         var hostWatchTimer: DispatchSourceTimer? = nil, observedHost: HostSnapshot? = nil
         var isFeedSettling: Bool { feedSettling.map { $0.launch == launchGeneration && $0.manual == manualNavigationGeneration } ?? false }
-        mutating func clearSleep() { sleepTimer?.cancel(); sleepTimer = nil; sleepDeadline = nil; sleepTotalSec = 0 }
+        var hasActiveSleepTimer: Bool { sleepTimer != nil || sleepDeadlineMonoNs > 0 || sleepDeadline != nil }
+        mutating func clearSleep() {
+            sleepTimer?.cancel(); sleepTimer = nil
+            sleepDeadline = nil; sleepStartedWall = nil
+            sleepStartedMonoNs = 0; sleepDeadlineMonoNs = 0; sleepTotalSec = 0
+        }
     }
 
-    private let configStore: ConfigStore, dryRunSeries: SeriesControls?, dryRunFeed: DryRunFeed?, keyEventSink: KeyEventSink?
+    private let configStore: ConfigStore, dryRunSeries: SeriesControls?, dryRunFeed: DryRunFeed?
+    private let keyEventSink: KeyEventSink?, focusInspector: FocusInspector?
     let isDryRunSmokeTest: Bool
     private var usesMockKeys: Bool { isDryRunSmokeTest && keyEventSink != nil }
     private var feedProbingEnabled: Bool { !isDryRunSmokeTest || dryRunFeed != nil }
@@ -261,41 +319,71 @@ final class DouyinController {
     private let actionQueue = DispatchQueue(label: "com.melomei.couchswipe.action")
     private let feedQueue = DispatchQueue(label: "com.melomei.couchswipe.feed", qos: .userInitiated)
     private let commentQueue = DispatchQueue(label: "com.melomei.couchswipe.comments", qos: .userInitiated)
-    private let stateLock = OSAllocatedUnfairLock(uncheckedState: SharedState()), systemAudio = SystemAudio(), networkCache = NetworkInfoCache()
+    private let stateLock = OSAllocatedUnfairLock(uncheckedState: SharedState()), systemAudio: SystemAudio, networkCache = NetworkInfoCache()
     private var pendingKeyUp: (keyCode: CGKeyCode, flags: CGEventFlags, timer: DispatchSourceTimer)?
-    private var speedHolding = false, actionTrace: RequestTrace?, speedWatchdogTimer: DispatchSourceTimer?, enhancedPID: pid_t?, configSubscription: AnyCancellable?
-    var onStateDidChange: (() -> Void)?, onStatusRevisionAdvance: (() -> Void)?
+    private var speedHolding = false, actionTrace: RequestTrace?, speedWatchdogTimer: DispatchSourceTimer?, configSubscription: AnyCancellable?
+    var onStateDidChange: (() -> Void)?, onStatusRevisionAdvance: (() -> Void)?, onNetworkAddressDidChange: (() -> Void)?
 
     init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil,
-         dryRunFeed: DryRunFeed? = nil, keyEventSink: KeyEventSink? = nil) {
+         dryRunFeed: DryRunFeed? = nil, systemAudio: SystemAudio = SystemAudio(),
+         focusInspector: FocusInspector? = nil, keyEventSink: KeyEventSink? = nil) {
         self.configStore = configStore; self.isDryRunSmokeTest = isDryRunSmokeTest
-        self.dryRunSeries = dryRunSeries; self.dryRunFeed = dryRunFeed; self.keyEventSink = keyEventSink
-        if !isDryRunSmokeTest { observeHostNotifications() }
+        self.dryRunSeries = dryRunSeries; self.dryRunFeed = dryRunFeed; self.systemAudio = systemAudio
+        self.focusInspector = focusInspector; self.keyEventSink = keyEventSink
+        networkCache.onLANIPChanged = { [weak self] _, newIP in self?.handleLANAddressChange(to: newIP) }
+        if !isDryRunSmokeTest { _ = networkCache.snapshot(); observeHostNotifications() }
         configSubscription = configStore.$config.dropFirst().sink { [weak self] _ in self?.notifyStateChanged() }
     }
 
     var currentStatusRevision: UInt64 { stateLock.withLockUnchecked(\.statusRevision) }
+    var isSpeedHolding: Bool { stateLock.withLockUnchecked(\.speedHolding) }
     func isAccessibilityTrusted() -> Bool { AXIsProcessTrusted() }
     func isDouyinInstalled() -> Bool { FileManager.default.fileExists(atPath: Self.douyinAppPath) }
     func currentLocalHost() -> String { networkCache.snapshot().host }
     func currentLANIPv4() -> String { networkCache.snapshot().ip }
     func currentAudioState() -> AudioState { systemAudio.state() }
     func startAudioMonitoring() { systemAudio.startMonitoring { [weak self] in self?.notifyStateChanged() } }
-    func setVolumeFromUI(percent: Int) { if !isDryRunSmokeTest { _ = systemAudio.apply(.set(percent)) } }
-    func toggleMuteFromUI() { if !isDryRunSmokeTest { _ = systemAudio.toggleMute() } }
+    func setVolumeFromUI(percent: Int) {
+        clearSleepAudioHold()
+        if !isDryRunSmokeTest || usesMockKeys { _ = systemAudio.apply(.set(percent)) }
+    }
+    func toggleMuteFromUI() {
+        clearSleepAudioHold()
+        if !isDryRunSmokeTest || usesMockKeys { _ = systemAudio.toggleMute() }
+    }
     func douyinRunningApp() -> NSRunningApplication? { runningDouyinApps().first }
     func openAccessibilitySettings() {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { DispatchQueue.main.async { NSWorkspace.shared.open(u) } }
+        if !isDryRunSmokeTest {
+            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        }
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            DispatchQueue.main.async { NSWorkspace.shared.open(u) }
+        }
+    }
+    func handleLANAddressChange(to _: String) {
+        resetClientSession()
+    }
+    func resetClientSession() {
+        releaseSpeedHoldAsync()
+        stateLock.withLockUnchecked { $0.lastClientSeenAt = nil }
+        onNetworkAddressDidChange?()
+        notifyStateChanged()
     }
     private func runningDouyinApps() -> [NSRunningApplication] {
         isDryRunSmokeTest ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).filter { !$0.isTerminated }
     }
-    private func activeDisplays() -> [(id: CGDirectDisplayID, builtin: Bool, main: Bool, bounds: CGRect)] {
+    private func activeDisplays() -> [DisplayDescriptor] {
         var count: UInt32 = 0; guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
         let mainID = CGMainDisplayID()
-        return ids.prefix(Int(count)).map { ($0, CGDisplayIsBuiltin($0) != 0, $0 == mainID, CGDisplayBounds($0)) }
+        return ids.prefix(Int(count)).map { id in
+            let mirrored = CGDisplayIsInMirrorSet(id) != 0 && CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay
+            return DisplayDescriptor(id: id, builtin: CGDisplayIsBuiltin(id) != 0, main: id == mainID,
+                                     active: CGDisplayIsActive(id) != 0 && CGDisplayIsOnline(id) != 0,
+                                     asleep: CGDisplayIsAsleep(id) != 0, mirrored: mirrored, bounds: CGDisplayBounds(id))
+        }
     }
 
     func recordClientHeartbeat() {
@@ -306,7 +394,9 @@ final class DouyinController {
         }) { notifyDisplayChanged() }
     }
     func recordRemoteAction(_ label: String) {
-        let now = Date(); stateLock.withLockUnchecked { $0.lastClientSeenAt = now; $0.lastActionLabel = label; $0.lastActionAt = now }; notifyDisplayChanged()
+        let now = Date()
+        stateLock.withLockUnchecked { $0.lastClientSeenAt = now; $0.lastActionLabel = label; $0.lastActionAt = now; $0.feedStableCount = 0 }
+        notifyDisplayChanged()
     }
     func remoteActivity() -> RemoteActivity {
         stateLock.withLockUnchecked { RemoteActivity(clientSeenAt: $0.lastClientSeenAt, actionLabel: $0.lastActionLabel, actionAt: $0.lastActionAt, holdingRequest: $0.heldClientRequests > 0) }
@@ -324,24 +414,48 @@ final class DouyinController {
         stateLock.withLockUnchecked { s -> DispatchSourceTimer? in defer { s.hostWatchTimer = timer }; return s.hostWatchTimer }?.cancel()
         timer.resume()
     }
-    func endHeldClientRequest() {
+    func endHeldClientRequest(refreshSeenAt: Bool = true) {
         stateLock.withLockUnchecked { s -> DispatchSourceTimer? in
-            s.heldClientRequests -= 1; s.lastClientSeenAt = Date()
+            s.heldClientRequests = max(0, s.heldClientRequests - 1)
+            if refreshSeenAt { s.lastClientSeenAt = Date() }
             guard s.heldClientRequests == 0 else { return nil }
             defer { s.hostWatchTimer = nil }; return s.hostWatchTimer
         }?.cancel()
     }
+    func handleAllClientsDisconnected() { releaseSpeedHoldAsync() }
+    func shutdown() {
+        cancelSleepTimer(notify: false)
+        actionQueue.sync { flushPendingKeyUpLocked(); releaseSpeedHoldIfNeededLocked() }
+    }
 
     private func observeHostNotifications() {
+        let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                      NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification,
                      NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
-                guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == Self.douyinBundleID else { return }
-                self?.observeHost(app: self?.douyinRunningApp(), trusted: self?.isAccessibilityTrusted() ?? false)
+            ws.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                guard let self else { return }
+                let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+                let watchesOtherActivation = name == NSWorkspace.didActivateApplicationNotification &&
+                    self.stateLock.withLockUnchecked { $0.observedHost?.frontmost == true || $0.speedHolding }
+                guard bid == Self.douyinBundleID || watchesOtherActivation else { return }
+                self.observeHost(app: self.douyinRunningApp(), trusted: self.isAccessibilityTrusted())
             }
         }
-        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { [weak self] _ in
+        for restName in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            ws.addObserver(forName: restName, object: nil, queue: nil) { [weak self] _ in self?.handleSystemRestEvent() }
+        }
+        for wakeName in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            ws.addObserver(forName: wakeName, object: nil, queue: nil) { [weak self] _ in self?.handleSystemWakeEvent(unlocked: false) }
+        }
+        let dist = DistributedNotificationCenter.default()
+        dist.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: nil) { [weak self] _ in
+            self?.handleSystemRestEvent()
+        }
+        dist.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: nil) { [weak self] _ in
+            self?.handleSystemWakeEvent(unlocked: true)
+        }
+        dist.addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { [weak self] _ in
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
                 if let self { self.observeHost(app: self.douyinRunningApp(), trusted: self.isAccessibilityTrusted()) }
             }
@@ -349,13 +463,52 @@ final class DouyinController {
     }
 
     func observeHost(app: NSRunningApplication?, trusted: Bool) {
+        let front = app?.isActive == true && app?.isHidden == false && app?.isTerminated == false
+        if !(trusted && front) { releaseSpeedHoldAsync() }
         let host = HostSnapshot(accessibility: trusted, pid: app?.processIdentifier, frontmost: app?.isActive ?? false)
-        if stateLock.withLockUnchecked({ s in defer { s.observedHost = host }; return s.observedHost != host }) { notifyStateChanged() }
+        if stateLock.withLockUnchecked({ s -> Bool in
+            defer { s.observedHost = host }
+            let changed = s.observedHost != host
+            if changed { s.feedStableCount = 0 }
+            return changed
+        }) { notifyStateChanged() }
     }
-    func sleepTimerSnapshot() -> (remainingSec: Int, totalSec: Int) {
+
+    /// Unified rest guard invoked when macOS enters system sleep, turns off displays, or locks the screen:
+    /// cancels any active countdown sleep timer and releases held 2.0× speed without disturbing an in-flight `executeSleepSequence`.
+    @discardableResult
+    func handleSystemRestEvent(uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+        releaseSpeedHoldAsync()
+        let cancelled = stateLock.withLockUnchecked { s -> Bool in
+            s.systemResting = true
+            s.lastRestMonoNs = max(s.lastRestMonoNs, uptimeNs)
+            guard s.hasActiveSleepTimer else { return false }
+            s.sleepGeneration += 1
+            s.clearSleep()
+            return true
+        }
+        if cancelled { notifyStateChanged() }
+        return cancelled
+    }
+
+    func handleSystemWakeEvent(unlocked: Bool, uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        let cancelled = stateLock.withLockUnchecked { s -> Bool in
+            s.systemResting = false
+            s.lastWakeMonoNs = max(s.lastWakeMonoNs, uptimeNs)
+            guard s.hasActiveSleepTimer else { return false }
+            s.sleepGeneration += 1
+            s.clearSleep()
+            return true
+        }
+        if cancelled { notifyStateChanged() }
+        if unlocked { restoreSleepAudioOnUnlockIfSafe() }
+    }
+
+    func sleepTimerSnapshot(uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (remainingSec: Int, totalSec: Int) {
         stateLock.withLockUnchecked { s in
-            guard let d = s.sleepDeadline else { return (0, 0) }
-            let rem = Int(ceil(d.timeIntervalSinceNow)); return rem > 0 ? (rem, s.sleepTotalSec) : (0, 0)
+            guard s.sleepDeadlineMonoNs > uptimeNs else { return (0, 0) }
+            let rem = Int(ceil(Double(s.sleepDeadlineMonoNs - uptimeNs) / 1_000_000_000))
+            return rem > 0 ? (rem, s.sleepTotalSec) : (0, 0)
         }
     }
 
@@ -368,7 +521,8 @@ final class DouyinController {
                 s.state = probeFeed(pid: pid, trusted: trusted, includeSeries: false).state; return s
             }
         } else {
-            observeHost(app: app, trusted: trusted); refreshFeedStateAsync(for: pid, trusted: trusted)
+            if !usesMockKeys { observeHost(app: app, trusted: trusted) }
+            refreshFeedStateAsync(for: pid, trusted: trusted)
             snap = pendingFeed ?? cachedFeedStateNonBlocking(for: pid, trusted: trusted)
         }
         let audio = currentAudioState(), net = networkCache.snapshot(), ver = Self.douyinVersion()
@@ -379,8 +533,42 @@ final class DouyinController {
         ]
         d.merge(snap.fields) { _, n in n }
         if forCheck {
+            let portInfo = Self.probeTCPPortStatus(port)
+            let sig = RunningSignature.ofRunningApp()
+            let (sigKind, designatedReq): (String, String?) = switch sig {
+            case .signed(let req): ("signed", req)
+            case .adhoc: ("adhoc", nil)
+            case .unreadable: ("unreadable", nil)
+            }
+            let loopbackOnly = net.ip.isEmpty || net.ip == "127.0.0.1" || net.ip.hasPrefix("127.")
+            let netWarning: String? = loopbackOnly ? "当前仅检测到 127.0.0.1 回环地址，未连入局域网，手机无法跨设备连接" : nil
+            let assets = HttpServer.inspectWebAssets()
+            var warnings: [String] = []
+            if let netWarning { warnings.append(netWarning) }
+            if !assets.complete { warnings.append("网页资源缺失: \(assets.missing.joined(separator: ", "))") }
+            if !trusted { warnings.append("尚未授予辅助功能权限") }
+            if portInfo.status == "unavailable" { warnings.append("端口 \(port) 绑定受阻或被非 HTTP 进程占用") }
+
             d["douyinInstalled"] = isDouyinInstalled()
-            d["displays"] = activeDisplays().map { ["id": Int($0.id), "builtin": $0.builtin, "main": $0.main, "x": Int($0.bounds.origin.x), "y": Int($0.bounds.origin.y), "width": Int($0.bounds.width), "height": Int($0.bounds.height)] }
+            d["portListening"] = portInfo.listening
+            d["portStatus"] = portInfo.status
+            d["codeSignature"] = sigKind
+            d["designatedRequirement"] = null(designatedReq)
+            d["loopbackOnly"] = loopbackOnly
+            d["networkWarning"] = null(netWarning)
+            d["webAssetsComplete"] = assets.complete
+            d["webAssets"] = [
+                "complete": assets.complete,
+                "root": null(assets.root),
+                "files": assets.files,
+                "missing": assets.missing
+            ]
+            d["warnings"] = warnings
+            d["displays"] = activeDisplays().map {
+                ["id": Int($0.id), "builtin": $0.builtin, "main": $0.main, "active": $0.active, "asleep": $0.asleep,
+                 "mirrored": $0.mirrored, "x": Int($0.bounds.origin.x), "y": Int($0.bounds.origin.y),
+                 "width": Int($0.bounds.width), "height": Int($0.bounds.height)]
+            }
         } else {
             let sleep = sleepTimerSnapshot()
             d.merge(["ok": true, "rev": pendingFeed?.revision ?? currentStatusRevision, "douyinFrontmost": app?.isActive ?? false,
@@ -391,15 +579,57 @@ final class DouyinController {
         return d
     }
     func statusDictionary(boundPort: Int? = nil, pendingFeed: DouyinFeedSnapshot? = nil) -> [String: Any] { buildReport(port: boundPort ?? configStore.port, pendingFeed: pendingFeed, forCheck: false) }
-    func checkReportDictionary() -> [String: Any] { buildReport(port: configStore.port, pendingFeed: nil, forCheck: true) }
+    func checkReportDictionary(port: Int? = nil) -> [String: Any] { buildReport(port: port ?? configStore.port, pendingFeed: nil, forCheck: true) }
+
+    static func probeTCPPortStatus(_ port: Int) -> (listening: Bool, status: String) {
+        guard (1...65535).contains(port) else { return (false, "invalid_port") }
+        let probeFD = socket(AF_INET, SOCK_STREAM, 0)
+        if probeFD >= 0 {
+            defer { Darwin.close(probeFD) }
+            let flags = fcntl(probeFD, F_GETFL, 0)
+            _ = fcntl(probeFD, F_SETFL, flags | O_NONBLOCK)
+            var addr = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET),
+                                   sin_port: in_port_t(UInt16(port).bigEndian), sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")),
+                                   sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+            let rc = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probeFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if rc == 0 { return (true, "listening") }
+            if errno == EINPROGRESS {
+                var pfd = pollfd(fd: probeFD, events: Int16(POLLOUT), revents: 0)
+                if Darwin.poll(&pfd, 1, 120) > 0 && (pfd.revents & Int16(POLLOUT)) != 0 {
+                    var soErr: Int32 = -1, len = socklen_t(MemoryLayout<Int32>.size)
+                    if getsockopt(probeFD, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 && soErr == 0 {
+                        return (true, "listening")
+                    }
+                }
+            }
+        }
+        let bindFD = socket(AF_INET, SOCK_STREAM, 0)
+        guard bindFD >= 0 else { return (false, "unavailable") }
+        defer { Darwin.close(bindFD) }
+        var one: Int32 = 1
+        setsockopt(bindFD, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var anyAddr = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET),
+                                  sin_port: in_port_t(UInt16(port).bigEndian), sin_addr: in_addr(s_addr: INADDR_ANY.bigEndian),
+                                  sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+        let bindRC = withUnsafePointer(to: &anyAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(bindFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        return (false, bindRC == 0 ? "available" : "unavailable")
+    }
 
     // MARK: - Actions & Sleep
 
     func handleAction(payload: [String: Any], trace: RequestTrace? = nil) -> ActionOutcome {
         guard let action = payload["action"] as? String, !action.isEmpty else { return .fail("缺少 action 参数") }
-        if action == "launch_douyin" || action == "start_watching" { return startWatching() }
-        if let cmd = CommentAction(rawValue: action) { let s = commentsSnapshot(cmd, payload: payload); return ActionOutcome(ok: s.error == nil, error: s.error, commentsSnapshot: s) }
+        if action == "launch_douyin" || action == "start_watching" { restoreSleepAudioIfNeeded(onActionQueue: false); return startWatching() }
+        if let cmd = CommentAction(rawValue: action) {
+            if cmd != .close { restoreSleepAudioIfNeeded(onActionQueue: false) }
+            let s = commentsSnapshot(cmd, payload: payload); return ActionOutcome(ok: s.error == nil, error: s.error, commentsSnapshot: s)
+        }
         if let cmd = SeriesAction(rawValue: action) {
+            if cmd != .close { restoreSleepAudioIfNeeded(onActionQueue: false) }
             let s = seriesSnapshot(cmd, payload: payload)
             if s.error == nil && (cmd == .next || cmd == .select) { beginFeedSettling(); scheduleFeedSettle() }
             return ActionOutcome(ok: s.error == nil, error: s.error, seriesSnapshot: s)
@@ -418,12 +648,14 @@ final class DouyinController {
         let outcome = actionQueue.sync { () -> ActionOutcome in
             trace?.mark("running"); actionTrace = trace; defer { actionTrace = nil }
             if action == "quit_douyin" { return quitDouyinLocked() }
+            if action != "speed_up" { restoreSleepAudioIfNeeded(onActionQueue: true) }
             if isDryRunSmokeTest && keyEventSink == nil { return .success }
             if action == "speed_down" { return setSpeedHoldLocked(true) }
             if action == "speed_up" { return setSpeedHoldLocked(false) }
             releaseSpeedHoldIfNeededLocked()
             if let keyCode = Self.keyActionCodes[action] {
                 if !usesMockKeys, let err = ensureDouyinFocusedLocked() { return .fail(err) }
+                if Self.inputSensitiveKeyCodes.contains(keyCode) { escapeTextInputFocusIfNeededLocked() }
                 return postKeyboardTap(keyCode: keyCode, flags: []) ? .success : .fail("发送按键事件失败")
             }
             if action == "fullscreen" { return handleFullscreenLocked() }
@@ -467,26 +699,66 @@ final class DouyinController {
     }
 
     @discardableResult
-    func startSleepTimer(seconds: Int) -> UInt64 {
+    func startSleepTimer(seconds: Int, now: Date = Date(), uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> UInt64 {
+        let clampedSec = max(1, seconds)
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
         let gen = stateLock.withLockUnchecked { s -> UInt64 in
             s.sleepGeneration += 1; let g = s.sleepGeneration
-            s.sleepTimer?.cancel(); s.sleepDeadline = Date().addingTimeInterval(TimeInterval(seconds)); s.sleepTotalSec = seconds; s.sleepTimer = timer
-            timer.setEventHandler { [weak self] in self?.sleepTimerDidFire(generation: g) }; timer.resume(); return g
+            s.sleepTimer?.cancel()
+            s.systemResting = false
+            s.sleepStartedWall = now
+            s.sleepDeadline = now.addingTimeInterval(TimeInterval(clampedSec))
+            s.sleepStartedMonoNs = uptimeNs
+            s.sleepDeadlineMonoNs = uptimeNs &+ UInt64(clampedSec) &* 1_000_000_000
+            s.sleepTotalSec = clampedSec
+            s.sleepTimer = timer
+            timer.setEventHandler { [weak self] in
+                self?.sleepTimerDidFire(generation: g, at: Date(), uptimeNs: DispatchTime.now().uptimeNanoseconds)
+            }
+            timer.resume(); return g
         }
         notifyStateChanged(); return gen
     }
 
     @discardableResult
-    func sleepTimerDidFire(generation: UInt64, at now: Date = Date()) -> Bool {
-        let expired: Bool? = stateLock.withLockUnchecked { s in
-            guard s.sleepGeneration == generation, let d = s.sleepDeadline else { return nil }
-            let done = d <= now; if done { s.clearSleep() }; return done
+    func sleepTimerDidFire(generation: UInt64, at now: Date = Date(), uptimeNs: UInt64? = nil) -> Bool {
+        enum FireDecision { case ignore, staleCancelled, tick, fire }
+        let decision: FireDecision = stateLock.withLockUnchecked { s in
+            guard s.sleepGeneration == generation, let startedWall = s.sleepStartedWall, s.sleepDeadlineMonoNs > 0 else { return .ignore }
+            let wallElapsed = now.timeIntervalSince(startedWall)
+            let monoNow: UInt64
+            if let uptimeNs {
+                monoNow = uptimeNs
+            } else {
+                let deltaNs = wallElapsed > 0 ? UInt64(min(Double(UInt64.max / 2), wallElapsed * 1_000_000_000)) : 0
+                monoNow = s.sleepStartedMonoNs &+ deltaNs
+            }
+            let monoElapsed = monoNow >= s.sleepStartedMonoNs ? Double(monoNow - s.sleepStartedMonoNs) / 1_000_000_000 : 0
+            let restedSinceStart = s.systemResting || s.lastRestMonoNs > s.sleepStartedMonoNs || s.lastWakeMonoNs > s.sleepStartedMonoNs
+            let driftLimitNs = UInt64(Self.sleepWakeDriftThresholdSec * 1_000_000_000)
+            let suspendedOrOverdue = uptimeNs != nil &&
+                (wallElapsed - monoElapsed > Self.sleepWakeDriftThresholdSec || monoNow > s.sleepDeadlineMonoNs &+ driftLimitNs)
+            if restedSinceStart || suspendedOrOverdue {
+                s.sleepGeneration += 1
+                s.clearSleep()
+                return .staleCancelled
+            }
+            if monoNow >= s.sleepDeadlineMonoNs {
+                s.clearSleep()
+                return .fire
+            }
+            return .tick
         }
-        guard let expired else { return false }
-        if expired { notifyStateChanged(); executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation) } else { notifyDisplayChanged() }
-        return expired
+        switch decision {
+        case .ignore: return false
+        case .staleCancelled: notifyStateChanged(); return false
+        case .tick: notifyDisplayChanged(); return false
+        case .fire:
+            notifyStateChanged()
+            executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation)
+            return true
+        }
     }
 
     @discardableResult
@@ -504,23 +776,46 @@ final class DouyinController {
     }
     private func isSleepCurrent(_ gen: UInt64?) -> Bool { whileSleepIsCurrent(gen, {}) }
 
+    private func isLaunchCurrent(_ launchGen: UInt64) -> Bool {
+        stateLock.withLockUnchecked { $0.launchGeneration == launchGen }
+    }
+
     private func quitDouyinLocked(generation: UInt64? = nil) -> ActionOutcome {
-        guard whileSleepIsCurrent(generation, { flushPendingKeyUpLocked(); releaseSpeedHoldIfNeededLocked() }) else { return Self.sleepCancelled }
-        return feedQueue.sync {
-            var targets = Set<NSRunningApplication>()
-            func exitPass(force: Bool, wait: TimeInterval) -> Bool {
-                targets.formUnion(runningDouyinApps())
-                guard whileSleepIsCurrent(generation, { for a in targets where !a.isTerminated { _ = force ? a.forceTerminate() : a.terminate() } }) else { return false }
-                return poll(until: .now() + wait, step: 0.05) { !self.isSleepCurrent(generation) || (targets.allSatisfy(\.isTerminated) && self.douyinRunningApp() == nil) }
-                    && isSleepCurrent(generation) && targets.allSatisfy(\.isTerminated) && douyinRunningApp() == nil
-            }
-            guard exitPass(force: false, wait: 2.0) || exitPass(force: true, wait: 0.5) else {
-                return isSleepCurrent(generation) ? .fail("未能确认抖音已退出，请重试") : Self.sleepCancelled
-            }
-            enhancedPID = nil
-            stateLock.withLockUnchecked { $0.launchGeneration &+= 1; $0.feed = DouyinFeedSnapshot(state: .notRunning); $0.feedPID = nil; $0.feedUpdatedAt = Date() }
-            notifyStateChanged(); return .success
+        guard whileSleepIsCurrent(generation, {
+            flushPendingKeyUpLocked()
+            releaseSpeedHoldIfNeededLocked()
+        }) else { return Self.sleepCancelled }
+        // Preempt any in-flight cold launch or feed settle immediately instead of blocking up to 10s behind `feedQueue.sync`.
+        stateLock.withLockUnchecked { s in
+            s.launchGeneration &+= 1
+            s.lastQuitLaunchGeneration = s.launchGeneration
+            s.feed.opening = false
+            s.feedSettling = nil
+            s.enhancedPID = nil
         }
+        var targets = Set<NSRunningApplication>()
+        func exitPass(force: Bool, wait: TimeInterval) -> Bool {
+            targets.formUnion(runningDouyinApps())
+            guard whileSleepIsCurrent(generation, {
+                for a in targets where !a.isTerminated { _ = force ? a.forceTerminate() : a.terminate() }
+            }) else { return false }
+            return poll(until: .now() + wait, step: 0.05) {
+                !self.isSleepCurrent(generation) || (targets.allSatisfy(\.isTerminated) && self.douyinRunningApp() == nil)
+            } && isSleepCurrent(generation) && targets.allSatisfy(\.isTerminated) && douyinRunningApp() == nil
+        }
+        guard exitPass(force: false, wait: 2.0) || exitPass(force: true, wait: 0.5) else {
+            return isSleepCurrent(generation) ? .fail("未能确认抖音已退出，请重试") : Self.sleepCancelled
+        }
+        stateLock.withLockUnchecked { s in
+            s.launchGeneration &+= 1
+            s.lastQuitLaunchGeneration = s.launchGeneration
+            s.enhancedPID = nil
+            s.feed = DouyinFeedSnapshot(state: .notRunning)
+            s.feedPID = nil
+            s.feedStableCount = 0
+            s.feedUpdatedAt = Date()
+        }
+        notifyStateChanged(); return .success
     }
 
     private static let lockScreenSymbol: UnsafeMutableRawPointer? =
@@ -531,18 +826,11 @@ final class DouyinController {
     private func executeSleepSequence(quitDouyin: Bool, generation: UInt64) -> ActionOutcome {
         actionQueue.sync {
             flushPendingKeyUpLocked()
-            if quitDouyin { let q = quitDouyinLocked(generation: generation); guard q.ok else { return q } }
-            else if !isDryRunSmokeTest {
-                guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return Self.sleepCancelled }
-                if let app = douyinRunningApp() {
-                    let res = ProcessRunner.run("/usr/bin/pmset", ["-g", "assertions"], timeout: 2.0, captureOutput: true)
-                    let m = "pid \(app.processIdentifier)(", keys = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep", "ExternalMedia", "Audio"]
-                    let active = res.exitCode != 0 || res.stdout.split(separator: "\n").contains { l in l.contains(m) && keys.contains { l.contains($0) } }
-                    if active, isAccessibilityTrusted(), isSleepCurrent(generation), ensureDouyinFocusedLocked() == nil {
-                        whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: [], synchronous: true) }
-                    }
-                }
-                whileSleepIsCurrent(generation) { _ = systemAudio.setMuted(true) }
+            if quitDouyin {
+                clearSleepAudioHold()
+                let q = quitDouyinLocked(generation: generation); guard q.ok else { return q }
+            } else if !isDryRunSmokeTest || usesMockKeys {
+                guard silenceDouyinForSleepLocked(generation: generation) else { return Self.sleepCancelled }
             }
             if isDryRunSmokeTest { return .success }
             var locked = false
@@ -557,25 +845,239 @@ final class DouyinController {
         }
     }
 
+    private static func isRecommendMediaCard(_ node: CommentNode) -> Bool {
+        node.domID == "slider-card" || node.domID == "sliderVideo" || node.classes.contains(where: recommendCardClasses.contains)
+    }
+
+    /// Detects player playback state without blind toggling: locks onto the largest visible active media card first
+    /// (falling back to non-empty visible regions), then inspects visible `xgplayer` / live card DOM classes.
+    static func classifyPlayerPlaybackState(in root: CommentNode, windowFrame: CGRect,
+                                            reader: CommentReader = CommentReader(deadline: .now() + 0.2, limit: 160)) -> PlaybackProbeState {
+        guard windowFrame.width >= 120, windowFrame.height >= 120, let top = try? reader.read(root) else { return .unknown }
+        if let r = top.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { return .unknown }
+
+        var activeCard: CommentNode?
+        if isRecommendMediaCard(top) {
+            if visibleIntersection(top.frame, in: windowFrame, minSide: 120) != nil { activeCard = top }
+        } else {
+            var wrappers = top.children, wIdx = 0, bestArea: CGFloat = 0
+            while wIdx < wrappers.count && wIdx < 48 {
+                guard let node = try? reader.read(wrappers[wIdx]) else { break }; wIdx += 1
+                if node.domID == "fullscreen_capture_feedback" || node.matches("douyin-navigation") ||
+                   skipCardSubtree.contains(where: node.matches) { continue }
+                if isRecommendMediaCard(node) {
+                    if let r = visibleIntersection(node.frame, in: windowFrame, minSide: 120), r.width * r.height > bestArea {
+                        bestArea = r.width * r.height; activeCard = node
+                    }
+                    if node.frame != nil { continue }
+                }
+                if let r = node.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
+                if (node.role == "AXGroup" || node.role == "AXList" || node.role == "AXWebArea"), wrappers.count < 48 {
+                    wrappers.append(contentsOf: node.children.prefix(48 - wrappers.count))
+                }
+            }
+        }
+
+        let searchRoot = activeCard ?? top
+        var queue = [searchRoot], idx = 0, sawPaused = false, sawPlaying = false
+        while idx < queue.count && idx < 160 {
+            let node = queue[idx]; idx += 1
+            if skipCardSubtree.contains(where: node.matches) || node.matches("douyin-navigation") ||
+               node.domID == "fullscreen_capture_feedback" { continue }
+            if let r = node.frame, r.isEmpty || visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
+            if let r = node.frame, !r.isEmpty, visibleIntersection(r, in: windowFrame, minSide: 16) != nil {
+                if node.classes.contains("xgplayer-paused") { sawPaused = true; break }
+                if node.classes.contains("xgplayer-playing") { sawPlaying = true }
+                if visibleIntersection(r, in: windowFrame, minSide: 120) != nil && node.classes.contains("LivePlayer_Preview") {
+                    sawPlaying = true
+                }
+            }
+            guard !["AXStaticText", "AXImage", "AXLink"].contains(node.role) else { continue }
+            for childRef in node.children {
+                guard queue.count < 160, let child = try? reader.read(childRef) else { break }
+                queue.append(child)
+            }
+        }
+        return sawPaused ? .paused : (sawPlaying ? .playing : .unknown)
+    }
+
+    private func detectAXPlaybackStateLocked(app: NSRunningApplication?) -> PlaybackProbeState {
+        guard !usesMockKeys, let app, isAccessibilityTrusted() else { return .unknown }
+        let d = DispatchTime.now() + .milliseconds(180)
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        guard let win = focusedOrFirstWindow(axApp: axApp, until: d), let frame = axFrame(of: win, until: d),
+              let page = businessWebArea(in: win, until: d) else { return .unknown }
+        let rootEl = slideList(in: page, until: d) ?? page
+        return Self.classifyPlayerPlaybackState(in: CommentNode(element: rootEl), windowFrame: frame, reader: CommentReader(deadline: d, limit: 160))
+    }
+
+    private func isDouyinCurrentlyPlayingLocked(app: NSRunningApplication?) -> Bool {
+        switch detectAXPlaybackStateLocked(app: app) {
+        case .paused: return false
+        case .playing: return true
+        case .unknown: return systemAudio.isProcessOutputRunning(bundleIDPrefix: Self.douyinBundleID, rootPID: app?.processIdentifier)
+        }
+    }
+
+    private func silenceDouyinForSleepLocked(generation: UInt64) -> Bool {
+        guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return false }
+        let app = douyinRunningApp(), hasTarget = usesMockKeys || app != nil
+        let wasPlaying = hasTarget && isDouyinCurrentlyPlayingLocked(app: app)
+        var confirmedPaused = !wasPlaying
+        if wasPlaying, usesMockKeys || (isAccessibilityTrusted() && ensureDouyinFocusedLocked(app) == nil) {
+            guard isSleepCurrent(generation) else { return false }
+            escapeTextInputFocusIfNeededLocked(app: app)
+            whileSleepIsCurrent(generation) {
+                if postKeyboardTap(keyCode: 49, flags: [], synchronous: true) { confirmedPaused = true }
+            }
+        }
+        guard isSleepCurrent(generation) else { return false }
+        let beforeAudio = systemAudio.state()
+        if beforeAudio.muted {
+            return isSleepCurrent(generation)
+        }
+        if systemAudio.setMuted(true) {
+            stateLock.withLockUnchecked { $0.sleepAudioHold = .systemMuted(confirmedPaused: confirmedPaused) }
+            notifyStateChanged()
+            return isSleepCurrent(generation)
+        }
+        if hasTarget, usesMockKeys || (isAccessibilityTrusted() && ensureDouyinFocusedLocked(app) == nil) {
+            var completed = 0
+            for i in 0..<Self.hdmiSleepDuckSteps {
+                guard isSleepCurrent(generation), postShiftKey(27) else { break }
+                completed += 1
+                if i + 1 < Self.hdmiSleepDuckSteps { usleep(12_000) }
+            }
+            if completed > 0 { stateLock.withLockUnchecked { $0.sleepAudioHold = .inAppDucked(steps: completed) } }
+        }
+        return isSleepCurrent(generation)
+    }
+
+    private func clearSleepAudioHold() {
+        stateLock.withLockUnchecked { $0.sleepAudioHold = nil }
+    }
+
+    private func restoreSleepAudioOnUnlockIfSafe() {
+        let hold = stateLock.withLockUnchecked(\.sleepAudioHold)
+        guard case .systemMuted(let confirmedPaused) = hold else { return }
+        if !confirmedPaused {
+            let playing = systemAudio.isProcessOutputRunning(bundleIDPrefix: Self.douyinBundleID, rootPID: douyinRunningApp()?.processIdentifier)
+            if playing { return }
+        }
+        let consumed = stateLock.withLockUnchecked { s -> Bool in
+            guard case .systemMuted = s.sleepAudioHold else { return false }
+            s.sleepAudioHold = nil; return true
+        }
+        if consumed, !isDryRunSmokeTest || usesMockKeys {
+            _ = systemAudio.setMuted(false)
+            notifyStateChanged()
+        }
+    }
+
+    private func restoreSleepAudioIfNeeded(onActionQueue: Bool) {
+        let hold = stateLock.withLockUnchecked { s -> SleepAudioHold? in defer { s.sleepAudioHold = nil }; return s.sleepAudioHold }
+        guard let hold else { return }
+        switch hold {
+        case .systemMuted:
+            guard !isDryRunSmokeTest || usesMockKeys else { return }
+            _ = systemAudio.setMuted(false)
+            notifyStateChanged()
+        case .inAppDucked(let steps) where steps > 0:
+            guard !isDryRunSmokeTest || usesMockKeys else { return }
+            let restore = {
+                guard self.usesMockKeys || self.ensureDouyinFocusedLocked() == nil else { return }
+                for i in 0..<steps {
+                    guard self.postShiftKey(24) else { break }
+                    if i + 1 < steps { usleep(12_000) }
+                }
+            }
+            if onActionQueue { restore() } else { actionQueue.sync(execute: restore) }
+        default: break
+        }
+    }
+
     // MARK: - Focus, Launch & Feed Settling
 
     /// The default budget covers three AX calls at their 0.15 s cap plus the activation wait. An unbounded call to a busy Douyin takes
     /// 1.5 s, holding `actionQueue` past the phone's 3 s timeout while later swipes pile up behind it.
     private func ensureDouyinFocusedLocked(_ target: NSRunningApplication? = nil, until deadline: DispatchTime = .now() + .milliseconds(800)) -> String? {
         guard isAccessibilityTrusted() else { return "未授予辅助功能权限，请在 Mac「躺刷」窗口中授权" }
-        guard let app = target ?? douyinRunningApp() else { return "抖音未运行，请先点「一键开刷」" }
+        guard let app = target ?? douyinRunningApp(), !app.isTerminated else { return "抖音未运行，请先点「一键开刷」" }
         if app.isHidden { app.unhide() }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        if let win = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline.prepareAX(win) {
+            AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            if !app.isActive { AXUIElementPerformAction(win, kAXRaiseAction as CFString) }
+        }
         if !app.isActive {
             guard DispatchTime.now() < deadline else { return Self.notFrontmostError }
-            let axApp = AXUIElementCreateApplication(app.processIdentifier)
             if deadline.prepareAX(axApp) { AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
-            if let win = focusedOrFirstWindow(axApp: axApp, until: deadline), deadline.prepareAX(win) { AXUIElementPerformAction(win, kAXRaiseAction as CFString) }
             guard DispatchTime.now() < deadline else { return app.isActive ? nil : Self.notFrontmostError }
             app.activate(options: [.activateAllWindows])
             guard poll(until: min(deadline, .now() + .milliseconds(320)), step: 0.015, { app.isActive }) else { return Self.notFrontmostError }
             actionTrace?.mark("activated"); Thread.sleep(forTimeInterval: max(0, min(0.03, deadline.secondsRemaining)))
         }
         actionTrace?.mark("focused"); return nil
+    }
+
+    /// Checks up to 3 ancestor levels so rich-text `contenteditable` comment inputs (whose caret lands on an inner `AXStaticText` / `AXGroup`)
+    /// are detected identically to native `AXTextField` / `AXTextArea` / `AXComboBox` / `AXSearchField` controls.
+    static func isTextInputFocusChain(_ chain: [(role: String, subrole: String?, editable: Bool)]) -> Bool {
+        chain.prefix(3).contains { item in
+            textInputRoles.contains(item.role) || (item.subrole.map(textInputRoles.contains) ?? false) || item.editable
+        }
+    }
+    static func safeFocusEscapePoint(in windowBounds: CGRect) -> CGPoint {
+        CGPoint(x: min(windowBounds.maxX - 16, windowBounds.minX + 16), y: min(windowBounds.maxY - 20, windowBounds.minY + 56))
+    }
+
+    private func focusedTextInputElement(axApp: AXUIElement, until d: DispatchTime) -> AXUIElement? {
+        guard d.prepareAX(axApp, cap: 0.08) else { return nil }
+        var rawFocused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &rawFocused) == .success,
+              let start = decodeAXElement(rawFocused) else { return nil }
+        var current: AXUIElement? = start, candidate: AXUIElement?
+        var chain: [(role: String, subrole: String?, editable: Bool)] = []
+        for _ in 0..<3 {
+            guard let el = current, let vals = CommentReader.batchValues([kAXRoleAttribute, kAXSubroleAttribute, "AXEditable", kAXParentAttribute], of: el, until: d, cap: 0.08),
+                  let role = vals[0] as? String else { break }
+            let subrole = vals[1] as? String
+            let editable = (vals[2] as? Bool == true) || ((vals[2] as? NSNumber)?.boolValue == true)
+            chain.append((role: role, subrole: subrole, editable: editable))
+            if Self.isTextInputFocusChain([chain.last!]) { candidate = el; break }
+            current = decodeAXElement(vals[3])
+        }
+        return Self.isTextInputFocusChain(chain) ? (candidate ?? start) : nil
+    }
+
+    private func escapeTextInputFocusIfNeededLocked(app: NSRunningApplication? = nil) {
+        if let focusInspector {
+            if focusInspector.isTextInputFocused() { focusInspector.escapeFocus() }
+            return
+        }
+        guard !usesMockKeys, isAccessibilityTrusted(), let targetApp = app ?? douyinRunningApp(), !targetApp.isTerminated else { return }
+        let d = DispatchTime.now() + .milliseconds(120), axApp = AXUIElementCreateApplication(targetApp.processIdentifier)
+        guard let inputEl = focusedTextInputElement(axApp: axApp, until: d) else { return }
+        if d.prepareAX(inputEl, cap: 0.08) {
+            AXUIElementSetAttributeValue(inputEl, kAXFocusedAttribute as CFString, kCFBooleanFalse)
+        }
+        usleep(15_000)
+        guard focusedTextInputElement(axApp: axApp, until: .now() + .milliseconds(80)) != nil else { return }
+        let checkDeadline = DispatchTime.now() + .milliseconds(80)
+        let win = focusedOrFirstWindow(axApp: axApp, until: checkDeadline)
+        let winVals = win.flatMap { CommentReader.batchValues(["AXFullScreen", kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute], of: $0, until: checkDeadline, cap: 0.08) }
+        let isFS = (winVals?[0] as? Bool == true) || ((winVals?[0] as? NSNumber)?.boolValue == true) || (winVals?[1] as? String == "AXFullScreenWindow")
+        let winFrame = winVals.flatMap { decodeAXRect(pos: $0[2], size: $0[3]) }
+        let fullGeom = winFrame.map { wf in activeDisplays().contains { Self.isFullScreenGeometry(wf, on: $0.bounds) } } ?? false
+        if !isFS && !fullGeom {
+            _ = postKeyboardTap(keyCode: 53, flags: [], synchronous: true)
+            usleep(20_000)
+            if focusedTextInputElement(axApp: axApp, until: .now() + .milliseconds(80)) == nil { return }
+        }
+        if let onScreen = DouyinWindow.onScreen(pid: targetApp.processIdentifier, mainFrame: winFrame) {
+            let pt = Self.safeFocusEscapePoint(in: onScreen.bounds)
+            if onScreen.isVisible(at: pt) { _ = postMouseClick(at: pt, app: targetApp); usleep(15_000) }
+        }
     }
 
     static func classifyFeedState(urlString: String?, hasSlideList: Bool = false) -> DouyinFeedState {
@@ -597,38 +1099,72 @@ final class DouyinController {
 
     private func markFeedSettling(_ s: inout SharedState) {
         guard feedProbingEnabled else { s.feedSettling = nil; return }
+        s.feedStableCount = 0
         s.feedSettleCount &+= 1; s.feedSettling = (s.launchGeneration, s.manualNavigationGeneration, s.feedSettleCount, false)
     }
     private func beginFeedSettling() { stateLock.withLockUnchecked { markFeedSettling(&$0) } }
 
     func refreshFeedStateAsync(for pid: pid_t?, trusted: Bool) {
         guard feedProbingEnabled else { return }
-        let gen: WatchGeneration? = stateLock.withLockUnchecked { s in
-            guard !s.feed.opening, !s.feedRefreshPending, !s.isFeedSettling,
-                  s.feedPID != pid || Date().timeIntervalSince(s.feedUpdatedAt) >= Self.feedFreshness else { return nil }
-            s.feedRefreshPending = true; return (s.launchGeneration, s.manualNavigationGeneration)
+        if dryRunFeed == nil && pid == nil {
+            let changed = stateLock.withLockUnchecked { s -> Bool in
+                guard !s.feed.opening else { return false }
+                s.enhancedPID = nil
+                let changed = s.feed.state != .notRunning || s.feed.seriesTitle != nil || s.feedPID != nil
+                s.feed.state = .notRunning; s.feed.seriesTitle = nil; s.feedPID = nil; s.feedUpdatedAt = Date()
+                return changed
+            }
+            if changed { notifyStateChanged() }
+            return
         }
-        guard let gen else { return }
+        let now = Date()
+        let task: (gen: WatchGeneration, includeSeries: Bool)? = stateLock.withLockUnchecked { s in
+            guard !s.feed.opening, !s.feedRefreshPending, !s.isFeedSettling else { return nil }
+            let clientActive = dryRunFeed != nil ||
+                RemoteActivity(clientSeenAt: s.lastClientSeenAt, actionLabel: nil, actionAt: nil, holdingRequest: s.heldClientRequests > 0).clientConnected(at: now)
+            let freshness: TimeInterval
+            if dryRunFeed != nil || s.feedPID != pid || (clientActive && !s.feedIncludesSeries) {
+                freshness = s.feedPID != pid || (clientActive && !s.feedIncludesSeries) ? 0 : Self.feedFreshness
+            } else if s.observedHost?.frontmost == false && s.feedStableCount >= 1 {
+                freshness = 10.0
+            } else {
+                switch s.feedStableCount {
+                case ..<2: freshness = Self.feedFreshness
+                case 2: freshness = 3.0
+                case 3: freshness = 6.0
+                default: freshness = 10.0
+                }
+            }
+            guard s.feedPID != pid || now.timeIntervalSince(s.feedUpdatedAt) >= freshness else { return nil }
+            s.feedRefreshPending = true
+            return ((s.launchGeneration, s.manualNavigationGeneration), clientActive)
+        }
+        guard let task else { return }
         feedQueue.async {
             defer { self.stateLock.withLockUnchecked { $0.feedRefreshPending = false } }
-            guard self.stateLock.withLockUnchecked({ $0.launchGeneration == gen.launch }) else { return }
-            self.commitFeedReading(self.readFeed(pid: pid, trusted: trusted), pid: pid, generation: gen, fresh: true)
+            guard self.stateLock.withLockUnchecked({ $0.launchGeneration == task.gen.launch }) else { return }
+            let reading = self.readFeed(pid: pid, trusted: trusted, includeSeries: task.includeSeries)
+            self.commitFeedReading(reading, pid: pid, generation: task.gen, fresh: true, includesSeries: task.includeSeries)
         }
     }
 
-    private func readFeed(pid: pid_t?, trusted: Bool) -> DouyinFeedReading {
+    private func readFeed(pid: pid_t?, trusted: Bool, includeSeries: Bool = true) -> DouyinFeedReading {
         if let dryRunFeed { return dryRunFeed.probe(pid, trusted) }
-        let t0 = DispatchTime.now().uptimeNanoseconds, r = probeFeed(pid: pid, trusted: trusted, includeSeries: true)
+        let t0 = DispatchTime.now().uptimeNanoseconds, r = probeFeed(pid: pid, trusted: trusted, includeSeries: includeSeries)
         let msg = "feed read | total \(RequestTrace.milliseconds(DispatchTime.now().uptimeNanoseconds - t0))"
         RequestTrace.log.debug("\(msg, privacy: .public)"); return r
     }
 
-    private func commitFeedReading(_ reading: DouyinFeedReading, pid: pid_t?, generation: WatchGeneration, fresh: Bool) {
+    private func commitFeedReading(_ reading: DouyinFeedReading, pid: pid_t?, generation: WatchGeneration, fresh: Bool, includesSeries: Bool = true) {
         let changed = stateLock.withLockUnchecked { s -> Bool in
             guard s.launchGeneration == generation.launch, s.manualNavigationGeneration == generation.manual else { return false }
-            let changed = s.feed.state != reading.state || s.feed.seriesTitle != reading.seriesTitle || s.feedPID != pid
+            let effectiveSeries = includesSeries ? reading.seriesTitle : (s.feedPID == pid ? s.feed.seriesTitle : nil)
+            let changed = s.feed.state != reading.state || s.feed.seriesTitle != effectiveSeries || s.feedPID != pid
             if s.feedPID != pid || (reading.state == .recommend && s.feed.state != .recommend) { s.feed.error = nil }
-            s.feed.state = reading.state; s.feed.seriesTitle = reading.seriesTitle; s.feedPID = pid; s.feedUpdatedAt = fresh ? Date() : .distantPast
+            s.feed.state = reading.state; s.feed.seriesTitle = effectiveSeries; s.feedPID = pid
+            s.feedIncludesSeries = includesSeries
+            s.feedStableCount = (!changed && fresh) ? min(8, s.feedStableCount + 1) : (fresh ? 1 : 0)
+            s.feedUpdatedAt = fresh ? Date() : .distantPast
             return changed
         }
         if changed { notifyStateChanged() }
@@ -690,15 +1226,20 @@ final class DouyinController {
     @discardableResult
     private func finishWatching(app: NSRunningApplication?, generation: WatchGeneration, cold: Bool) -> ActionOutcome {
         let deadline = Date().addingTimeInterval(10); var app = app, state = DouyinFeedState.unknown, error: String?
-        if cold { (app, error) = openDouyin(until: deadline) }
+        if cold { (app, error) = openDouyin(until: deadline, launchGeneration: generation.launch) }
+        guard isLaunchCurrent(generation.launch) else { return .fail("开刷已取消") }
         if error == nil, var target = app { (state, error) = enterRecommendation(app: &target, windowDeadline: deadline, cold: cold, generation: generation); app = target }
+        guard isLaunchCurrent(generation.launch) else { return .fail("开刷已取消") }
         let pid = douyinRunningApp()?.processIdentifier
         if pid == nil { state = .notRunning } else if pid != app?.processIdentifier { state = .unknown }
         if state != .recommend && error == nil { error = "未能确认推荐流，请重试" }
-        stateLock.withLockUnchecked { s in
-            guard generation.launch == s.launchGeneration else { return }
-            s.feed = DouyinFeedSnapshot(state: state, opening: false, error: error); s.feedPID = pid; s.feedUpdatedAt = .distantPast
+        let committed = stateLock.withLockUnchecked { s -> Bool in
+            guard generation.launch == s.launchGeneration else { return false }
+            s.feed = DouyinFeedSnapshot(state: state, opening: false, error: error)
+            s.feedPID = pid; s.feedStableCount = 0; s.feedUpdatedAt = .distantPast
+            return true
         }
+        guard committed else { return .fail("开刷已取消") }
         notifyStateChanged(); if state == .recommend { beginFeedSettling(); scheduleFeedSettle() }
         return ActionOutcome(ok: error == nil, error: error)
     }
@@ -708,53 +1249,84 @@ final class DouyinController {
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true; cfg.createsNewApplicationInstance = false; return cfg
     }
 
-    private func openDouyin(until deadline: Date) -> (NSRunningApplication?, String?) {
+    private func openDouyin(until deadline: Date, launchGeneration: UInt64) -> (NSRunningApplication?, String?) {
         if isDryRunSmokeTest { return (nil, "自检模拟抖音未能启动") }
         guard isDouyinInstalled() else { return (nil, "未在 /Applications 找到抖音.app") }
-        let done = DispatchSemaphore(value: 0); var result: (NSRunningApplication?, String?) = (nil, nil)
-        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: Self.douyinAppPath), configuration: Self.douyinLaunchConfiguration()) { a, e in
-            result = (a, e?.localizedDescription); done.signal()
+        let done = DispatchSemaphore(value: 0)
+        let box = OSAllocatedUnfairLock(initialState: (app: NSRunningApplication?.none, err: String?.none))
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: Self.douyinAppPath), configuration: Self.douyinLaunchConfiguration()) { [weak self] a, e in
+            if let self, let a, self.stateLock.withLockUnchecked({ $0.lastQuitLaunchGeneration > launchGeneration }) {
+                _ = a.terminate()
+            }
+            box.withLock { $0 = (a, e?.localizedDescription) }; done.signal()
         }
-        return done.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success ? result : (nil, "未能及时打开抖音，请重试")
+        while Date() < deadline {
+            guard isLaunchCurrent(launchGeneration) else { return (nil, "开刷已取消") }
+            if done.wait(timeout: .now() + min(0.05, max(0.005, deadline.timeIntervalSinceNow))) == .success {
+                guard isLaunchCurrent(launchGeneration) else { return (nil, "开刷已取消") }
+                return box.withLock { $0 }
+            }
+        }
+        return done.wait(timeout: .now()) == .success ? box.withLock { $0 } : (nil, "未能及时打开抖音，请重试")
     }
 
     static func waitForWindow<App, Window>(of app: inout App, until deadline: Date?, isTerminated: (App) -> Bool,
+                                           shouldContinue: () -> Bool = { true },
                                            runningApp: () -> App?, findWindow: (App) -> Window?) -> Result<Window, DouyinWindowError> {
         var win = findWindow(app)
-        while true {
+        while shouldContinue() {
             if isTerminated(app) { guard let live = runningApp() else { return .failure(.exited) }; app = live; win = findWindow(app) }
             if let win { return .success(win) }
             guard let deadline, Date() < deadline else { return .failure(.notReady) }
-            Thread.sleep(forTimeInterval: 0.1); win = findWindow(app)
+            Thread.sleep(forTimeInterval: 0.06); guard shouldContinue() else { break }; win = findWindow(app)
         }
+        return .failure(.notReady)
     }
 
     private func enterRecommendation(app: inout NSRunningApplication, windowDeadline: Date, cold: Bool, generation: WatchGeneration) -> (DouyinFeedState, String?) {
         let activate = { (t: NSRunningApplication) in if t.isHidden { t.unhide() }; t.activate(options: [.activateAllWindows]) }
         activate(app); guard isAccessibilityTrusted() else { return (.unknown, "请先在 Mac 授予辅助功能权限") }
-        let winRes = Self.waitForWindow(of: &app, until: cold ? windowDeadline : nil, isTerminated: \.isTerminated,
-            runningApp: { guard let n = self.douyinRunningApp() else { return nil }; activate(n); return n },
-            findWindow: { a in let el = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(el, 0.2); return self.focusedOrFirstWindow(axApp: el) })
+        let findWin = { (a: NSRunningApplication) -> AXUIElement? in
+            let el = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(el, 0.2)
+            return self.focusedOrFirstWindow(axApp: el)
+        }
+        var winRes = Self.waitForWindow(of: &app, until: cold ? windowDeadline : nil, isTerminated: \.isTerminated,
+            shouldContinue: { self.isLaunchCurrent(generation.launch) },
+            runningApp: { guard let n = self.douyinRunningApp() else { return nil }; activate(n); return n }, findWindow: findWin)
+        if case .failure(.notReady) = winRes, !cold, isLaunchCurrent(generation.launch) {
+            // Douyin was running in the Dock with its main window closed (`Cmd+W`): send reopen so Electron recreates it.
+            let reopenDeadline = min(windowDeadline, Date().addingTimeInterval(4.5))
+            let (reopened, reopenErr) = openDouyin(until: reopenDeadline, launchGeneration: generation.launch)
+            if let reopened { app = reopened; activate(reopened) }
+            if reopenErr == nil {
+                winRes = Self.waitForWindow(of: &app, until: reopenDeadline, isTerminated: \.isTerminated,
+                    shouldContinue: { self.isLaunchCurrent(generation.launch) },
+                    runningApp: { guard let n = self.douyinRunningApp() else { return nil }; activate(n); return n }, findWindow: findWin)
+            }
+        }
         let window: AXUIElement
         switch winRes { case .success(let f): window = f; case .failure(let e): return (e == .exited ? .notRunning : .unknown, e.rawValue) }
+        guard isLaunchCurrent(generation.launch) else { return (.unknown, "开刷已取消") }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2); AXUIElementSetMessagingTimeout(window, 0.2)
         AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         let targetBounds = moveDouyinWindowToExternalDisplayIfPresent(window: window)
-        let res = switchToRecommendation(app: app, axApp: axApp, window: window, cold: cold)
+        let res = switchToRecommendation(app: app, axApp: axApp, window: window, cold: cold, launchGeneration: generation.launch)
         guard res.0 == .recommend else { return res }
         let ready = poll(until: .now() + 0.4, step: 0.06) {
-            app.isActive && (targetBounds.map { b in self.axFrame(of: window).map { b.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false } ?? true)
+            !self.isLaunchCurrent(generation.launch) ||
+                (app.isActive && (targetBounds.map { b in self.axFrame(of: window).map { b.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false } ?? true))
         }
         skipInitialLivePreviewsIfNeeded(app: app, window: window, generation: generation, until: .now() + .milliseconds(400))
         return (.recommend, ready && app.isActive ? nil : (app.isActive ? "推荐流已就绪，未能确认窗口在大屏" : "推荐流已就绪，未能唤起抖音到前台"))
     }
 
-    private func switchToRecommendation(app: NSRunningApplication, axApp: AXUIElement, window: AXUIElement, cold: Bool) -> (DouyinFeedState, String?) {
+    private func switchToRecommendation(app: NSRunningApplication, axApp: AXUIElement, window: AXUIElement,
+                                        cold: Bool, launchGeneration: UInt64) -> (DouyinFeedState, String?) {
         enableElectronAX(axApp, pid: app.processIdentifier)
-        var retried = false, state = DouyinFeedState.unknown
+        var retried = false, dismissedOverlay = false, state = DouyinFeedState.unknown
         func currentPage(_ d: DispatchTime) -> AXUIElement? {
             let p = businessWebArea(in: window, until: d)
             if p == nil && !retried && DispatchTime.now() < d { enableElectronAX(axApp, pid: app.processIdentifier, force: true); retried = true }
@@ -764,39 +1336,135 @@ final class DouyinController {
             let url = CommentReader.batchValues([kAXURLAttribute], of: page, until: d).flatMap { decodeAXURL($0[0]) }, s = Self.classifyFeedState(urlString: url)
             return (s == .other || s == .discover) ? Self.classifyFeedState(urlString: url, hasSlideList: slideList(in: page, until: d) != nil) : s
         }
-        let deadline = DispatchTime.now() + (cold ? 8.0 : 1.2)
+        func waitRecommend(until end: DispatchTime) -> Bool {
+            poll(until: end, step: 0.08) {
+                guard self.isLaunchCurrent(launchGeneration) else { return true }
+                if app.isTerminated { state = .notRunning; return true }
+                state = currentPage(end).map { stateOf($0, until: end) } ?? .unknown
+                return state == .recommend
+            } && state == .recommend && isLaunchCurrent(launchGeneration)
+        }
+        let deadline = DispatchTime.now() + (cold ? 8.0 : 1.8)
         repeat {
+            guard isLaunchCurrent(launchGeneration) else { return (.unknown, "开刷已取消") }
             if app.isTerminated { return (.notRunning, "抖音已退出") }
             let page = currentPage(deadline); state = page.map { stateOf($0, until: deadline) } ?? .unknown
             if state == .recommend { return (state, nil) }
-            if let page, state != .unknown, let link = recommendationLink(in: page, until: deadline) {
-                guard AXUIElementPerformAction(link, kAXPressAction as CFString) == .success else { return (state, "未能点击「推荐」，请重试") }
-                let cEnd = DispatchTime.now() + (cold ? 3.0 : 2.5)
-                let ok = poll(until: cEnd, step: 0.1) {
-                    if app.isTerminated { state = .notRunning; return true }
-                    state = currentPage(cEnd).map { stateOf($0, until: cEnd) } ?? .unknown; return state == .recommend
+            if let page, state != .unknown {
+                if !dismissedOverlay, hasBlockingModalOverlay(in: page, window: window, until: min(deadline, .now() + .milliseconds(160))) {
+                    dismissedOverlay = true
+                    dismissOverlayForRecommendation(app: app, window: window, page: page, until: min(deadline, .now() + .milliseconds(250)))
+                    continue
                 }
-                if state == .notRunning { return (.notRunning, "抖音已退出") }
-                return ok ? (.recommend, nil) : (state, "已点击「推荐」，但未能确认进入推荐流")
+                if let link = recommendationLink(in: page, until: deadline) {
+                    let pressOK = AXUIElementPerformAction(link, kAXPressAction as CFString) == .success
+                    if pressOK && waitRecommend(until: .now() + .milliseconds(850)) { return (.recommend, nil) }
+                    if state == .notRunning || !isLaunchCurrent(launchGeneration) {
+                        return state == .notRunning ? (.notRunning, "抖音已退出") : (.unknown, "开刷已取消")
+                    }
+                    // Fallback: dismiss any popup/overlay intercepting the nav bar, then use hit-verified coordinate click if AXPress did not enter recommend.
+                    if !dismissedOverlay {
+                        dismissedOverlay = true
+                        dismissOverlayForRecommendation(app: app, window: window, page: page, until: .now() + .milliseconds(250))
+                    }
+                    let refreshedPage = currentPage(.now() + .milliseconds(350)) ?? page
+                    let targetLink = recommendationLink(in: refreshedPage, until: .now() + .milliseconds(350)) ?? link
+                    let clicked = (pressOK ? false : AXUIElementPerformAction(targetLink, kAXPressAction as CFString) == .success) ||
+                        safeClickRecommendationLink(targetLink, app: app, axApp: axApp, window: window, until: .now() + .milliseconds(450))
+                    guard pressOK || clicked else { return (state, "未能点击「推荐」，请重试") }
+                    let ok = waitRecommend(until: .now() + (cold ? 2.6 : 2.0))
+                    if state == .notRunning { return (.notRunning, "抖音已退出") }
+                    if !isLaunchCurrent(launchGeneration) { return (.unknown, "开刷已取消") }
+                    return ok ? (.recommend, nil) : (state, "已点击「推荐」，但未能确认进入推荐流")
+                } else if !dismissedOverlay {
+                    dismissedOverlay = true
+                    dismissOverlayForRecommendation(app: app, window: window, page: page, until: min(deadline, .now() + .milliseconds(250)))
+                    continue
+                }
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: 0.08)
         } while DispatchTime.now() < deadline
         return (state, state == .unknown ? "未能读取抖音页面，请重试" : "找不到「推荐」入口，请手动切换")
     }
 
+    private static let modalCloseMarkers = ["dy-account-close", "island-close", "modal-close", "dialog-close", "popup-close", "close-btn"]
+    private static let modalOverlayMarkers = ["AXDialog", "AXSystemDialog", "AXSheet"]
+
+    private func hasBlockingModalOverlay(in page: AXUIElement, window: AXUIElement, until d: DispatchTime) -> Bool {
+        axFind(in: window, attrs: [kAXRoleAttribute, kAXSubroleAttribute, "AXDOMIdentifier", "AXDOMClassList"], limit: 90, until: d) { v in
+            if let sub = v[1] as? String, Self.modalOverlayMarkers.contains(sub) { return true }
+            let domID = (v[2] as? String ?? "").lowercased(), classes = (v[3] as? [String] ?? []).map { $0.lowercased() }
+            if domID == "douyin-navigation" || domID == "slidelist" || domID == "recommend-slidelist" { return false }
+            if Self.modalCloseMarkers.contains(where: { m in domID.contains(m) || classes.contains(where: { $0.contains(m) }) }) { return true }
+            return nil
+        } != nil
+    }
+
+    private func dismissOverlayForRecommendation(app: NSRunningApplication, window: AXUIElement, page: AXUIElement, until d: DispatchTime) {
+        if let closeBtn = axFind(in: window, attrs: [kAXRoleAttribute, "AXDOMIdentifier", "AXDOMClassList", kAXDescriptionAttribute], limit: 110, until: d, decide: { v in
+            let role = v[0] as? String ?? "", domID = (v[1] as? String ?? "").lowercased()
+            if domID == "douyin-navigation" || domID == "slidelist" { return false }
+            let classes = (v[2] as? [String] ?? []).map { $0.lowercased() }, desc = (v[3] as? String ?? "").trimmed
+            if (role == "AXButton" || role == "AXImage") &&
+               (desc == "关闭" || Self.modalCloseMarkers.contains(where: { m in domID.contains(m) || classes.contains(where: { $0.contains(m) }) })) {
+                return true
+            }
+            return nil
+        }), AXUIElementPerformAction(closeBtn, kAXPressAction as CFString) == .success {
+            Thread.sleep(forTimeInterval: 0.16); return
+        }
+        let winVals = CommentReader.batchValues(["AXFullScreen", kAXSubroleAttribute], of: window, until: d, cap: 0.08)
+        let isNativeFS = (winVals?[0] as? Bool == true) || ((winVals?[0] as? NSNumber)?.boolValue == true) || (winVals?[1] as? String == "AXFullScreenWindow")
+        guard !isNativeFS else { return }
+        _ = actionQueue.sync { () -> Bool in
+            guard app.isActive || ensureDouyinFocusedLocked(app, until: .now() + .milliseconds(250)) == nil else { return false }
+            escapeTextInputFocusIfNeededLocked(app: app)
+            return postKeyboardTap(keyCode: 53, flags: [], synchronous: true)
+        }
+        Thread.sleep(forTimeInterval: 0.16)
+    }
+
+    private func safeClickRecommendationLink(_ link: AXUIElement, app: NSRunningApplication, axApp: AXUIElement,
+                                             window: AXUIElement, until d: DispatchTime) -> Bool {
+        guard let winFrame = axFrame(of: window, until: d),
+              let onScreen = DouyinWindow.onScreen(pid: app.processIdentifier, mainFrame: winFrame) else { return false }
+        let linkFrame = axFrame(of: link, until: d) ??
+            CommentReader.batchValues([kAXParentAttribute], of: link, until: d).flatMap { decodeAXElement($0[0]) }.flatMap { axFrame(of: $0, until: d) }
+        guard let vis = visibleIntersection(linkFrame, in: onScreen.bounds, minSide: 10) else { return false }
+        let pt = CGPoint(x: vis.midX, y: vis.midY)
+        guard onScreen.isVisible(at: pt), d.prepareAX(axApp, cap: 0.10) else { return false }
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(axApp, Float(pt.x), Float(pt.y), &hitRef) == .success, var el = hitRef else { return false }
+        var verifiedInNav = false
+        for _ in 0..<12 {
+            if CFEqual(el, link) { verifiedInNav = true; break }
+            guard let vals = CommentReader.batchValues([kAXParentAttribute, "AXDOMIdentifier", "AXDOMClassList"], of: el, until: d, cap: 0.08) else { break }
+            let domID = vals[1] as? String ?? "", cls = vals[2] as? [String] ?? []
+            if domID == "douyin-navigation" || cls.contains("tab-recommend") { verifiedInNav = true; break }
+            guard let parent = decodeAXElement(vals[0]) else { break }
+            el = parent
+        }
+        guard verifiedInNav else { return false }
+        return actionQueue.sync {
+            guard app.isActive || ensureDouyinFocusedLocked(app, until: .now() + .milliseconds(250)) == nil else { return false }
+            return postMouseClick(at: pt, app: app)
+        }
+    }
+
     private func enableElectronAX(_ app: AXUIElement, pid: pid_t? = nil, force: Bool = false, until d: DispatchTime? = nil) {
-        guard force || pid == nil || enhancedPID != pid else { return }
+        let alreadyEnhanced = pid != nil && !force && stateLock.withLockUnchecked { $0.enhancedPID == pid }
+        guard !alreadyEnhanced else { return }
         for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] where d?.prepareAX(app) != false {
             AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue)
         }
-        if let pid { enhancedPID = pid }
+        if let pid { stateLock.withLockUnchecked { $0.enhancedPID = pid } }
     }
 
     // MARK: - Unified Batch AX Traversal & Live-Preview Guard
 
     /// Single-pass feed & series probe using batch AX reads (`AXUIElementCopyMultipleAttributeValues`).
     private func probeFeed(pid: pid_t?, trusted: Bool, includeSeries: Bool) -> DouyinFeedReading {
-        guard let pid else { enhancedPID = nil; return DouyinFeedReading(state: .notRunning, seriesTitle: nil) }
+        guard let pid else { stateLock.withLockUnchecked { $0.enhancedPID = nil }; return DouyinFeedReading(state: .notRunning, seriesTitle: nil) }
         guard trusted else { return DouyinFeedReading(state: .unknown, seriesTitle: nil) }
         let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.2); enableElectronAX(app, pid: pid)
         let d = DispatchTime.now() + .milliseconds(350)
@@ -856,13 +1524,39 @@ final class DouyinController {
     private func axFrame(of el: AXUIElement, until d: DispatchTime? = nil) -> CGRect? {
         CommentReader.batchValues([kAXPositionAttribute, kAXSizeAttribute], of: el, until: d).flatMap { decodeAXRect(pos: $0[0], size: $0[1]) }
     }
+    static func isFullScreenGeometry(_ windowFrame: CGRect, on displayBounds: CGRect) -> Bool {
+        displayBounds.width >= 640 && displayBounds.height >= 480 &&
+            abs(windowFrame.minX - displayBounds.minX) <= 4 && abs(windowFrame.minY - displayBounds.minY) <= 4 &&
+            windowFrame.width >= displayBounds.width - 8 && windowFrame.height >= displayBounds.height - 8
+    }
+
+    static func selectExternalDisplayPlacement(displays: [DisplayDescriptor], windowFrame: CGRect?,
+                                               isAXFullScreen: Bool) -> (targetDisplay: CGRect?, resizeTo: CGRect?) {
+        guard !isAXFullScreen else { return (nil, nil) }
+        guard let ext = displays.filter(\.isUsableExternal)
+            .max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })?.bounds else {
+            return (nil, nil)
+        }
+        if let wf = windowFrame, displays.contains(where: { ($0.builtin || $0.isUsableExternal) && isFullScreenGeometry(wf, on: $0.bounds) }) {
+            return (ext.contains(CGPoint(x: wf.midX, y: wf.midY)) ? ext : nil, nil)
+        }
+        let target = CGRect(x: ext.origin.x, y: ext.origin.y + 28, width: ext.width, height: max(300, ext.height - 28))
+        return (ext, target)
+    }
+
     private func moveDouyinWindowToExternalDisplayIfPresent(window: AXUIElement) -> CGRect? {
-        guard let b = activeDisplays().first(where: { !$0.builtin })?.bounds else { return nil }
-        var origin = CGPoint(x: b.origin.x, y: b.origin.y + 28), size = CGSize(width: b.width, height: max(300, b.height - 28))
-        if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p) }
-        if let s = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s) }
-        if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p) }
-        AXUIElementPerformAction(window, kAXRaiseAction as CFString); return b
+        let vals = CommentReader.batchValues(["AXFullScreen", kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute], of: window, until: .now() + .milliseconds(150))
+        let isFS = (vals?[0] as? Bool == true) || ((vals?[0] as? NSNumber)?.boolValue == true) || (vals?[1] as? String == "AXFullScreenWindow")
+        let winFrame = vals.flatMap { decodeAXRect(pos: $0[2], size: $0[3]) }
+        let plan = Self.selectExternalDisplayPlacement(displays: activeDisplays(), windowFrame: winFrame, isAXFullScreen: isFS)
+        if let rect = plan.resizeTo {
+            var origin = rect.origin, size = rect.size
+            if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p) }
+            if let s = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s) }
+            if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p) }
+        }
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        return plan.targetDisplay
     }
 
     private static let recommendCardClasses: Set<String> = ["dySwiperSlide", "page-recommend-container", "sliderVideo", "MediaNotSupportStyleFullScreen", "LivePlayer_Preview"]
@@ -948,9 +1642,13 @@ final class DouyinController {
     }
 
     private func handleFullscreenLocked() -> ActionOutcome {
-        if usesMockKeys { return postKeyboardTap(keyCode: 4, flags: []) ? .success : .fail("发送按键事件失败") }
+        if usesMockKeys {
+            escapeTextInputFocusIfNeededLocked()
+            return postKeyboardTap(keyCode: 4, flags: []) ? .success : .fail("发送按键事件失败")
+        }
         guard let app = douyinRunningApp() else { return .fail("抖音未运行，请先点「一键开刷」") }
         let d = DispatchTime.now() + .milliseconds(250); if let err = ensureDouyinFocusedLocked(app, until: d) { return .fail(err) }
+        escapeTextInputFocusIfNeededLocked(app: app)
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         if let win = focusedOrFirstWindow(axApp: axApp, until: d), let frame = axFrame(of: win, until: d) {
             var page = businessWebArea(in: win, until: d)
@@ -962,24 +1660,33 @@ final class DouyinController {
 
     // MARK: - Async Ordered KeyTap, Scroll, Mouse & Audio
 
+    private func setSpeedHoldFlagLocked(_ holding: Bool) {
+        speedHolding = holding
+        stateLock.withLockUnchecked { $0.speedHolding = holding }
+    }
+    private func releaseSpeedHoldAsync() {
+        guard stateLock.withLockUnchecked(\.speedHolding) else { return }
+        actionQueue.async { self.releaseSpeedHoldIfNeededLocked() }
+    }
+
     private func setSpeedHoldLocked(_ active: Bool) -> ActionOutcome {
         speedWatchdogTimer?.cancel(); speedWatchdogTimer = nil; flushPendingKeyUpLocked()
         if active {
             if !usesMockKeys, let err = ensureDouyinFocusedLocked() { return .fail(err) }
             guard postKeyboardEvent(keyCode: 124, keyDown: true, flags: []) else { return .fail("发送长按倍速事件失败") }
-            speedHolding = true
+            setSpeedHoldFlagLocked(true)
             let timer = DispatchSource.makeTimerSource(queue: actionQueue); timer.schedule(deadline: .now() + .seconds(60))
             timer.setEventHandler { [weak self] in self?.releaseSpeedHoldIfNeededLocked() }
             speedWatchdogTimer = timer; timer.resume(); return .success
         }
-        let wasHolding = speedHolding; speedHolding = false
+        let wasHolding = speedHolding; setSpeedHoldFlagLocked(false)
         guard usesMockKeys || isAccessibilityTrusted() else { return .fail("未授予辅助功能权限") }
         if wasHolding || douyinRunningApp() != nil { _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
         return .success
     }
     private func releaseSpeedHoldIfNeededLocked() {
         speedWatchdogTimer?.cancel(); speedWatchdogTimer = nil
-        if speedHolding { speedHolding = false; _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
+        if speedHolding { _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []); setSpeedHoldFlagLocked(false) }
     }
     private func flushPendingKeyUpLocked() {
         guard let p = pendingKeyUp else { return }; pendingKeyUp = nil; p.timer.cancel()
@@ -1074,16 +1781,18 @@ final class DouyinController {
         case "volume_up": change = .step(6)
         case "volume_down": change = .step(-6)
         case "mute_toggle":
-            if isDryRunSmokeTest { return .success }
+            if isDryRunSmokeTest && !usesMockKeys { return .success }
+            clearSleepAudioHold()
             guard systemAudio.state().volumeAdjustable else { return .fail("当前 HDMI 输出不支持系统静音，请滑动右侧调节音量") }
             return systemAudio.toggleMute() ? .success : .fail("切换静音失败")
         default: return nil
         }
-        if isDryRunSmokeTest { return .success }
+        if isDryRunSmokeTest && !usesMockKeys { return .success }
+        clearSleepAudioHold()
         guard systemAudio.state().volumeAdjustable else {
             let delta = change.fallbackDelta; guard delta != 0 else { return .success }
             return actionQueue.sync {
-                if let err = ensureDouyinFocusedLocked() { return .fail(err) }
+                if !usesMockKeys, let err = ensureDouyinFocusedLocked() { return .fail(err) }
                 flushPendingKeyUpLocked(); releaseSpeedHoldIfNeededLocked()
                 let keyCode: CGKeyCode = delta >= 0 ? 24 : 27, steps = max(1, min(5, Int(round(Double(delta.magnitude) / 6.0))))
                 for i in 0..<steps { guard postShiftKey(keyCode) else { return .fail("发送抖音音量快捷键失败") }; if i + 1 < steps { usleep(18_000) } }
@@ -1141,7 +1850,7 @@ struct CommentSelector {
     }
 }
 
-private struct SeriesSelector {
+struct SeriesSelector {
     let id: String?; let index: Int?; let title: String?
     init?(_ payload: [String: Any]) {
         id = (payload["id"] as? String)?.trimmed; title = (payload["title"] as? String)?.trimmed; index = payload["index"] as? Int
@@ -1155,9 +1864,17 @@ private struct SeriesSelector {
     }
 }
 
+extension DouyinCommentItem {
+    func withID(_ newID: String) -> DouyinCommentItem {
+        DouyinCommentItem(id: newID, author: author, avatarUrl: avatarUrl, segments: segments, images: images,
+                          text: text, meta: meta, likes: likes, tags: tags, expandButton: expandButton, replies: replies)
+    }
+}
+
 private struct SeriesView {
     var sideWidth: CGFloat = 0; var entry: CommentNode?; var tab: CommentNode?; var list: CommentNode?
-    var closeButtons: [CommentNode] = []; var viewport = CGRect.null; var rowGroups: [[CommentNode]] = []; var snapshot = DouyinSeriesSnapshot()
+    var closeButtons: [CommentNode] = []; var viewport = CGRect.null
+    var rowGroupsByIndex: [Int: [CommentNode]] = [:]; var snapshot = DouyinSeriesSnapshot()
     var sideOpen: Bool { sideWidth >= 120 }; var collapsed: Bool { sideWidth <= 10 }; var loaded: Bool { snapshot.open && !snapshot.episodes.isEmpty }
 }
 protocol SeriesControls {
@@ -1379,21 +2096,52 @@ final class CommentReader {
         try list.children.flatMap { let e = try read($0); return (e.role == "AXList" || e.classes.contains("comment-list")) ? try e.children.map(read) : [e] }
     }
 
+    /// Strips rotating CDN hosts, query tokens, and `~tplv-...` resize templates from an avatar URL so two same-name users
+    /// (e.g. `momo`) with distinct avatars hash differently while one user's ID stays stable across refreshes.
+    static func stableAvatarKey(_ rawURL: String?) -> String? {
+        guard let raw = rawURL?.trimmed.nilIfEmpty else { return nil }
+        let path = (URLComponents(string: raw)?.path.nilIfEmpty ?? URL(string: raw)?.path.nilIfEmpty ?? raw).trimmed
+        guard !path.isEmpty else { return nil }
+        if let tilde = path.range(of: "~tplv-") { return String(path[..<tilde.lowerBound]) }
+        return path
+    }
+
+    private static func disambiguateDuplicateCommentIDs(_ items: [DouyinCommentItem]) -> [DouyinCommentItem] {
+        var counts: [String: Int] = [:]
+        return items.map { item in
+            let next = (counts[item.id] ?? 0) + 1
+            counts[item.id] = next
+            return next == 1 ? item : item.withID("\(item.id)_\(next)")
+        }
+    }
+
     private func rows(in entries: [CommentNode], viewport: CGRect, parentID: String?, seeking selector: CommentSelector? = nil) throws -> [DouyinCommentItem] {
         let ordered = entries.filter { $0.role == "AXGroup" || $0.role == "AXListItem" }.sorted { ($0.frame?.minY ?? .infinity) < ($1.frame?.minY ?? .infinity) }
         let visible = ordered.indices.filter { ordered[$0].frame?.intersection(viewport).isEmpty == false }
-        var items = try visible.compactMap { try parseRow(ordered[$0], viewport: viewport, parentID: parentID) }, scanned = Set(visible)
-        if remaining > 64, secondsLeft > 0.12, let after = ordered.firstIndex(where: { ($0.frame?.minY ?? .infinity) >= viewport.maxY }),
-           let item = try? parseRow(ordered[after], viewport: viewport, parentID: parentID) { items.append(item); scanned.insert(after) }
-        if remaining > 64, secondsLeft > 0.12, let before = ordered.lastIndex(where: { ($0.frame?.maxY ?? .infinity) <= viewport.minY }),
-           let item = try? parseRow(ordered[before], viewport: viewport, parentID: parentID) { items.insert(item, at: 0); scanned.insert(before) }
-        if let selector, !items.contains(where: selector.matchesIdentity) {
+        var byIndex: [Int: DouyinCommentItem] = [:], scanned = Set(visible)
+        for idx in visible {
+            if let item = try parseRow(ordered[idx], viewport: viewport, parentID: parentID) { byIndex[idx] = item }
+        }
+        if remaining > 64, secondsLeft > 0.12, let after = ordered.firstIndex(where: { ($0.frame?.minY ?? .infinity) >= viewport.maxY }), !scanned.contains(after) {
+            if let item = try? parseRow(ordered[after], viewport: viewport, parentID: parentID) { byIndex[after] = item; scanned.insert(after) }
+        }
+        if remaining > 64, secondsLeft > 0.12, let before = ordered.lastIndex(where: { ($0.frame?.maxY ?? .infinity) <= viewport.minY }), !scanned.contains(before) {
+            if let item = try? parseRow(ordered[before], viewport: viewport, parentID: parentID) { byIndex[before] = item; scanned.insert(before) }
+        }
+        func orderedItems() -> [DouyinCommentItem] {
+            Self.disambiguateDuplicateCommentIDs(byIndex.keys.sorted().compactMap { byIndex[$0] })
+        }
+        var resolved = orderedItems()
+        if let selector, !resolved.contains(where: selector.matchesIdentity) {
             for idx in ordered.indices where !scanned.contains(idx) {
-                guard let item = try parseRow(ordered[idx], viewport: viewport, parentID: parentID, seeking: selector), selector.matchesIdentity(item) else { continue }
-                if let f = ordered[idx].frame, f.maxY <= viewport.minY { items.insert(item, at: 0) } else { items.append(item) }
+                scanned.insert(idx)
+                guard let item = try parseRow(ordered[idx], viewport: viewport, parentID: parentID, seeking: selector) else { continue }
+                byIndex[idx] = item
+                let candidate = orderedItems()
+                if candidate.contains(where: selector.matchesIdentity) { resolved = candidate; break }
             }
         }
-        return items
+        return resolved
     }
 
     private func parseRow(_ row: CommentNode, viewport: CGRect, parentID: String?, seeking selector: CommentSelector? = nil) throws -> DouyinCommentItem? {
@@ -1409,8 +2157,12 @@ final class CommentReader {
         let (segs, imgs, extraTags) = try body(in: content.dropFirst().dropLast(2))
         var seenTags = Set<String>(); let tags = (nameTags + extraTags).filter { seenTags.insert($0).inserted }
         let text = segs.map(\.plainText).joined().trimmed; guard !text.isEmpty || !imgs.isEmpty else { return nil }
-        let id = stableID(prefix: "c", parts: [parentID, author, text].compactMap { $0 } + (text.isEmpty ? imgs.map(\.url) : []))
-        guard selector?.id == nil || selector?.id == id else { return nil }
+        let avatarUrl = avatar.first { $0.role == "AXImage" }?.url
+        let idParts = [parentID, author, Self.stableAvatarKey(avatarUrl), text].compactMap { $0 } + (text.isEmpty ? imgs.map(\.url) : [])
+        let baseID = stableID(prefix: "c", parts: idParts)
+        if let wantedID = selector?.id {
+            guard wantedID == baseID || wantedID.hasPrefix(baseID + "_") else { return nil }
+        }
 
         let meta = staticText(try section(content[content.count - 2]))
         let likes = try section(content[content.count - 1]).map(\.text).first { $0.wholeMatch(of: #/[1-9]\d*(?:\.\d+)?[万千wWkK]?\+?/#) != nil } ?? ""
@@ -1424,15 +2176,54 @@ final class CommentReader {
                     if (e.role == "AXGroup" || e.role == "AXListItem"), e.children.count >= 2, try read(e.children[1]).children.count >= 4 { replyRows.append(e) }
                     else { controls += try controlsUnder(e) }
                 }
-                replies = try rows(in: replyRows, viewport: viewport, parentID: id)
+                replies = try rows(in: replyRows, viewport: viewport, parentID: baseID)
             }
             let buttons = try controls.compactMap(expandButton); if buttons.count == 1 { button = buttons[0] }
         }
-        return DouyinCommentItem(id: id, author: author, avatarUrl: avatar.first { $0.role == "AXImage" }?.url,
+        return DouyinCommentItem(id: baseID, author: author, avatarUrl: avatarUrl,
                                  segments: segs, images: imgs, text: text, meta: meta, likes: likes, tags: tags, expandButton: button, replies: replies)
     }
 
     // MARK: Series Parsing & Actions
+
+    private static let chineseDigits: [Character: Int] = [
+        "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+    ]
+    private static let chineseUnits: [Character: Int] = ["十": 10, "百": 100, "千": 1000]
+
+    static func parseChineseNumber(_ raw: String) -> Int? {
+        if let n = Int(raw), n > 0 { return n }
+        var total = 0, current = 0, sawAny = false
+        for ch in raw {
+            if let digit = chineseDigits[ch] {
+                current = digit; sawAny = true
+            } else if let unit = chineseUnits[ch] {
+                total += (current == 0 ? 1 : current) * unit
+                current = 0; sawAny = true
+            } else { return nil }
+        }
+        let value = total + current
+        return sawAny && value > 0 ? value : nil
+    }
+
+    static func parseExplicitEpisodeNumber(_ rawTitle: String, maxAllowed: Int = 5000) -> Int? {
+        let title = rawTitle.trimmed
+        guard !title.isEmpty else { return nil }
+        let check: (Int?) -> Int? = { n in
+            guard let n, (1...maxAllowed).contains(n) else { return nil }
+            return n
+        }
+        if let m = title.firstMatch(of: #/第\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*[集话期回章讲]/#) {
+            return check(parseChineseNumber(String(m.1)))
+        }
+        if let m = title.firstMatch(of: #/^(?:EP|Ep|ep)\.?\s*0*([1-9][0-9]{0,3})(?:\b|\s|$|[:：·_-])/#) {
+            return check(Int(m.1))
+        }
+        if let m = title.wholeMatch(of: #/0*([1-9][0-9]{0,3})\s*集?/#) {
+            return check(Int(m.1))
+        }
+        return nil
+    }
 
     private static func seriesName(_ text: String) -> String? {
         let v = text.trimmed; return ["合集：", "合集:", "合集·"].first(where: v.hasPrefix).flatMap { String(v.dropFirst($0.count)).trimmed.nilIfEmpty }
@@ -1454,7 +2245,163 @@ final class CommentReader {
     }
     func visibleSeriesTitle(in window: CommentNode) throws -> String? { try probeFeed(in: window, includeSeries: true).seriesTitle }
 
-    fileprivate func seriesView(in loadWindow: @autoclosure () throws -> CommentNode, includeRows: Bool = true) throws -> SeriesView {
+    private struct RawSeriesRow {
+        let slot: Int; let title: String; let duration: String; let coverUrl: String?; let playing: Bool; let groups: [CommentNode]
+    }
+
+    private func parseSeriesRow(_ row: CommentNode, slot: Int) throws -> RawSeriesRow {
+        let parts = try section(row), img = parts.first { $0.role == "AXImage" }, hdg = parts.first { $0.role == "AXHeading" }
+        guard let title = [hdg?.text, img?.text].compactMap({ $0?.trimmed.nilIfEmpty }).first else { throw CommentFailure.unknown }
+        let labels = parts.filter { $0.role == "AXStaticText" }.map { $0.text.trimmed }
+        let playing = parts.contains { $0.classes.contains("video-playing-item") } || labels.contains("播放中")
+        let dur = labels.first { $0.wholeMatch(of: #/(?:\d+:)?\d{1,3}:[0-5]\d/#) != nil } ?? ""
+        return RawSeriesRow(slot: slot, title: title, duration: dur, coverUrl: img?.url.flatMap { isHTTPURL($0) ? $0 : nil },
+                            playing: playing, groups: parts.dropFirst().filter { $0.role == "AXGroup" })
+    }
+
+    /// Reads only the visible + buffer window of episodes on long (100+ episode) series lists using `O(log N)` frame probing,
+    /// and anchors episode numbers from explicit titles + DOM slot offsets so virtualized lists never shift episode indices.
+    private func collectWindowedSeriesRows(in list: CommentNode, viewport: CGRect, totalCap: Int,
+                                           needPlaying: Bool, seeking: SeriesSelector?) throws -> ([DouyinSeriesEpisode], [Int: [CommentNode]]) {
+        let directKids = list.children
+        var candidateSlots: [(slot: Int, node: CommentNode)] = []
+        var totalSlots = directKids.count
+        var cachedOuter: [Int: CommentNode] = [:]
+
+        func outerKid(_ idx: Int) throws -> CommentNode {
+            if let hit = cachedOuter[idx] { return hit }
+            let n = try read(directKids[idx]); cachedOuter[idx] = n; return n
+        }
+
+        var usedBinaryWindow = false
+        if directKids.count > 28 && !viewport.isEmpty {
+            let first = try outerKid(0), mid = try outerKid(directKids.count / 2)
+            if first.matches("related-list-item-in-small-card"), mid.matches("related-list-item-in-small-card"),
+               let f0 = first.frame, let fm = mid.frame, f0.minY <= fm.minY {
+                usedBinaryWindow = true
+                let topCut = viewport.minY - max(160, viewport.height * 0.35)
+                let botCut = viewport.maxY + max(240, viewport.height * 0.50)
+                var lo = 0, hi = directKids.count - 1
+                while lo < hi {
+                    let m = (lo + hi) / 2
+                    if let rf = try outerKid(m).frame, rf.maxY < topCut { lo = m + 1 } else { hi = m }
+                }
+                let start = max(0, lo - 4)
+                var idx = start
+                while idx < directKids.count && candidateSlots.count < 28 {
+                    let node = try outerKid(idx)
+                    if node.matches("related-list-item-in-small-card") {
+                        candidateSlots.append((idx, node))
+                        if let rf = node.frame, rf.minY > botCut && candidateSlots.count >= 8 { break }
+                    }
+                    idx += 1
+                }
+            }
+        }
+
+        var allRows: [CommentNode] = []
+        if !usedBinaryWindow {
+            allRows = try section(list, stopAt: { $0.matches("related-list-item-in-small-card") }).filter { $0.matches("related-list-item-in-small-card") }
+            totalSlots = allRows.count
+            if allRows.count > 28 && !viewport.isEmpty, allRows.first?.frame != nil {
+                let expanded = viewport.insetBy(dx: 0, dy: -max(200, viewport.height * 0.45))
+                let visIndices = allRows.indices.filter { allRows[$0].frame?.intersects(expanded) == true }
+                if !visIndices.isEmpty {
+                    let lo = max(0, visIndices.first! - 3), hi = min(allRows.count - 1, visIndices.last! + 3)
+                    candidateSlots = (lo...hi).map { ($0, allRows[$0]) }
+                }
+            }
+            if candidateSlots.isEmpty {
+                candidateSlots = allRows.enumerated().map { ($0.offset, $0.element) }
+            }
+        }
+
+        var parsedBySlot: [Int: RawSeriesRow] = [:]
+        for (slot, node) in candidateSlots {
+            parsedBySlot[slot] = try parseSeriesRow(node, slot: slot)
+        }
+
+        func fetchSlot(_ slot: Int) throws -> RawSeriesRow? {
+            guard (0..<totalSlots).contains(slot) else { return nil }
+            if let existing = parsedBySlot[slot] { return existing }
+            let node: CommentNode
+            if usedBinaryWindow {
+                node = try outerKid(slot)
+                guard node.matches("related-list-item-in-small-card") else { return nil }
+            } else {
+                node = allRows[slot]
+            }
+            let row = try parseSeriesRow(node, slot: slot)
+            parsedBySlot[slot] = row; return row
+        }
+
+        let allowedMax = max(totalCap, totalSlots, 2000)
+        func currentAnchorOffset() -> Int {
+            var offsetVotes: [Int: Int] = [:]
+            for r in parsedBySlot.values {
+                if let exp = Self.parseExplicitEpisodeNumber(r.title, maxAllowed: allowedMax) {
+                    offsetVotes[exp - (r.slot + 1), default: 0] += 1
+                }
+            }
+            return offsetVotes.max(by: { $0.value == $1.value ? abs($0.key) > abs($1.key) : $0.value < $1.value })?.key ?? 0
+        }
+
+        if let wantedIdx = seeking?.index {
+            let approxSlot = wantedIdx - 1 - currentAnchorOffset()
+            for s in max(0, approxSlot - 2)...min(max(0, totalSlots - 1), approxSlot + 2) where totalSlots > 0 && remaining > 48 {
+                _ = try? fetchSlot(s)
+            }
+        }
+        if needPlaying && !parsedBySlot.values.contains(where: \.playing) && parsedBySlot.count < totalSlots {
+            let center = candidateSlots.first?.slot ?? 0
+            for radius in 1...totalSlots where remaining > 56 && secondsLeft > 0.12 {
+                var hit = false
+                for s in [center - radius, center + radius] where (0..<totalSlots).contains(s) && parsedBySlot[s] == nil {
+                    if let r = try? fetchSlot(s), r.playing {
+                        if s + 1 < totalSlots { _ = try? fetchSlot(s + 1) }
+                        hit = true
+                        break
+                    }
+                }
+                if hit { break }
+            }
+        }
+        if needPlaying, let playingSlot = parsedBySlot.values.first(where: \.playing)?.slot,
+           playingSlot + 1 < totalSlots, parsedBySlot[playingSlot + 1] == nil, remaining > 16 {
+            _ = try? fetchSlot(playingSlot + 1)
+        }
+        if let seeking, seeking.index == nil, parsedBySlot.count < totalSlots {
+            for s in 0..<totalSlots where parsedBySlot[s] == nil && remaining > 56 && secondsLeft > 0.12 {
+                if let r = try? fetchSlot(s), let t = seeking.title, r.title == t { break }
+            }
+        }
+
+        let sortedRaw = parsedBySlot.keys.sorted().compactMap { parsedBySlot[$0] }
+        let anchorOffset = currentAnchorOffset()
+        var episodes: [DouyinSeriesEpisode] = []
+        var groupsByIndex: [Int: [CommentNode]] = [:]
+        var usedIndices = Set<Int>()
+        for raw in sortedRaw {
+            let fallbackIdx = max(1, (raw.slot + 1) + anchorOffset)
+            let explicit = Self.parseExplicitEpisodeNumber(raw.title, maxAllowed: allowedMax)
+            let chosen: Int
+            if let explicit, !usedIndices.contains(explicit), abs(explicit - fallbackIdx) <= max(4, totalSlots) {
+                chosen = explicit
+            } else if !usedIndices.contains(fallbackIdx) {
+                chosen = fallbackIdx
+            } else {
+                chosen = (episodes.last?.index ?? 0) + 1
+            }
+            usedIndices.insert(chosen)
+            episodes.append(DouyinSeriesEpisode(index: chosen, title: raw.title, duration: raw.duration,
+                                                coverUrl: raw.coverUrl, playing: raw.playing))
+            groupsByIndex[chosen] = raw.groups
+        }
+        return (episodes, groupsByIndex)
+    }
+
+    fileprivate func seriesView(in loadWindow: @autoclosure () throws -> CommentNode, includeRows: Bool = true,
+                                needPlaying: Bool = false, seeking: SeriesSelector? = nil) throws -> SeriesView {
         remaining = limit; let scan = try scanPlayersAndSide(in: loadWindow(), inspectSide: true, needPlayers: true)
         guard scan.foundPage else { throw CommentFailure.unknown }
         var view = SeriesView()
@@ -1476,23 +2423,24 @@ final class CommentReader {
         view.snapshot.totalText = staticText(header).filter { !$0.isWhitespace }.firstMatch(of: #/(?:更新至第|共)\d+集/#).map { String($0.output) }
         guard includeRows, let list = header.first(where: { $0.role == "AXList" }) else { return view }
         view.list = list; view.viewport = list.frame?.intersection(bounds) ?? .null
-        for row in try section(list, stopAt: { $0.matches("related-list-item-in-small-card") }) where row.matches("related-list-item-in-small-card") {
-            let parts = try section(row), img = parts.first { $0.role == "AXImage" }, hdg = parts.first { $0.role == "AXHeading" }
-            guard let title = [hdg?.text, img?.text].compactMap({ $0?.trimmed.nilIfEmpty }).first else { throw CommentFailure.unknown }
-            let labels = parts.filter { $0.role == "AXStaticText" }.map { $0.text.trimmed }
-            let playing = parts.contains { $0.classes.contains("video-playing-item") } || labels.contains("播放中")
-            let dur = labels.first { $0.wholeMatch(of: #/(?:\d+:)?\d{1,3}:[0-5]\d/#) != nil } ?? ""
-            view.snapshot.episodes.append(DouyinSeriesEpisode(index: view.snapshot.episodes.count + 1, title: title, duration: dur,
-                                                              coverUrl: img?.url.flatMap { isHTTPURL($0) ? $0 : nil }, playing: playing))
-            view.rowGroups.append(parts.dropFirst().filter { $0.role == "AXGroup" })
-        }
+        let (episodes, groupsByIndex) = try collectWindowedSeriesRows(
+            in: list, viewport: view.viewport, totalCap: view.snapshot.totalCount ?? 0,
+            needPlaying: needPlaying, seeking: seeking
+        )
+        view.snapshot.episodes = episodes
+        view.rowGroupsByIndex = groupsByIndex
         return view
     }
 
-    fileprivate func performSeriesAction(_ action: SeriesAction?, selector: SeriesSelector?, controls: SeriesControls, result: inout DouyinSeriesSnapshot) throws {
-        var view = try seriesView(in: controls.window(), includeRows: action != .close); result = view.snapshot
+    func performSeriesAction(_ action: SeriesAction?, selector: SeriesSelector?, controls: SeriesControls, result: inout DouyinSeriesSnapshot) throws {
+        let wantsPlaying = action == .next
+        var view = try seriesView(in: controls.window(), includeRows: action != .close, needPlaying: wantsPlaying, seeking: selector)
+        result = view.snapshot
         guard let action else { return }
-        func refresh() throws { view = try seriesView(in: controls.window(), includeRows: action != .close); result = view.snapshot }
+        func refresh() throws {
+            view = try seriesView(in: controls.window(), includeRows: action != .close, needPlaying: wantsPlaying, seeking: selector)
+            result = view.snapshot
+        }
         if !view.sideOpen && !view.collapsed { try confirm(after: 0.08) { try refresh(); return view.sideOpen || view.collapsed } }
         func close() throws {
             guard view.snapshot.open else { return }
@@ -1517,25 +2465,57 @@ final class CommentReader {
             try controls.scroll(list, in: view.viewport, delta: delta); let settled = DispatchTime.now() + .milliseconds(settleMs)
             try confirm(after: 0.30) { guard try refreshList() else { return false }; return try verify() || DispatchTime.now() >= settled }
         }
-        if action == .more { let prev = result.episodes.count, total = result.totalCount; try scrollList(600, settleMs: 900) { result.episodes.count > prev || total == prev }; return }
+        if action == .more {
+            let prevCount = result.episodes.count, prevMax = result.episodes.map(\.index).max() ?? 0, total = result.totalCount
+            try scrollList(600, settleMs: 900) {
+                let curMax = result.episodes.map(\.index).max() ?? 0
+                return curMax > prevMax || result.episodes.count > prevCount || total == curMax
+            }
+            return
+        }
         let target: DouyinSeriesEpisode
         if action == .next {
-            guard let cur = result.currentIndex else { throw CommentFailure.unknown }
-            if cur == result.episodes.count {
-                let playingID = result.episodes[cur - 1].id, total = result.totalCount
+            guard let cur = result.currentIndex, let playingEp = result.episodes.first(where: { $0.index == cur }) else { throw CommentFailure.unknown }
+            if result.episodes.first(where: { $0.index == cur + 1 }) == nil {
+                let playingID = playingEp.id, total = result.totalCount
                 try scrollList(320, settleMs: 850) {
-                    guard let marked = result.currentIndex else { return false }
-                    guard marked == cur, result.episodes[marked - 1].id == playingID else { throw CommentFailure.changed }
-                    return result.episodes.count > cur || (result.totalCount ?? total) == cur
+                    if let marked = result.currentIndex {
+                        guard marked == cur, result.episodes.first(where: { $0.index == marked })?.id == playingID else { throw CommentFailure.changed }
+                    }
+                    return result.episodes.contains(where: { $0.index == cur + 1 }) || (result.totalCount ?? total) == cur
                 }
-                if cur == result.episodes.count { if autoClose { try close() }; if result.error == nil { result.error = "已是合集最新一集" }; return }
+                guard let loadedNext = result.episodes.first(where: { $0.index == cur + 1 }) else {
+                    if autoClose { try close() }
+                    if result.error == nil { result.error = "已是合集最新一集" }
+                    return
+                }
+                target = loadedNext
+            } else {
+                target = result.episodes.first(where: { $0.index == cur + 1 })!
             }
-            target = result.episodes[cur]
-        } else { guard let match = selector?.unique(in: result.episodes) else { throw CommentFailure.target }; target = match }
+        } else {
+            if selector?.unique(in: result.episodes) == nil, let wantedIdx = selector?.index {
+                for _ in 0..<4 where selector?.unique(in: result.episodes) == nil && secondsLeft > 0.45 {
+                    let minIdx = result.episodes.map(\.index).min() ?? 1, maxIdx = result.episodes.map(\.index).max() ?? 1
+                    guard wantedIdx < minIdx || wantedIdx > maxIdx else { break }
+                    if let total = result.totalCount, wantedIdx > total { break }
+                    let delta: Int32 = wantedIdx > maxIdx ? 720 : -720
+                    try scrollList(delta, settleMs: 650) {
+                        selector?.unique(in: result.episodes) != nil ||
+                            (delta > 0 ? (result.episodes.map(\.index).max() ?? 0) > maxIdx : (result.episodes.map(\.index).min() ?? Int.max) < minIdx)
+                    }
+                }
+            }
+            guard let match = selector?.unique(in: result.episodes) else { throw CommentFailure.target }
+            target = match
+        }
         if result.currentIndex != target.index {
-            guard let group = try view.rowGroups[target.index - 1].first(where: supportsPress) else { throw CommentFailure.target }
+            guard let group = try (view.rowGroupsByIndex[target.index] ?? []).first(where: supportsPress) else { throw CommentFailure.target }
             try controls.press(group)
-            try confirm(after: 0.15) { try refreshList() && result.currentIndex == target.index && result.episodes[target.index - 1].id == target.id }
+            try confirm(after: 0.15) {
+                try refreshList() && result.currentIndex == target.index &&
+                    result.episodes.first(where: { $0.index == target.index })?.id == target.id
+            }
         }
         if autoClose { try close() }
     }
@@ -1550,14 +2530,39 @@ extension DouyinController {
         init(_ c: DouyinController, app: NSRunningApplication, reader: CommentReader, requiresFocus: Bool) throws {
             self.controller = c; self.reader = reader; self.app = app; self.requiresFocus = requiresFocus
             self.axApp = AXUIElementCreateApplication(app.processIdentifier)
-            try c.feedQueue.sync { try reader.prepare(axApp); c.enableElectronAX(axApp, pid: app.processIdentifier) }
+            try reader.prepare(axApp)
+            c.enableElectronAX(axApp, pid: app.processIdentifier)
+        }
+        private func ensureFocusedIfNeeded(raising window: AXUIElement? = nil) throws {
+            guard requiresFocus else { return }
+            guard !app.isTerminated else { throw CommentFailure.unknown }
+            if let window, reader.deadline.prepareAX(window, cap: 0.08) {
+                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            }
+            if app.isHidden || !app.isActive {
+                let focusDeadline = min(reader.deadline, .now() + .milliseconds(800))
+                let focusErr = controller.actionQueue.sync { controller.ensureDouyinFocusedLocked(app, until: focusDeadline) }
+                if focusErr != nil || !app.isActive || app.isHidden { throw CommentFailure.inactive }
+            }
         }
         func window() throws -> CommentNode { try window(hit: nil) }
         private func window(hit: (CGPoint, AXUIElement)?) throws -> CommentNode {
-            let refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute], of: axApp)
-            guard !app.isHidden, !app.isTerminated, let main = decodeAXElement(refs[0]) else { throw CommentFailure.unknown }
+            guard !app.isTerminated else { throw CommentFailure.unknown }
+            if requiresFocus && (app.isHidden || !app.isActive) { try ensureFocusedIfNeeded() }
+            var refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute, kAXWindowsAttribute], of: axApp)
+            var main = decodeAXElement(refs[0]) ?? decodeAXElement(refs[1]) ?? (refs[2] as? [AXUIElement])?.first
+            if requiresFocus, let candidate = main, (!app.isActive || (decodeAXElement(refs[1]).map { !CFEqual(candidate, $0) } ?? true)) {
+                try ensureFocusedIfNeeded(raising: candidate)
+                refs = try reader.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute, kAXWindowsAttribute], of: axApp)
+                main = decodeAXElement(refs[0]) ?? decodeAXElement(refs[1]) ?? (refs[2] as? [AXUIElement])?.first
+            }
+            guard !app.isHidden, !app.isTerminated, let main else { throw requiresFocus ? CommentFailure.inactive : CommentFailure.unknown }
             if let originalWindow, !CFEqual(main, originalWindow) { throw CommentFailure.changed }
-            if requiresFocus { guard app.isActive, let focused = decodeAXElement(refs[1]), CFEqual(main, focused) else { throw CommentFailure.inactive } }
+            if requiresFocus {
+                guard app.isActive else { throw CommentFailure.inactive }
+                if let focused = decodeAXElement(refs[1]), !CFEqual(main, focused) { throw CommentFailure.inactive }
+            }
             originalWindow = main; var node = try reader.read(CommentNode(element: main))
             guard let frame = node.frame, let win = DouyinWindow.onScreen(pid: app.processIdentifier, mainFrame: frame) else { throw CommentFailure.unknown }
             if let (pt, target) = hit { try reader.verifyHit(at: pt, inside: target, app: axApp, window: win) }
@@ -1628,7 +2633,12 @@ extension DouyinController {
         let panel = try locate()
         if action == .open || action == .close {
             let wantOpen = action == .open, toggle = (panel != nil) != wantOpen
-            if toggle { try session.send { let down = postKeyboardEvent(keyCode: 7, keyDown: true, flags: []); guard postKeyboardEvent(keyCode: 7, keyDown: false, flags: []) && down else { throw CommentFailure.input } } }
+            if toggle {
+                try session.send {
+                    escapeTextInputFocusIfNeededLocked(app: app)
+                    guard postKeyboardTap(keyCode: 7, flags: [], synchronous: true) else { throw CommentFailure.input }
+                }
+            }
             if !wantOpen { if toggle { try reader.confirm(after: 0.10) { try locate() == nil } }; return }
             func loaded(_ p: (node: CommentNode, viewport: CGRect)?) throws -> Bool {
                 guard let p else { return false }; result = try reader.snapshot(panel: p.node, viewport: p.viewport)
