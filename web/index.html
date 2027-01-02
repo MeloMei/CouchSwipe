@@ -583,7 +583,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
 #pair{position:fixed;inset:0;z-index:30;overflow:hidden;background:var(--cv);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .18s var(--ease),visibility 0s .18s}
 #pair.open{visibility:visible;opacity:1;pointer-events:auto;transition:opacity .2s var(--ease)}
 .pair-in{position:absolute;inset:0;max-width:428px;margin:0 auto;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
-  padding:calc(var(--sa-t) + 24px) calc(var(--sa-r) + 24px) calc(max(var(--sa-b),var(--ime-bottom,0px)) + 32px) calc(var(--sa-l) + 24px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
+  padding:calc(var(--sa-t) + 24px) calc(var(--sa-r) + 24px) calc(max(var(--sa-b),var(--ime-bottom,0px)) + 32px) calc(var(--sa-l) + 24px);scroll-padding-bottom:calc(max(var(--sa-b),var(--ime-bottom,0px)) + 32px);opacity:0;transform:translate3d(0,10px,0);transition:opacity .09s var(--ease),transform .26s var(--ease)}
 .pair-in > :not(.sofa){flex:none}
 /* Four drawings in one frame, each its own layer, so the seat can give and the window can light without redrawing anything. */
 .sofa{flex:1 1 0;min-height:0;position:relative;margin-bottom:12px;--porcelain:#FFFFFF;--porcelain-2:#DEDEE1;--pane:.1;--pane-2:.04;--lip:rgb(255 255 255/.95);--lip-2:rgb(17 17 19/.1);--crease:rgb(0 0 0/.1);--cast:rgb(20 20 24/.2)}
@@ -1669,6 +1669,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
   // The Mac stamps every status with a revision that moves on each visible change: it orders snapshots whatever order the network
   // delivers them in, and is what a held request waits on. Statuses without one come from a Mac that predates holding.
   let statusRev = null, holdUnsupported = false, lastStatusSequence = 0;
+  let confirmedSleep = { remaining: 0, total: 0, statusAt: 0 };
   function resetStatusStream() { statusRev = null; holdUnsupported = false; pollFailures = 0; }
   function mergeStatus(data, sequence, audioResponseSequence = sequence) {
     if (!data || typeof data !== 'object') return;
@@ -1693,7 +1694,14 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     if (newerRevision || sequence >= lastStatusSequence) {
       lastStatusSequence = Math.max(lastStatusSequence, sequence);
       state.status = Object.assign(state.status || {}, src);
-      if (typeof src.sleepTimerRemainingSec === 'number') state.statusAt = Date.now();
+      if (typeof src.sleepTimerRemainingSec === 'number') {
+        state.statusAt = Date.now();
+        confirmedSleep = {
+          remaining: src.sleepTimerRemainingSec,
+          total: typeof src.sleepTimerTotalSec === 'number' ? src.sleepTimerTotalSec : (state.status.sleepTimerTotalSec ?? 0),
+          statusAt: state.statusAt,
+        };
+      }
     }
     renderStatus();
   }
@@ -2951,7 +2959,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
   const lbThumbFrame = (btn, depth = 1) => coverFrame(thumbBox(btn, depth), { width: els.lbImg.offsetWidth, height: els.lbImg.offsetHeight }, lbMeasure().centre);
 
   // Loads the current picture onto the stage; resolves true once it is decoded and fitted, false when it failed.
-  function renderPhoto() {
+  function renderPhoto(forceReload = false) {
     const { images, index } = lightbox, image = images[index], url = image.url, pic = els.lbImg, img = lbPhoto(pic), failed = failedImages.has(url);
     lightbox.url = url;
     lightbox.fit = null;
@@ -2964,8 +2972,12 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     els.lbFail.hidden = !failed;
     pic.hidden = failed;
     img.onload = img.onerror = null;
-    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture.
-    if (img.getAttribute('src') !== url) { img.removeAttribute('src'); pic.style.width = pic.style.height = ''; }
+    // Dropping the old source first means a slow next photo shows the spinner, never the previous picture,
+    // and clearing a failed image's src ensures a retry always triggers a fresh network request.
+    if (failed || forceReload || img.getAttribute('src') !== url || (img.complete && img.naturalWidth === 0)) {
+      img.removeAttribute('src');
+      pic.style.width = pic.style.height = '';
+    }
     if (failed) { els.lbStage.classList.remove('loading'); return Promise.resolve(false); }
     img.alt = image.alt;
     return new Promise((resolve) => {
@@ -3105,6 +3117,12 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     if (!usable) return;
     pic.getAnimations({ subtree: true }).forEach((a) => a.cancel());
     img.onload = () => fitPhoto(pic);
+    img.onerror = () => {
+      failedImages.add(image.url);
+      img.removeAttribute('src');
+      pic.style.width = pic.style.height = '';
+      if (pic === els.lbPeer && lightbox.side === side) { pic.hidden = true; lightbox.side = 0; }
+    };
     if (img.getAttribute('src') !== image.url) { pic.style.width = pic.style.height = ''; img.src = image.url; }
     fitPhoto(pic);
     lbWrite(pic, pageFrame(view.x + side * lbPageSpan()));
@@ -3293,7 +3311,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     if (!url) return;
     failedImages.delete(url);
     haptic('tick');
-    renderPhoto();
+    renderPhoto(true);
   }
   document.addEventListener('keydown', (e) => {
     if (!lightbox.open) return;
@@ -4159,16 +4177,12 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     openSheet(els.nightSheet);
   }
   let sleepOpSeq = 0;
-  function snapshotSleepState() {
-    return {
-      remaining: state.status?.sleepTimerRemainingSec ?? 0,
-      total: state.status?.sleepTimerTotalSec ?? 0,
-      statusAt: state.statusAt,
-    };
-  }
-  function restoreSleepState(prev) {
-    state.status = Object.assign(state.status || {}, { sleepTimerRemainingSec: prev.remaining, sleepTimerTotalSec: prev.total });
-    state.statusAt = prev.statusAt;
+  function restoreConfirmedSleep() {
+    state.status = Object.assign(state.status || {}, {
+      sleepTimerRemainingSec: confirmedSleep.remaining,
+      sleepTimerTotalSec: confirmedSleep.total,
+    });
+    state.statusAt = confirmedSleep.statusAt;
     renderSleep();
   }
   function setLocalSleep(seconds) {
@@ -4177,19 +4191,19 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     renderSleep();
   }
   function startSleep(minutes) {
-    const value = clamp(Math.round(minutes), 1, 180), prev = snapshotSleepState(), op = ++sleepOpSeq;
+    const value = clamp(Math.round(minutes), 1, 180), op = ++sleepOpSeq;
     setLocalSleep(value * 60);
     haptic('confirm');
     sleepCommand({ mode: 'timer', minutes: value, quitDouyin: prefs.quitDouyin }).then((data) => {
-      if (data === null && op === sleepOpSeq) restoreSleepState(prev);
+      if (data === null && op === sleepOpSeq) restoreConfirmedSleep();
     });
   }
   function sleepCancel() {
-    const prev = snapshotSleepState(), op = ++sleepOpSeq;
+    const op = ++sleepOpSeq;
     setLocalSleep(0);
     haptic('tick');
     sleepCommand({ mode: 'cancel' }).then((data) => {
-      if (data === null && op === sleepOpSeq) restoreSleepState(prev);
+      if (data === null && op === sleepOpSeq) restoreConfirmedSleep();
     });
   }
   // The last screen of the night goes out like an old television: the picture folds onto its middle line, the line draws in to a point, and
@@ -4215,13 +4229,13 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
   function lockAndSleepDisplay(quitDouyin) {
     closeSheets();
     haptic('heavy');
-    const prev = snapshotSleepState(), op = ++sleepOpSeq;
+    const op = ++sleepOpSeq;
     setLocalSleep(0);
     let failed = false;
     sleepCommand({ mode: 'now', quitDouyin }).then((data) => {
       failed = data === null;
       if (failed) {
-        if (op === sleepOpSeq) restoreSleepState(prev);
+        if (op === sleepOpSeq) restoreConfirmedSleep();
       } else {
         enterSleepStandby();
       }
@@ -4743,15 +4757,26 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
 
   /* ── platform: screen power, sleep ticker & rollover ── */
   const IDLE_POWER_OFF_MS = 60000;
-  let wakeLock = null, wakeLockDenied = false, fullscreenTried = false;
+  let wakeLock = null, wakeLockRequesting = false, wakeLockDenied = false, fullscreenTried = false;
   let sleepStandby = false, idlePowerOff = false, idlePowerTimer = 0, lastKeepScreenOn = null;
   let sleepTickTimer = 0, nightRolloverTimer = 0;
+  const wantsKeepScreenOn = () => document.visibilityState === 'visible' && !sleepStandby && !idlePowerOff;
   async function requestWakeLock() {
-    if (!('wakeLock' in navigator) || wakeLock || wakeLockDenied || document.visibilityState !== 'visible' || sleepStandby || idlePowerOff) return;
+    if (!('wakeLock' in navigator) || wakeLock || wakeLockRequesting || wakeLockDenied || !wantsKeepScreenOn()) return;
+    wakeLockRequesting = true;
     try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } catch { wakeLockDenied = true; }
+      const lock = await navigator.wakeLock.request('screen');
+      if (!wantsKeepScreenOn() || wakeLock) {
+        lock.release().catch(() => {});
+        return;
+      }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } catch {
+      if (wantsKeepScreenOn()) wakeLockDenied = true;
+    } finally {
+      wakeLockRequesting = false;
+    }
   }
   function releaseWakeLock() {
     if (!wakeLock) return;
@@ -4762,7 +4787,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
   function resetIdlePowerTimer() {
     clearTimeout(idlePowerTimer);
     idlePowerTimer = 0;
-    const needsIdleWatch = document.visibilityState === 'visible' && !sleepStandby && !idlePowerOff && (state.link === 'off' || state.link === 'auth' || !state.token);
+    const needsIdleWatch = wantsKeepScreenOn() && (state.link === 'off' || state.link === 'auth' || !state.token);
     if (!needsIdleWatch) return;
     idlePowerTimer = setTimeout(() => {
       idlePowerTimer = 0;
@@ -4771,7 +4796,7 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
     }, IDLE_POWER_OFF_MS);
   }
   function syncKeepScreenOn(force = false) {
-    const wantOn = document.visibilityState === 'visible' && !sleepStandby && !idlePowerOff;
+    const wantOn = wantsKeepScreenOn();
     resetIdlePowerTimer();
     if (wantOn) requestWakeLock(); else releaseWakeLock();
     if (force || wantOn !== lastKeepScreenOn) {
@@ -4904,10 +4929,9 @@ body.more-open :is(.sbar.on,#prompt.on){opacity:0;transition:opacity .1s,transfo
       if (bridge && typeof bridge.saveHost === 'function' && typeof bridge.saveToken === 'function') {
         if (bridge.saveHost(endpoint.host, endpoint.port, endpoint.scheme, '')) bridge.saveToken(token);
       }
+      invalidateConnection();
       state.baseUrl = endpoint.baseUrl;
       state.token = token;
-      stopPolling();
-      resetStatusStream();
       setLink('ok');
       mergeStatus(data, ++audioSequence);
       startPolling(false);
