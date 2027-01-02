@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private final Runnable screenKeepOnWatchdog = this::syncKeepScreenOn;
     private final boolean[] volOwned = new boolean[2];
     private final Queue<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
-    private final Queue<MotionEvent> earlyTouches = new ArrayDeque<>();
+    private final ArrayDeque<MotionEvent> earlyTouches = new ArrayDeque<>();
     private final Map<String, String> discoveredServices = new LinkedHashMap<>();
     private final Map<String, Object> serviceInfoCallbacks = new HashMap<>();
     private final Map<Network, String> activeWifiNetworks = new HashMap<>();
@@ -74,7 +74,7 @@ public final class MainActivity extends Activity {
     private boolean resolving, resolveRestartBudget = true;
     private boolean wifiInitialized, wifiAvailable = true;
     private boolean linkConnected, webKeepScreenOn = true, keepScreenOnApplied = true;
-    private boolean railCovered, touchInFlight;
+    private boolean railCovered, touchInFlight, dropCurrentEarlyGesture;
     private int activeVolDir, resolveGen, insetTopPx, insetBottomPx;
     private long lastDiscoveryStartAt, forceDiscoverUntilMs, lastInteractionAt;
 
@@ -248,7 +248,39 @@ public final class MainActivity extends Activity {
     }
 
     private void clearEarlyTouches() {
+        dropCurrentEarlyGesture = false;
         for (MotionEvent ev; (ev = earlyTouches.poll()) != null; ) ev.recycle();
+    }
+
+    private boolean evictEarliestEarlyMove() {
+        for (Iterator<MotionEvent> it = earlyTouches.iterator(); it.hasNext(); ) {
+            MotionEvent ev = it.next();
+            if (ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                it.remove();
+                ev.recycle();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean evictOldestCompletedEarlyGesture() {
+        int count = 0;
+        boolean foundEnd = false;
+        for (MotionEvent ev : earlyTouches) {
+            count++;
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                foundEnd = true;
+                break;
+            }
+        }
+        if (!foundEnd || count >= earlyTouches.size()) return false;
+        for (int i = 0; i < count; i++) {
+            MotionEvent ev = earlyTouches.pollFirst();
+            if (ev != null) ev.recycle();
+        }
+        return true;
     }
 
     private void cancelInFlightTouches() {
@@ -273,11 +305,38 @@ public final class MainActivity extends Activity {
         noteUserInteraction();
         if (pageOnScreen) return dispatchTrackedTouch(event);
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_CANCEL) {
-            clearEarlyTouches();
+        if (action == MotionEvent.ACTION_DOWN) {
+            dropCurrentEarlyGesture = false;
+            if (earlyTouches.size() >= 64 && !evictEarliestEarlyMove() && !evictOldestCompletedEarlyGesture()) {
+                dropCurrentEarlyGesture = true;
+                return true;
+            }
+            earlyTouches.add(MotionEvent.obtain(event));
             return true;
         }
-        if (earlyTouches.size() < 64) earlyTouches.add(MotionEvent.obtain(event));
+        if (dropCurrentEarlyGesture) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                dropCurrentEarlyGesture = false;
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                || action == MotionEvent.ACTION_POINTER_UP) {
+            if (earlyTouches.isEmpty()) return true;
+            if (earlyTouches.size() >= 64 && !evictEarliestEarlyMove() && !evictOldestCompletedEarlyGesture()) {
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    clearEarlyTouches();
+                    return true;
+                }
+                MotionEvent tail = earlyTouches.pollLast();
+                if (tail != null) tail.recycle();
+            }
+            earlyTouches.add(MotionEvent.obtain(event));
+            return true;
+        }
+        if (earlyTouches.size() < 64 || (action == MotionEvent.ACTION_MOVE && evictEarliestEarlyMove())) {
+            earlyTouches.add(MotionEvent.obtain(event));
+        }
         return true;
     }
 
@@ -454,12 +513,44 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static boolean isNonVpnWifi(NetworkCapabilities caps) {
+        return caps != null
+                && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+    }
+
+    private NetworkCapabilities safeNetworkCapabilities(Network network) {
+        if (connectivity == null || network == null) return null;
+        try { return connectivity.getNetworkCapabilities(network); }
+        catch (RuntimeException e) { return null; }
+    }
+
+    private Network readActiveWifiNetwork() {
+        if (connectivity == null) return null;
+        try {
+            Network active = connectivity.getActiveNetwork();
+            if (active == null) return null;
+            return isNonVpnWifi(connectivity.getNetworkCapabilities(active)) ? active : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private void registerWifiCallback() {
         if (wifiCallback != null) return;
         if (connectivity == null) connectivity = getSystemService(ConnectivityManager.class);
         if (connectivity == null) return;
         activeWifiNetworks.clear();
-        String activeSnap = readActiveWifiSignature();
+        Network activeWifi = readActiveWifiNetwork();
+        String activeSnap = "lost";
+        if (activeWifi != null) {
+            try {
+                activeSnap = formatWifiNetworkSig(activeWifi, connectivity.getLinkProperties(activeWifi));
+            } catch (RuntimeException ignored) {
+                activeWifi = null;
+            }
+        }
         if (!wifiInitialized) {
             wifiInitialized = true;
             appliedWifiSig = activeSnap;
@@ -467,17 +558,32 @@ public final class MainActivity extends Activity {
         }
         var req = new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build();
         var cb = new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
                 if (wifiCallback != this || !foreground) return;
+                if (!isNonVpnWifi(safeNetworkCapabilities(network))) {
+                    if (activeWifiNetworks.remove(network) != null) scheduleWifiChange();
+                    return;
+                }
                 LinkProperties lp = null;
                 try { lp = connectivity.getLinkProperties(network); } catch (RuntimeException ignored) {}
                 activeWifiNetworks.put(network, formatWifiNetworkSig(network, lp));
                 scheduleWifiChange();
             }
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                if (wifiCallback != this || !foreground) return;
+                if (!isNonVpnWifi(caps)) {
+                    if (activeWifiNetworks.remove(network) != null) scheduleWifiChange();
+                }
+            }
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
                 if (wifiCallback != this || !foreground) return;
+                if (!isNonVpnWifi(safeNetworkCapabilities(network))) {
+                    if (activeWifiNetworks.remove(network) != null) scheduleWifiChange();
+                    return;
+                }
                 activeWifiNetworks.put(network, formatWifiNetworkSig(network, lp));
                 scheduleWifiChange();
             }
@@ -490,9 +596,8 @@ public final class MainActivity extends Activity {
         try {
             connectivity.registerNetworkCallback(req, cb, mainHandler);
             wifiCallback = cb;
-            if (!"lost".equals(activeSnap)) {
-                Network active = connectivity.getActiveNetwork();
-                if (active != null) activeWifiNetworks.put(active, activeSnap);
+            if (activeWifi != null && !"lost".equals(activeSnap)) {
+                activeWifiNetworks.put(activeWifi, activeSnap);
             }
             if (!activeSnap.equals(appliedWifiSig)) scheduleWifiChange();
         } catch (RuntimeException ex) {
@@ -511,12 +616,9 @@ public final class MainActivity extends Activity {
     }
 
     private String readActiveWifiSignature() {
-        if (connectivity == null) return "lost";
+        Network active = readActiveWifiNetwork();
+        if (active == null) return "lost";
         try {
-            Network active = connectivity.getActiveNetwork();
-            if (active == null) return "lost";
-            NetworkCapabilities caps = connectivity.getNetworkCapabilities(active);
-            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "lost";
             return formatWifiNetworkSig(active, connectivity.getLinkProperties(active));
         } catch (RuntimeException e) {
             return "lost";
@@ -683,14 +785,23 @@ public final class MainActivity extends Activity {
         runOnUiThread(() -> { if (owner == discoveryListener && foreground) action.run(); });
     }
 
+    private void clearPreferredDiscoveryLock(boolean clearBaseUrl) {
+        discoveredServices.clear();
+        discoveredServiceName = "";
+        if (clearBaseUrl) discoveredBaseUrl = "";
+    }
+
     private void startDiscovery(boolean force) {
         if (!shouldRunDiscovery()) return;
         if (nsd == null) nsd = getSystemService(NsdManager.class);
         if (nsd == null) return;
         if (discoveryListener != null) {
             if (!force && SystemClock.elapsedRealtime() - lastDiscoveryStartAt < 1200L) return;
-            endDiscovery(true, false);
+            endDiscovery(true, force);
+        } else if (force) {
+            clearPreferredDiscoveryLock(true);
         }
+        clearPreferredDiscoveryLock(false);
         resolveRestartBudget = true;
         var listener = new NsdManager.DiscoveryListener() {
             private void fail() { inDiscovery(this, () -> endDiscovery(false, false)); }
@@ -752,9 +863,12 @@ public final class MainActivity extends Activity {
 
     private void handleServiceLost(String lostName) {
         if (lostName == null) return;
-        discoveredServices.remove(lostName);
-        if (!lostName.equals(discoveredServiceName)) return;
-        selectBestDiscoveredService(true);
+        String removedUrl = discoveredServices.remove(lostName);
+        if (!lostName.equals(discoveredServiceName)
+                && (removedUrl == null || !removedUrl.equals(discoveredBaseUrl))) {
+            return;
+        }
+        selectBestDiscoveredService(!linkConnected);
     }
 
     private void selectBestDiscoveredService(boolean pushIfPresent) {
@@ -799,11 +913,7 @@ public final class MainActivity extends Activity {
         activeResolveListener = null;
         resolving = false;
         resolveQueue.clear();
-        if (clearDiscovered) {
-            discoveredServices.clear();
-            discoveredServiceName = "";
-            discoveredBaseUrl = "";
-        }
+        clearPreferredDiscoveryLock(clearDiscovered);
         if (requestStop && prev != null && nsd != null) {
             try { nsd.stopServiceDiscovery(prev); } catch (RuntimeException ignored) {}
         }
@@ -890,8 +1000,20 @@ public final class MainActivity extends Activity {
         String url = "http://" + PairingPayload.formatUrlHost(bestHost) + ":" + res.getPort();
         String existing = discoveredServices.get(serviceName);
         if (!bestIsV4 && existing != null && !existing.contains("[")) return;
+        if (url.equals(existing)) return;
+        boolean alreadySeenUrl = discoveredServices.containsValue(url);
         discoveredServices.put(serviceName, url);
         boolean currentIsV4 = !discoveredBaseUrl.isEmpty() && !discoveredBaseUrl.contains("[");
+        if (!linkConnected) {
+            if (bestIsV4 || !currentIsV4) {
+                discoveredServiceName = serviceName;
+                discoveredBaseUrl = url;
+            }
+            if (!alreadySeenUrl) {
+                evalJs("__applyNativeRemoteConfig", "{\"baseUrl\":" + JSONObject.quote(url) + "}");
+            }
+            return;
+        }
         if (discoveredBaseUrl.isEmpty() || serviceName.equals(discoveredServiceName) || (bestIsV4 && !currentIsV4)) {
             discoveredServiceName = serviceName;
             discoveredBaseUrl = url;
@@ -975,8 +1097,9 @@ public final class MainActivity extends Activity {
                 forceDiscoverUntilMs = 0L;
                 mainHandler.removeCallbacks(discoveryLeaseTask);
                 endDiscovery(true, false);
-            } else if (shouldRunDiscovery()) {
-                startDiscovery(false);
+            } else {
+                clearPreferredDiscoveryLock(true);
+                if (shouldRunDiscovery()) startDiscovery(true);
             }
         });
     }
