@@ -510,7 +510,8 @@ final class DouyinController {
                 s.state = probeFeed(pid: pid, trusted: trusted, includeSeries: false).state; return s
             }
         } else {
-            observeHost(app: app, trusted: trusted); refreshFeedStateAsync(for: pid, trusted: trusted)
+            if !usesMockKeys { observeHost(app: app, trusted: trusted) }
+            refreshFeedStateAsync(for: pid, trusted: trusted)
             snap = pendingFeed ?? cachedFeedStateNonBlocking(for: pid, trusted: trusted)
         }
         let audio = currentAudioState(), net = networkCache.snapshot(), ver = Self.douyinVersion()
@@ -521,8 +522,42 @@ final class DouyinController {
         ]
         d.merge(snap.fields) { _, n in n }
         if forCheck {
+            let portInfo = Self.probeTCPPortStatus(port)
+            let sig = RunningSignature.ofRunningApp()
+            let (sigKind, designatedReq): (String, String?) = switch sig {
+            case .signed(let req): ("signed", req)
+            case .adhoc: ("adhoc", nil)
+            case .unreadable: ("unreadable", nil)
+            }
+            let loopbackOnly = net.ip.isEmpty || net.ip == "127.0.0.1" || net.ip.hasPrefix("127.")
+            let netWarning: String? = loopbackOnly ? "当前仅检测到 127.0.0.1 回环地址，未连入局域网，手机无法跨设备连接" : nil
+            let assets = HttpServer.inspectWebAssets()
+            var warnings: [String] = []
+            if let netWarning { warnings.append(netWarning) }
+            if !assets.complete { warnings.append("网页资源缺失: \(assets.missing.joined(separator: ", "))") }
+            if !trusted { warnings.append("尚未授予辅助功能权限") }
+            if portInfo.status == "unavailable" { warnings.append("端口 \(port) 绑定受阻或被非 HTTP 进程占用") }
+
             d["douyinInstalled"] = isDouyinInstalled()
-            d["displays"] = activeDisplays().map { ["id": Int($0.id), "builtin": $0.builtin, "main": $0.main, "x": Int($0.bounds.origin.x), "y": Int($0.bounds.origin.y), "width": Int($0.bounds.width), "height": Int($0.bounds.height)] }
+            d["portListening"] = portInfo.listening
+            d["portStatus"] = portInfo.status
+            d["codeSignature"] = sigKind
+            d["designatedRequirement"] = null(designatedReq)
+            d["loopbackOnly"] = loopbackOnly
+            d["networkWarning"] = null(netWarning)
+            d["webAssetsComplete"] = assets.complete
+            d["webAssets"] = [
+                "complete": assets.complete,
+                "root": null(assets.root),
+                "files": assets.files,
+                "missing": assets.missing
+            ]
+            d["warnings"] = warnings
+            d["displays"] = activeDisplays().map {
+                ["id": Int($0.id), "builtin": $0.builtin, "main": $0.main, "active": $0.active, "asleep": $0.asleep,
+                 "mirrored": $0.mirrored, "x": Int($0.bounds.origin.x), "y": Int($0.bounds.origin.y),
+                 "width": Int($0.bounds.width), "height": Int($0.bounds.height)]
+            }
         } else {
             let sleep = sleepTimerSnapshot()
             d.merge(["ok": true, "rev": pendingFeed?.revision ?? currentStatusRevision, "douyinFrontmost": app?.isActive ?? false,
@@ -533,7 +568,45 @@ final class DouyinController {
         return d
     }
     func statusDictionary(boundPort: Int? = nil, pendingFeed: DouyinFeedSnapshot? = nil) -> [String: Any] { buildReport(port: boundPort ?? configStore.port, pendingFeed: pendingFeed, forCheck: false) }
-    func checkReportDictionary() -> [String: Any] { buildReport(port: configStore.port, pendingFeed: nil, forCheck: true) }
+    func checkReportDictionary(port: Int? = nil) -> [String: Any] { buildReport(port: port ?? configStore.port, pendingFeed: nil, forCheck: true) }
+
+    static func probeTCPPortStatus(_ port: Int) -> (listening: Bool, status: String) {
+        guard (1...65535).contains(port) else { return (false, "invalid_port") }
+        let probeFD = socket(AF_INET, SOCK_STREAM, 0)
+        if probeFD >= 0 {
+            defer { Darwin.close(probeFD) }
+            let flags = fcntl(probeFD, F_GETFL, 0)
+            _ = fcntl(probeFD, F_SETFL, flags | O_NONBLOCK)
+            var addr = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET),
+                                   sin_port: in_port_t(UInt16(port).bigEndian), sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")),
+                                   sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+            let rc = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probeFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if rc == 0 { return (true, "listening") }
+            if errno == EINPROGRESS {
+                var pfd = pollfd(fd: probeFD, events: Int16(POLLOUT), revents: 0)
+                if Darwin.poll(&pfd, 1, 120) > 0 && (pfd.revents & Int16(POLLOUT)) != 0 {
+                    var soErr: Int32 = -1, len = socklen_t(MemoryLayout<Int32>.size)
+                    if getsockopt(probeFD, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 && soErr == 0 {
+                        return (true, "listening")
+                    }
+                }
+            }
+        }
+        let bindFD = socket(AF_INET, SOCK_STREAM, 0)
+        guard bindFD >= 0 else { return (false, "unavailable") }
+        defer { Darwin.close(bindFD) }
+        var one: Int32 = 1
+        setsockopt(bindFD, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var anyAddr = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET),
+                                  sin_port: in_port_t(UInt16(port).bigEndian), sin_addr: in_addr(s_addr: INADDR_ANY.bigEndian),
+                                  sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+        let bindRC = withUnsafePointer(to: &anyAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(bindFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        return (false, bindRC == 0 ? "available" : "unavailable")
+    }
 
     // MARK: - Actions & Sleep
 
@@ -1732,7 +1805,7 @@ struct CommentSelector {
     }
 }
 
-private struct SeriesSelector {
+struct SeriesSelector {
     let id: String?; let index: Int?; let title: String?
     init?(_ payload: [String: Any]) {
         id = (payload["id"] as? String)?.trimmed; title = (payload["title"] as? String)?.trimmed; index = payload["index"] as? Int
@@ -2301,7 +2374,7 @@ final class CommentReader {
         return view
     }
 
-    fileprivate func performSeriesAction(_ action: SeriesAction?, selector: SeriesSelector?, controls: SeriesControls, result: inout DouyinSeriesSnapshot) throws {
+    func performSeriesAction(_ action: SeriesAction?, selector: SeriesSelector?, controls: SeriesControls, result: inout DouyinSeriesSnapshot) throws {
         let wantsPlaying = action == .next
         var view = try seriesView(in: controls.window(), includeRows: action != .close, needPlaying: wantsPlaying, seeking: selector)
         result = view.snapshot

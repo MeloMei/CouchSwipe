@@ -575,6 +575,274 @@ private func checkLongPollingAndKeepAlive(server: HttpServer, controller: Douyin
     try check(lr?.statusCode == 200 && lr?.headers["connection"] == "close" && leg.closesWithoutMore(timeout: 1), "HTTP/1.0 失败")
 }
 
+private func checkStabilityAndDesktopPolish(liveServerPort: Int, controller: DouyinController) throws {
+    // 1. 2.0x speed hold lifecycle guards: action interrupt, focus loss, system rest, shutdown, client disconnect, network switch.
+    let keyLock = NSLock(); var recordedKeys: [(CGKeyCode, Bool)] = []
+    func drainKeys() -> [(CGKeyCode, Bool)] { keyLock.withLock { defer { recordedKeys.removeAll() }; return recordedKeys } }
+    let speedCfg = ConfigStore(ephemeralForSmokeTest: true)
+    let speedCtrl = DouyinController(configStore: speedCfg, isDryRunSmokeTest: true) { code, down, _ in
+        keyLock.withLock { recordedKeys.append((code, down)) }; return true
+    }
+    try check(speedCtrl.handleAction(payload: ["action": "speed_down"]).ok && speedCtrl.isSpeedHolding &&
+              drainKeys().elementsEqual([(124, true)], by: ==), "speed_down 应进入按住态")
+    try check(speedCtrl.handleAction(payload: ["action": "like"]).ok && !speedCtrl.isSpeedHolding &&
+              waitUntil(0.1) { keyLock.withLock { recordedKeys.count == 3 } }, "其他按键应先释放倍速")
+    let interruptSeq = drainKeys()
+    try check(interruptSeq.count == 3 && interruptSeq[0] == (124, false) && interruptSeq[1] == (6, true) && interruptSeq[2] == (6, false), "打断顺序错误")
+
+    try check(speedCtrl.handleAction(payload: ["action": "speed_down"]).ok && speedCtrl.isSpeedHolding, "二次倍速失败")
+    _ = drainKeys(); speedCtrl.observeHost(app: nil, trusted: true)
+    try check(waitUntil(0.5) { !speedCtrl.isSpeedHolding } && drainKeys().elementsEqual([(124, false)], by: ==), "失焦/退出未释放倍速")
+
+    try check(speedCtrl.handleAction(payload: ["action": "speed_down"]).ok && speedCtrl.isSpeedHolding, "三次倍速失败")
+    _ = drainKeys(); _ = speedCtrl.handleSystemRestEvent()
+    try check(waitUntil(0.5) { !speedCtrl.isSpeedHolding } && drainKeys().elementsEqual([(124, false)], by: ==), "系统休眠未释放倍速")
+
+    try check(speedCtrl.handleAction(payload: ["action": "speed_down"]).ok && speedCtrl.isSpeedHolding, "四次倍速失败")
+    _ = drainKeys(); speedCtrl.shutdown()
+    try check(!speedCtrl.isSpeedHolding && drainKeys().elementsEqual([(124, false)], by: ==), "退出躺刷未同步释放倍速")
+
+    let speedSrv = HttpServer(configStore: speedCfg, controller: speedCtrl, enableBonjour: false)
+    let spPort = try speedSrv.start(port: 0, timeoutSec: 5.0); defer { speedSrv.stop() }
+    let spTok = speedCfg.token
+    let spClient = try RawHTTPConnection(port: spPort)
+    let holdBody = "{\"action\":\"speed_down\"}"
+    spClient.send("POST /api/action?t=\(spTok) HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: \(holdBody.utf8.count)\r\n\r\n\(holdBody)")
+    try check(spClient.readResponse(timeout: 2)?.json?["ok"] as? Bool == true && speedCtrl.isSpeedHolding, "Keep-Alive 倍速启动失败")
+    _ = drainKeys(); spClient.close()
+    try check(waitUntil(1.0) { !speedCtrl.isSpeedHolding } && drainKeys().elementsEqual([(124, false)], by: ==), "客户端全断连未释放倍速")
+
+    let rev0 = speedCtrl.currentStatusRevision
+    let netClient = try RawHTTPConnection(port: spPort)
+    netClient.send("GET /api/status?t=\(spTok)&wait=20&rev=\(rev0) HTTP/1.1\r\nHost: x\r\n\r\n")
+    try check(waitUntil(1.5) { speedSrv.heldRequestCount == 1 } && speedCtrl.remoteActivity().clientConnected(at: Date().addingTimeInterval(60)), "网络切换前挂起失败")
+    speedCtrl.handleLANAddressChange(to: "192.168.99.8")
+    let netResp = netClient.readResponse(timeout: 2)
+    try check(speedCtrl.currentStatusRevision > rev0 && waitUntil(1.0) { speedSrv.heldRequestCount == 0 } &&
+              netResp?.statusCode == 200 && netResp?.headers["connection"] == "close" &&
+              !speedCtrl.remoteActivity().clientConnected(), "切换网络应递增修订号并优雅断开旧网段挂起连接")
+    netClient.close()
+
+    // 2. Sleep timer cancellation on system sleep/lock and monotonic wake drift guard.
+    let t0 = Date(), m0: UInt64 = 10_000_000_000_000
+    let gRest = speedCtrl.startSleepTimer(seconds: 300, now: t0, uptimeNs: m0)
+    try check(speedCtrl.sleepTimerSnapshot(uptimeNs: m0 + 5_000_000_000).remainingSec == 295 && speedCtrl.handleSystemRestEvent(uptimeNs: m0 + 6_000_000_000), "系统休眠应取消激活定时")
+    let revAfterRest = speedCtrl.currentStatusRevision
+    try check(speedCtrl.sleepTimerSnapshot(uptimeNs: m0 + 7_000_000_000).totalSec == 0 &&
+              !speedCtrl.sleepTimerDidFire(generation: gRest, at: t0.addingTimeInterval(400), uptimeNs: m0 + 400_000_000_000) &&
+              !speedCtrl.handleSystemRestEvent(uptimeNs: m0 + 8_000_000_000) && speedCtrl.currentStatusRevision == revAfterRest, "无激活定时不应误递增代际")
+
+    let gWake = speedCtrl.startSleepTimer(seconds: 300, now: t0, uptimeNs: m0 + 20_000_000_000)
+    try check(!speedCtrl.sleepTimerDidFire(generation: gWake, at: t0.addingTimeInterval(28_800), uptimeNs: m0 + 140_000_000_000) &&
+              speedCtrl.sleepTimerSnapshot(uptimeNs: m0 + 140_000_000_000).totalSec == 0, "掀盖唤醒跨夜漂移必须取消过期定时")
+
+    let gOverdue = speedCtrl.startSleepTimer(seconds: 300, now: t0, uptimeNs: m0 + 200_000_000_000)
+    try check(!speedCtrl.sleepTimerDidFire(generation: gOverdue, at: t0.addingTimeInterval(330), uptimeNs: m0 + 530_000_000_000) &&
+              speedCtrl.sleepTimerSnapshot(uptimeNs: m0 + 530_000_000_000).totalSec == 0, "超期补触发必须拦截")
+
+    // 3. Bluetooth delayed volume capability recovery, non-quit sleep playback/mute restoration, and HDMI fallback.
+    var btDev = AudioHAL.Output(id: 77, name: "AirPods Pro", volumeAdjustable: false, hasMute: false)
+    var btLevel: Float32 = 0.65, btMuted = false, btChanges = 0
+    let btHAL = AudioHAL(
+        defaultOutput: { btDev },
+        readState: { out in (out.volumeAdjustable ? btLevel : nil, out.hasMute ? btMuted : btLevel == 0) },
+        writeVolume: { v, _ in btLevel = v; return true },
+        writeMute: { m, _ in btMuted = m; return true },
+        setListener: { _, _, _, _, _ in true }
+    )
+    let btAudio = SystemAudio(hal: btHAL, reprobeDelays: [0.015, 0.045])
+    btAudio.startMonitoring { btChanges += 1 }
+    try check(!btAudio.state().volumeAdjustable && btAudio.state().volume == nil, "蓝牙切入初态应不可调")
+    btDev = AudioHAL.Output(id: 77, name: "AirPods Pro", volumeAdjustable: true, hasMute: true)
+    try check(waitUntil(0.5) { btAudio.state().volumeAdjustable && btAudio.state().volume == 65 } && btChanges >= 1, "蓝牙音量能力延迟就绪未恢复")
+
+    let vpWin = CGRect(x: 0, y: 0, width: 1280, height: 800)
+    let pausedTree = grp([grp([], cls: ["xgplayer-paused"], f: vpWin)], id: "sliderVideo", f: vpWin)
+    let playingTree = grp([grp([], cls: ["xgplayer-playing"], f: vpWin)], id: "sliderVideo", f: vpWin)
+    try check(DouyinController.classifyPlayerPlaybackState(in: pausedTree, windowFrame: vpWin) == .paused &&
+              DouyinController.classifyPlayerPlaybackState(in: playingTree, windowFrame: vpWin) == .playing, "播放器暂停/播放态识别失败")
+
+    var spkDev = AudioHAL.Output(id: 88, name: "Built-in", volumeAdjustable: true, hasMute: true)
+    var spkLevel: Float32 = 0.5, spkMuted = false, douyinPlaying = false
+    let spkHAL = AudioHAL(
+        defaultOutput: { spkDev },
+        readState: { out in (out.volumeAdjustable ? spkLevel : nil, out.hasMute ? spkMuted : false) },
+        writeVolume: { v, _ in spkLevel = v; return true },
+        writeMute: { m, _ in spkMuted = m; return true },
+        setListener: { _, _, _, _, _ in true },
+        isProcessOutputRunning: { _, _ in douyinPlaying }
+    )
+    var audioKeys: [(CGKeyCode, Bool)] = []
+    let spkAudio = SystemAudio(hal: spkHAL, reprobeDelays: [])
+    let muteCtrl = DouyinController(configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true, systemAudio: spkAudio) { c, d, _ in
+        keyLock.withLock { audioKeys.append((c, d)) }; return true
+    }
+    func takeAudioKeys() -> [(CGKeyCode, Bool)] { keyLock.withLock { defer { audioKeys.removeAll() }; return audioKeys } }
+
+    douyinPlaying = false
+    try check(muteCtrl.handleSleep(payload: ["mode": "now", "quitDouyin": false]).ok &&
+              !takeAudioKeys().contains(where: { $0.0 == 49 }) && spkAudio.state().muted, "已暂停时收工绝不能盲按空格")
+    muteCtrl.handleSystemWakeEvent(unlocked: true)
+    try check(!spkAudio.state().muted, "解锁后应自动恢复收工前的非静音状态")
+
+    douyinPlaying = true
+    try check(muteCtrl.handleSleep(payload: ["mode": "now", "quitDouyin": false]).ok &&
+              takeAudioKeys().contains(where: { $0.0 == 49 && $0.1 }) && spkAudio.state().muted, "播放中收工应暂停并系统静音")
+    douyinPlaying = false
+    try check(muteCtrl.handleAction(payload: ["action": "next"]).ok && !spkAudio.state().muted, "主动操作抖音应自动解除收工静音")
+    _ = waitUntil(0.1) { keyLock.withLock { audioKeys.count >= 2 } }; _ = takeAudioKeys()
+
+    _ = spkAudio.setMuted(true)
+    try check(muteCtrl.handleSleep(payload: ["mode": "now", "quitDouyin": false]).ok && spkAudio.state().muted, "原本已静音收工失败")
+    muteCtrl.handleSystemWakeEvent(unlocked: true)
+    _ = muteCtrl.handleAction(payload: ["action": "play_pause"])
+    try check(spkAudio.state().muted, "用户手动静音不应被收工恢复误解除")
+    _ = waitUntil(0.1) { keyLock.withLock { audioKeys.count >= 2 } }; _ = takeAudioKeys()
+
+    spkDev = AudioHAL.Output(id: 89, name: "LG HDMI", volumeAdjustable: false, hasMute: false)
+    let hdmiAudio = SystemAudio(hal: spkHAL, reprobeDelays: [])
+    let hdmiCtrl = DouyinController(configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true, systemAudio: hdmiAudio) { c, d, _ in
+        keyLock.withLock { audioKeys.append((c, d)) }; return true
+    }
+    try check(hdmiCtrl.handleAction(payload: ["action": "volume_up"]).ok &&
+              takeAudioKeys().contains(where: { $0.0 == 24 && $0.1 }), "HDMI 音量+应回退 Shift+=")
+    try check(hdmiCtrl.handleAction(payload: ["action": "volume_down"]).ok &&
+              takeAudioKeys().contains(where: { $0.0 == 27 && $0.1 }), "HDMI 音量-应回退 Shift+-")
+    douyinPlaying = false
+    try check(hdmiCtrl.handleSleep(payload: ["mode": "now", "quitDouyin": false]).ok, "HDMI 收工失败")
+    let duckDownCount = takeAudioKeys().filter { $0.0 == 27 && $0.1 }.count
+    try check(duckDownCount > 0, "HDMI 收工应回退应用内降音")
+    try check(hdmiCtrl.handleAction(payload: ["action": "play_pause"]).ok, "HDMI 恢复操作失败")
+    _ = waitUntil(0.1) { keyLock.withLock { audioKeys.contains { $0.0 == 49 && !$0.1 } } }
+    let restoreUpCount = takeAudioKeys().filter { $0.0 == 24 && $0.1 }.count
+    try check(restoreUpCount == duckDownCount, "HDMI 再次操作应闭环恢复应用内音量步数")
+
+    // 4. Input focus escape before letter/space hotkeys & external display fullscreen guard.
+    for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
+        try check(DouyinController.isTextInputFocusChain([(role: role, subrole: nil, editable: false)]), "\(role) 应识别为输入框")
+    }
+    try check(DouyinController.isTextInputFocusChain([(role: "AXStaticText", subrole: nil, editable: false), (role: "AXGroup", subrole: nil, editable: false), (role: "AXTextArea", subrole: nil, editable: false)]) &&
+              DouyinController.isTextInputFocusChain([(role: "AXGroup", subrole: "AXSearchField", editable: false)]) &&
+              !DouyinController.isTextInputFocusChain([(role: "AXWebArea", subrole: nil, editable: false)]), "嵌套输入焦点链识别失败")
+
+    var inInput = true, focusLog: [String] = []
+    let focusCtrl = DouyinController(
+        configStore: ConfigStore(ephemeralForSmokeTest: true), isDryRunSmokeTest: true,
+        focusInspector: .init(isTextInputFocused: { inInput }, escapeFocus: { keyLock.withLock { focusLog.append("escape") }; inInput = false }),
+        keyEventSink: { c, d, _ in if d { keyLock.withLock { focusLog.append("key:\(c)") } }; return true }
+    )
+    for (act, code) in [("like", 6), ("comment", 7), ("favorite", 8), ("fullscreen", 4), ("clear_screen", 38), ("web_fullscreen", 16), ("play_pause", 49)] as [(String, CGKeyCode)] {
+        inInput = true; keyLock.withLock { focusLog.removeAll() }
+        try check(focusCtrl.handleAction(payload: ["action": act]).ok, "\(act) 焦点逃逸动作失败")
+        let snapLog = keyLock.withLock { focusLog }
+        try check(snapLog == ["escape", "key:\(code)"], "\(act) 应先脱离输入框再发快捷键")
+    }
+    inInput = false; keyLock.withLock { focusLog.removeAll() }
+    try check(focusCtrl.handleAction(payload: ["action": "like"]).ok && keyLock.withLock({ focusLog }) == ["key:6"], "非输入焦点不应触发逃逸")
+
+    let builtin = DouyinController.DisplayDescriptor(id: 1, builtin: true, main: true, bounds: CGRect(x: 0, y: 0, width: 1512, height: 982))
+    let badTiny = DouyinController.DisplayDescriptor(id: 2, builtin: false, main: false, bounds: CGRect(x: 1512, y: 0, width: 320, height: 240))
+    let badSleep = DouyinController.DisplayDescriptor(id: 3, builtin: false, main: false, asleep: true, bounds: CGRect(x: 1512, y: 0, width: 3840, height: 2160))
+    let badMirror = DouyinController.DisplayDescriptor(id: 4, builtin: false, main: false, mirrored: true, bounds: CGRect(x: 1512, y: 0, width: 3840, height: 2160))
+    let tv4K = DouyinController.DisplayDescriptor(id: 5, builtin: false, main: false, bounds: CGRect(x: 1512, y: 0, width: 3840, height: 2160))
+    try check(DouyinController.selectExternalDisplayPlacement(displays: [builtin, badTiny, badSleep, badMirror], windowFrame: CGRect(x: 100, y: 100, width: 1200, height: 800), isAXFullScreen: false).resizeTo == nil, "异常外接显示器不应投放")
+    try check(DouyinController.selectExternalDisplayPlacement(displays: [builtin, tv4K], windowFrame: tv4K.bounds, isAXFullScreen: true).resizeTo == nil &&
+              DouyinController.selectExternalDisplayPlacement(displays: [builtin, tv4K], windowFrame: tv4K.bounds, isAXFullScreen: false).resizeTo == nil &&
+              DouyinController.selectExternalDisplayPlacement(displays: [builtin, tv4K], windowFrame: CGRect(x: 100, y: 100, width: 1200, height: 800), isAXFullScreen: false).resizeTo == CGRect(x: 1512, y: 28, width: 3840, height: 2132), "全屏保护与有效大屏定位失败")
+
+    // 5. Same-name (`momo`) comment ID disambiguation & 120-episode virtual/long series viewport cropping.
+    let cVP = CGRect(x: 900, y: 60, width: 540, height: 710)
+    func momoRow(_ avatarURL: String, _ text: String, y: CGFloat) -> CommentNode {
+        let av = CommentNode(role: "AXLink", text: "momo头像", children: [grp([img(avatarURL)])])
+        let link = CommentNode(role: "AXLink", text: "momo", children: [txt("momo")])
+        let content = grp([grp([grp([link])]), grp([txt(text)]), grp([txt("刚刚·广东")]), grp([txt("3"), btn("回复")])])
+        return grp([grp([av]), content, btn("展开2条回复", cls: ["comment-reply-expand-btn"])], f: CGRect(x: 920, y: y, width: 490, height: 120))
+    }
+    let momoPanel = { (rows: [CommentNode]) in grp([grp([txt("全部评论(9)")]), grp(rows, cls: ["comment-mainContent"], f: cVP)], id: "merge-all-comment-container", f: cVP) }
+    let cReader = CommentReader(deadline: .now() + 1)
+    let diffSnap = try cReader.snapshot(panel: momoPanel([
+        momoRow("https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/u_alpha~tplv-100.webp?x-expires=1", "哈哈", y: 80),
+        momoRow("https://p9-pc.douyinpic.com/aweme/100x100/aweme-avatar/u_beta~tplv-100.webp?x-expires=2", "哈哈", y: 220)
+    ]), viewport: cVP)
+    let rotatedSnap = try cReader.snapshot(panel: momoPanel([
+        momoRow("https://p6-pc.douyinpic.com/aweme/100x100/aweme-avatar/u_alpha~tplv-200.jpeg?x-expires=999", "哈哈", y: 80)
+    ]), viewport: cVP)
+    try check(diffSnap.comments.count == 2 && diffSnap.comments[0].id != diffSnap.comments[1].id &&
+              rotatedSnap.comments.first?.id == diffSnap.comments[0].id, "不同头像同名评论消歧或 CDN 路径稳定化失败")
+
+    let defaultAv = "https://p3-pc.douyinpic.com/aweme-avatar/default_momo.png"
+    let sameSnap = try cReader.snapshot(panel: momoPanel([
+        momoRow(defaultAv, "沙发", y: 80), momoRow(defaultAv, "沙发", y: 220), momoRow(defaultAv, "沙发", y: 360)
+    ]), viewport: cVP)
+    let ids = sameSnap.comments.map(\.id)
+    try check(Set(ids).count == 3 && CommentSelector(["id": ids[1]])?.unique(in: sameSnap.comments)?.id == ids[1] &&
+              CommentSelector(["id": ids[2]])?.unique(in: sameSnap.comments)?.id == ids[2], "相同默认头像同名短评序号消歧失败")
+
+    try check(CommentReader.parseExplicitEpisodeNumber("第一百零八集") == 108 &&
+              CommentReader.parseExplicitEpisodeNumber("EP09") == 9 &&
+              CommentReader.parseExplicitEpisodeNumber("65集") == 65, "分集号解析失败")
+
+    let sBounds = CGRect(x: 0, y: 0, width: 1600, height: 1000), sSide = CGRect(x: 1200, y: 0, width: 400, height: 1000), sListVP = CGRect(x: 1200, y: 120, width: 400, height: 640)
+    let longRows = (1...120).map { i -> CommentNode in
+        let y = CGFloat(120 + (i - 52) * 76)
+        let f = CGRect(x: 1210, y: y, width: 380, height: 68)
+        return grp([grp([img("https://example.com/\(i).jpg", "第\(i)集"), txt(i == 55 ? "播放中" : "02:10"),
+                         CommentNode(role: "AXHeading", text: "第\(i)集")], id: "ep-\(i)", cls: i == 55 ? ["video-playing-item"] : [], press: true)],
+                   cls: ["related-list-item-in-small-card"], f: f)
+    }
+    let makeSeriesWindow = { (rows: [CommentNode], total: String) -> CommentNode in
+        let header: [CommentNode] = [
+            CommentNode(role: "AXRadioButton", text: "合集", selected: true, pressable: true),
+            CommentNode(role: "AXLink", text: "合集·百集短剧"), txt(total),
+            CommentNode(role: "AXList", frame: sListVP, children: rows)
+        ]
+        let page = CommentNode(role: "AXWebArea", url: "https://www.douyin.com/?recommend=1", frame: sBounds,
+                               children: [grp([grp(header, id: "relatedVideoCard", f: sSide)], id: "videoSideCard", f: sSide)])
+        return CommentNode(role: "AXWindow", frame: sBounds, children: [page])
+    }
+    struct StaticSeriesControls: SeriesControls {
+        let win: CommentNode
+        func window() throws -> CommentNode { win }
+        func press(_ node: CommentNode) throws {}
+        func scroll(_ node: CommentNode, in viewport: CGRect, delta: Int32) throws {}
+    }
+    var longSnap = DouyinSeriesSnapshot()
+    let tightReader = CommentReader(deadline: .now() + 1.0, limit: 260)
+    try tightReader.performSeriesAction(.open, selector: nil, controls: StaticSeriesControls(win: makeSeriesWindow(longRows, "共120集")), result: &longSnap)
+    try check(longSnap.open && longSnap.currentIndex == 55 && longSnap.hasNext && longSnap.episodes.count < 32 &&
+              longSnap.episodes.contains(where: { $0.index == 55 && $0.playing }), "百集短剧按视口裁剪读取失败")
+
+    let virtRows = (51...65).map { i -> CommentNode in
+        grp([grp([img("https://example.com/\(i).jpg", "第\(i)集"), txt(i == 58 ? "播放中" : "01:45"),
+                  CommentNode(role: "AXHeading", text: "第\(i)集")], id: "vep-\(i)", cls: i == 58 ? ["video-playing-item"] : [], press: true)],
+            cls: ["related-list-item-in-small-card"])
+    }
+    var virtSnap = DouyinSeriesSnapshot()
+    try CommentReader(deadline: .now() + 1.0).performSeriesAction(.open, selector: nil, controls: StaticSeriesControls(win: makeSeriesWindow(virtRows, "共120集")), result: &virtSnap)
+    try check(virtSnap.open && virtSnap.episodes.first?.index == 51 && virtSnap.episodes.last?.index == 65 &&
+              virtSnap.currentIndex == 58 && virtSnap.hasNext, "虚拟列表稳定集号锚定失败")
+
+    // 6. Pairing offline/port-failure QR guard, auto-collapse on connect, and `--check` diagnostics.
+    let uiCfg = ConfigStore(ephemeralForSmokeTest: true), uiCtrl = DouyinController(configStore: uiCfg, isDryRunSmokeTest: true)
+    let vm = MainWindowViewModel(configStore: uiCfg, controller: uiCtrl, runningSignature: .adhoc, loadsLiveState: false)
+    vm.commit { $0.pairingVisible = true; $0.serverRunning = true; $0.lanIP = "127.0.0.1" }
+    try check(vm.state.qrCode == nil && !vm.state.canPairOverLAN && vm.state.isAdhocSigned, "127.0.0.1 断网时不应生成失效二维码")
+    vm.commit { $0.lanIP = "192.168.1.23"; $0.serverRunning = false }
+    try check(vm.state.qrCode == nil && !vm.state.canPairOverLAN, "端口未就绪时不应生成失效二维码")
+    vm.commit { $0.serverRunning = true }
+    try check(vm.state.qrCode != nil && vm.state.canPairOverLAN && vm.state.pairingVisible, "局域网与端口就绪后应生成二维码")
+    uiCtrl.recordClientHeartbeat(); vm.refreshSnapshot()
+    try check(vm.state.phoneConnected && !vm.state.pairingVisible, "手机扫码连上后应自动收起配对抽屉")
+
+    let diag = controller.checkReportDictionary(port: liveServerPort)
+    let webAssets = diag["webAssets"] as? [String: Any]
+    try check(diag["portListening"] as? Bool == true && diag["portStatus"] as? String == "listening" &&
+              ["signed", "adhoc", "unreadable"].contains(diag["codeSignature"] as? String ?? "") &&
+              diag["loopbackOnly"] is Bool && (diag["networkWarning"] is String || diag["networkWarning"] is NSNull) &&
+              diag["webAssetsComplete"] as? Bool == true && (webAssets?["files"] as? [String: Int])?.count == 3 &&
+              diag["warnings"] is [String] && DouyinController.probeTCPPortStatus(0) == (false, "invalid_port"), "--check 诊断字段校验失败")
+}
+
 // MARK: - Smoke Test Entry
 
 private func runSmokeTestMode() -> Never {
@@ -697,6 +965,7 @@ private func runSmokeTestMode() -> Never {
                   qs?["douyinFeedState"] as? String == DouyinFeedState.notRunning.rawValue && qs?["douyinOpening"] as? Bool == false && qs?["douyinFeedError"] is NSNull, "退出失败")
         configStore.setQuitDouyinOnSleep(false); let (okNow, pws) = try sleepPost(["mode": "now", "quitDouyin": true])
         try check(okNow && controller.remoteActivity().actionLabel == "锁屏关屏" && pws["sleepAction"] as? String == "mute", "立即收工错")
+        try checkStabilityAndDesktopPolish(liveServerPort: port, controller: controller)
 
         let passed = [
             "missingTokenReturns401", "wrongTokenReturns401", "statusJsonValid", "sleepTimerSetAndCancel",
@@ -711,7 +980,11 @@ private func runSmokeTestMode() -> Never {
             "sleepNowPreservesSleepAction", "otaUpdateUnitTests", "glassOpacityConfigUnitTests", "volumeUnmutesAtMaximum",
             "statusReportsAppVersion", "feedSettlingAfterSwipe", "statusRevisionRules", "douyinVersionFields",
             "statusLongPolling", "httpKeepAliveSimpleRequests", "audioEventDrivenCache", "asyncOrderedKeyTap",
-            "axBatchErrorFiltering", "httpCursorAndStaticCache"
+            "axBatchErrorFiltering", "httpCursorAndStaticCache", "speedHoldLifecycleGuards",
+            "sleepTimerSystemRestAndWakeGuard", "bluetoothDelayedVolumeCapability", "hdmiFallbackAndSleepMuteLoop",
+            "inputFocusEscapeBeforeHotkeys", "externalDisplayFullscreenGuard", "commentIdDisambiguation",
+            "longSeriesViewportCropping", "pairingOfflineGuardAndAutoCollapse", "networkSwitchEvictsHeldRequests",
+            "checkDiagnosticsFields"
         ]
         var checks = Dictionary(uniqueKeysWithValues: passed.map { ($0, true) })
         checks["canResolveLockScreenSymbol"] = DouyinController.canResolveLockScreenSymbol()
