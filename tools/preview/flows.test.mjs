@@ -662,6 +662,14 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
     await remote.tap('button', /^15\s*分$/);
     await remote.ready('timer', '未开启');
     assert.equal((await remote.locate('button', /^15\s*分$/)).pressed, 'false');
+    // 离线 3 秒内连点两次定时（15 分 -> 45 分），全部失败后必须回滚到服务端已确认基线「未开启」，而非第一次的未确认假倒计时
+    const btn15 = await remote.ready('button', /^15\s*分$/);
+    const btn45 = await remote.ready('button', /^45\s*分$/);
+    await remote.tapAt([btn15.x, btn15.y]);
+    await remote.tapAt([btn45.x, btn45.y]);
+    await remote.ready('timer', '未开启');
+    assert.equal((await remote.locate('button', /^15\s*分$/)).pressed, 'false');
+    assert.equal((await remote.locate('button', /^45\s*分$/)).pressed, 'false');
   });
 
   flow('长轮询 · 状态变更即时推送与写后穿透刷新', {}, async (remote) => {
@@ -708,9 +716,10 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
       await remote.phone.eval(`window.__applyNativeRemoteConfig({ baseUrl: 'http://127.0.0.1:1' })`);
       await remote.quiet();
       await remote.ready('button', /^已连接 MacBook-Pro/);
-      // 推可达的新 Mac 地址：即使当前 state.link === 'ok' 也并行探活并热切
+      // 推可达的新 Mac 地址：即使当前 state.link === 'ok' 也并行探活并热切，同时中止旧 IP 在途挂起长轮询
       await remote.phone.eval(`window.__applyNativeRemoteConfig({ baseUrl: ${JSON.stringify(secondMac.origin)} })`);
       await remote.ready('button', /^已连接 Mac-Studio/);
+      await remote.until('旧 Mac 挂起长轮询随热切立刻断连清理', async () => (await remote.mac()).heldPending === 0);
       const calls = await remote.phone.eval('window.__bridgeCalls');
       assert.ok(calls.some((c) => c[0] === 'saveHost' && c[2] === secondMac.port), '热切后应调用 saveHost');
       assert.ok(calls.some((c) => c[0] === 'saveToken' && c[1] === remote.mock.token), '热切后应调用 saveToken 落盘');
@@ -787,6 +796,45 @@ describe('手机界面主要流程', { concurrency: PARALLEL_FLOWS }, () => {
       lb.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 21, clientX: cx - 70, clientY: cy, bubbles: true }));
       lb.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 22, clientX: cx + 70, clientY: cy, bubbles: true }));
     })()`);
+    await remote.tap('button', '关闭图片');
+    await remote.gone('dialog', '查看图片');
+    await remote.tap('button', '关闭评论');
+    await remote.sent({ action: 'comments_close' });
+    await remote.isHome();
+  });
+
+  flow('评论 · 大图浮层内加载失败点击重试成功恢复', WITH_SERIES, async (remote) => {
+    await remote.setMac({ failMedia: ['pic-film-c'] });
+    await openComments(remote);
+    const firstPhoto = '查看大图 1 / 2';
+    await scrollUntil(remote, '翻到两张图的评论', async () => (await remote.locate('button', firstPhoto))?.reachable);
+    await remote.tap('button', firstPhoto);
+    await remote.ready('dialog', '查看图片');
+    await remote.sees('1/2');
+    // 切到第二张触发失败占位，先在失败态点一次「点击重试」真正走通大图内 img.onerror 并清空损坏 src
+    await remote.tap('button', '下一张');
+    await remote.sees('2/2');
+    await remote.ready('button', '点击重试');
+    await remote.phone.eval(`(() => {
+      window.__lbErrCount = 0;
+      document.querySelector('#lbStage .lb-pic:not(.peer) img').addEventListener('error', () => { window.__lbErrCount++; });
+    })()`);
+    await remote.tap('button', '点击重试');
+    await remote.until('大图内加载失败后清除损坏 src 并退出转圈态', () => remote.phone.eval(`(() => {
+      const stage = document.getElementById('lbStage');
+      const img = document.querySelector('#lbStage .lb-pic:not(.peer) img');
+      return window.__lbErrCount >= 1 && !stage.classList.contains('loading') && !document.getElementById('lbFail').hidden && img.getAttribute('src') === null;
+    })()`));
+    // 恢复媒体服务后再次点击大图浮层内的「点击重试」，必须重新发请求加载成功并退出 loading/失败态
+    await remote.setMac({ failMedia: [] });
+    await remote.tap('button', '点击重试');
+    await remote.gone('button', '点击重试');
+    await remote.until('大图重试加载成功并退出转圈态', () => remote.phone.eval(`(() => {
+      const stage = document.getElementById('lbStage');
+      const pic = document.querySelector('#lbStage .lb-pic:not(.peer)');
+      const img = pic.querySelector('img');
+      return !stage.classList.contains('loading') && document.getElementById('lbFail').hidden && !pic.hidden && img.complete && img.naturalWidth > 0;
+    })()`));
     await remote.tap('button', '关闭图片');
     await remote.gone('dialog', '查看图片');
     await remote.tap('button', '关闭评论');

@@ -631,13 +631,14 @@ export function startMockMac({
             heldStatusCount++;
             checkSleepExpired();
             if (statusRev > afterRev) return sendJSON(res, 200, 'OK', statusDictionary());
+            if (res.destroyed || res.writableEnded) return undefined;
             const held = { res, afterRev, timer: 0 };
             held.timer = setTimeout(() => {
               if (!heldRequests.delete(held)) return;
               if (!res.writableEnded && !res.destroyed) sendJSON(res, 200, 'OK', statusDictionary());
             }, Math.min(waitSec, 10) * 1000);
             heldRequests.add(held);
-            req.on('close', () => {
+            res.on('close', () => {
               if (heldRequests.delete(held)) clearTimeout(held.timer);
             });
             return undefined;
