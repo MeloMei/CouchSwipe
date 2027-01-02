@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.content.*;
 import android.content.pm.*;
 import android.net.Uri;
+import android.os.*;
 import android.provider.Settings;
 import org.json.*;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.net.*;
 import java.nio.file.*;
 import java.util.*;
@@ -19,16 +21,23 @@ final class UpdateManager {
     private static final String SEMVER_PRE = "(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
             + "(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*";
     private static final long COOLDOWN = TimeUnit.HOURS.toMillis(6);
-    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        var t = new Thread(r, "CouchSwipeUpdate");
+        t.setDaemon(true);
+        return t;
+    });
 
     private enum State { idle, checking, upToDate, available, downloading, readyToInstall, permissionRequired, error }
     @FunctionalInterface private interface IoTask { void run() throws Exception; }
     @SuppressWarnings("serial") private static final class UpdateError extends IOException { UpdateError(String m) { super(m); } }
 
-    private final Activity activity;
-    private final Consumer<String> listener;
+    private final Context appContext;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final WeakReference<Activity> activityRef;
+    private Consumer<String> listener;
     private final SharedPreferences cache;
     private final File apk;
+    private final File partApk;
     private final String currentVersion;
     private volatile boolean closed;
     private boolean foreground;
@@ -38,41 +47,96 @@ final class UpdateManager {
     private int progress;
 
     UpdateManager(Activity activity, String currentVersion, Consumer<String> listener) {
-        this.activity = activity;
+        this.appContext = activity.getApplicationContext();
+        this.activityRef = new WeakReference<>(activity);
         this.currentVersion = currentVersion;
         this.listener = listener;
-        this.apk = ApkFileProvider.apk(activity);
-        this.cache = activity.getSharedPreferences("app_updates", Context.MODE_PRIVATE);
+        this.apk = ApkFileProvider.apk(appContext);
+        this.partApk = new File(apk.getPath() + ".part");
+        this.cache = appContext.getSharedPreferences("app_updates", Context.MODE_PRIVATE);
+        deleteQuietly(partApk);
+
         if (!currentVersion.equals(cache.getString("installed", ""))) {
-            cache.edit().clear().apply();
+            cache.edit().clear().putString("installed", currentVersion).apply();
+            deleteQuietly(apk);
         } else if (cache.contains("rel")) {
             try { rel = new JSONObject(cache.getString("rel", "{}")); } catch (JSONException ignored) {}
-            state = hasReadyApk() ? State.readyToInstall : (asset().isEmpty() ? State.upToDate : State.available);
-            if (state == State.readyToInstall) progress = 100;
+            if (!isCachedReleaseNewer(rel.optString("ver"))) {
+                rel = new JSONObject();
+                cache.edit().remove("rel").putBoolean("ready", false).apply();
+                deleteQuietly(apk);
+                state = State.upToDate;
+            } else if (hasReadyApk()) {
+                state = State.readyToInstall;
+                progress = 100;
+            } else {
+                if (cache.getBoolean("ready", false)) cache.edit().putBoolean("ready", false).apply();
+                deleteQuietly(apk);
+                state = asset().isEmpty() ? State.upToDate : State.available;
+            }
+        } else {
+            deleteQuietly(apk);
+        }
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f != null) {
+            try { Files.deleteIfExists(f.toPath()); } catch (IOException ignored) { f.delete(); }
+        }
+    }
+
+    private boolean isCachedReleaseNewer(String ver) {
+        if (ver == null || ver.isEmpty()) return false;
+        try {
+            String[] latest = parseVer(ver);
+            return latest[1].isEmpty() && isNewer(latest[0], parseVer(currentVersion));
+        } catch (UpdateError e) {
+            return false;
         }
     }
 
     private String asset() { return rel.optString("asset"); }
     void onPause() { foreground = false; }
-    void close() { closed = true; }
-    private void post(Runnable r) { activity.runOnUiThread(() -> { if (!closed) r.run(); }); }
+
+    void close() {
+        closed = true;
+        foreground = false;
+        activityRef.clear();
+        listener = null;
+    }
+
+    private void post(Runnable r) {
+        mainHandler.post(() -> { if (!closed) r.run(); });
+    }
 
     void onResume() {
         foreground = true;
         if ((state == State.permissionRequired || state == State.readyToInstall) && !hasReadyApk()) {
+            cache.edit().putBoolean("ready", false).apply();
+            deleteQuietly(apk);
             progress = 0;
-            transition(State.available, "");
+            transition(asset().isEmpty() ? State.idle : State.available, "");
         } else if (state == State.permissionRequired) {
-            if (activity.getPackageManager().canRequestPackageInstalls()) transition(State.readyToInstall, "");
+            if (appContext.getPackageManager().canRequestPackageInstalls()) {
+                progress = 100;
+                transition(State.readyToInstall, "");
+                install();
+            }
             return;
         }
         checkAppUpdate(false);
     }
 
-    private void runAsync(String fallback, IoTask task) {
+    private void runAsync(String fallback, Runnable onFailureRestore, IoTask task) {
         WORKER.execute(() -> {
-            try { task.run(); }
-            catch (Exception e) {
+            if (closed) return;
+            try {
+                task.run();
+            } catch (Exception e) {
+                if (onFailureRestore != null) {
+                    post(onFailureRestore);
+                    return;
+                }
                 String msg = e instanceof UpdateError ? e.getMessage()
                         : e instanceof SocketTimeoutException ? "连接 GitHub 超时，请重试"
                         : e instanceof JSONException ? "无法读取 GitHub 发布信息" : fallback;
@@ -81,10 +145,16 @@ final class UpdateManager {
         });
     }
 
-    private void transition(State next, String err) { state = next; error = next == State.error ? err : ""; publish(); }
+    private void transition(State next, String err) {
+        state = next;
+        error = next == State.error ? err : "";
+        publish();
+    }
 
     void publish() {
-        listener.accept("{\"state\":" + JSONObject.quote(state.name())
+        Consumer<String> cb = listener;
+        if (closed || cb == null) return;
+        cb.accept("{\"state\":" + JSONObject.quote(state.name())
                 + ",\"currentVersion\":" + JSONObject.quote(currentVersion)
                 + ",\"latestVersion\":" + JSONObject.quote(rel.optString("ver"))
                 + ",\"releaseUrl\":" + JSONObject.quote(rel.optString("page", RELEASES))
@@ -96,18 +166,29 @@ final class UpdateManager {
         if (closed || state == State.checking || state == State.downloading) return;
         long now = System.currentTimeMillis(), elapsed = now - cache.getLong("checked", 0);
         if (!manual && state != State.idle && elapsed >= 0 && elapsed < COOLDOWN) return;
-        String prevVer = rel.optString("ver"), prevAsset = asset();
+        JSONObject prevRel = rel;
+        String prevVer = prevRel.optString("ver"), prevAsset = prevRel.optString("asset");
         boolean hadReady = hasReadyApk();
         cache.edit().putLong("checked", now).putString("installed", currentVersion).apply();
         progress = 0;
         rel = new JSONObject();
         transition(State.checking, "");
-        runAsync("检查更新失败，请检查网络连接", () -> {
+        Runnable restoreReady = (!manual && hadReady) ? () -> {
+            rel = prevRel;
+            if (hasReadyApk()) {
+                progress = 100;
+                transition(State.readyToInstall, "");
+            } else {
+                transition(State.available, "");
+            }
+        } : null;
+        runAsync("检查更新失败，请检查网络连接", restoreReady, () -> {
             JSONObject next = fetchLatest();
             post(() -> {
                 rel = next;
                 boolean same = hadReady && !asset().isEmpty() && asset().equals(prevAsset)
                         && rel.optString("ver").equals(prevVer) && apk.isFile();
+                if (!same) deleteQuietly(apk);
                 cache.edit().putString("rel", next.toString()).putBoolean("ready", same).apply();
                 if (same) progress = 100;
                 transition(same ? State.readyToInstall : (asset().isEmpty() ? State.upToDate : State.available), "");
@@ -146,26 +227,31 @@ final class UpdateManager {
         throw new UpdateError("新版尚未提供 CouchSwipe.apk");
     }
 
-    @SuppressWarnings("deprecation")
     void downloadAndInstallUpdate() {
         if (closed || !foreground || state == State.downloading || state == State.checking) return;
         if (asset().isEmpty()) { checkAppUpdate(true); return; }
-        if (hasReadyApk()) { install(); return; }
+        if (hasReadyApk()) {
+            progress = 100;
+            if (state != State.readyToInstall) transition(State.readyToInstall, "");
+            install();
+            return;
+        }
         String url = asset(), version = rel.optString("ver");
         long expectedSize = rel.optLong("size");
         cache.edit().putBoolean("ready", false).apply();
+        deleteQuietly(apk);
         progress = 0;
         transition(State.downloading, "");
-        runAsync("下载失败，请检查网络和可用空间", () -> {
+        runAsync("下载失败，请检查网络和可用空间", null, () -> {
             Files.createDirectories(apk.getParentFile().toPath());
-            File part = new File(apk.getPath() + ".part");
+            deleteQuietly(partApk);
             HttpURLConnection conn = connect(downloadUri(url));
             boolean verified = false;
             try {
                 long len = conn.getContentLengthLong(), exp = expectedSize > 0 ? expectedSize : len, rcv = 0;
                 int lastPct = 0, hdrLen = 0;
                 byte[] hdr = new byte[4], buf = new byte[32768];
-                try (InputStream in = conn.getInputStream(); var out = new FileOutputStream(part)) {
+                try (InputStream in = conn.getInputStream(); var out = new FileOutputStream(partApk)) {
                     for (int n; (n = in.read(buf)) != -1; ) {
                         if (closed) return;
                         for (int i = 0; hdrLen < 4 && i < n; i++) hdr[hdrLen++] = buf[i];
@@ -178,22 +264,13 @@ final class UpdateManager {
                 }
                 if (rcv < 4 || (exp > 0 && rcv != exp) || (len >= 0 && rcv != len)) throw new UpdateError("安装包下载不完整");
                 if (hdr[0] != 'P' || hdr[1] != 'K' || hdr[2] != 3 || hdr[3] != 4) throw new UpdateError("安装包格式错误");
-                Files.move(part.toPath(), apk.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                PackageManager pm = activity.getPackageManager();
-                PackageInfo inst = pm.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNATURES);
-                PackageInfo upd = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
-                if (upd == null || !inst.packageName.equals(upd.packageName)
-                        || !version.equals(upd.versionName) || upd.versionCode <= inst.versionCode) {
-                    throw new UpdateError("安装包与当前应用或发布版本不匹配");
-                }
-                if (inst.signatures == null || inst.signatures.length == 0 || !Arrays.equals(inst.signatures, upd.signatures)) {
-                    throw new UpdateError("安装包签名与当前应用不同，无法覆盖安装");
-                }
+                Files.move(partApk.toPath(), apk.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                verifyDownloadedApk(version);
                 verified = true;
             } finally {
                 conn.disconnect();
-                Files.deleteIfExists(part.toPath());
-                if (!verified) Files.deleteIfExists(apk.toPath());
+                deleteQuietly(partApk);
+                if (!verified) deleteQuietly(apk);
             }
             post(() -> {
                 cache.edit().putBoolean("ready", true).apply();
@@ -204,21 +281,75 @@ final class UpdateManager {
         });
     }
 
+    @SuppressWarnings("deprecation")
+    private void verifyDownloadedApk(String expectedVersion) throws PackageManager.NameNotFoundException, UpdateError {
+        PackageManager pm = appContext.getPackageManager();
+        String pkg = appContext.getPackageName();
+        PackageInfo inst;
+        PackageInfo upd;
+        if (Build.VERSION.SDK_INT >= 33) {
+            var flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES);
+            inst = pm.getPackageInfo(pkg, flags);
+            upd = pm.getPackageArchiveInfo(apk.getPath(), flags);
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            inst = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+            upd = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        } else {
+            inst = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+            upd = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
+        }
+        long instCode = Build.VERSION.SDK_INT >= 28 ? inst.getLongVersionCode() : inst.versionCode;
+        long updCode = upd == null ? -1L : (Build.VERSION.SDK_INT >= 28 ? upd.getLongVersionCode() : upd.versionCode);
+        if (upd == null || !pkg.equals(upd.packageName)
+                || !expectedVersion.equals(upd.versionName) || updCode <= instCode) {
+            throw new UpdateError("安装包与当前应用或发布版本不匹配");
+        }
+        if (!sameSigningIdentity(inst, upd)) {
+            throw new UpdateError("安装包签名与当前应用不同，无法覆盖安装");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean sameSigningIdentity(PackageInfo inst, PackageInfo upd) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            SigningInfo instInfo = inst.signingInfo, updInfo = upd.signingInfo;
+            if (instInfo == null || updInfo == null) return false;
+            Signature[] instCurrent = instInfo.getApkContentsSigners();
+            Signature[] updCurrent = updInfo.getApkContentsSigners();
+            if (instCurrent == null || instCurrent.length == 0 || updCurrent == null || updCurrent.length == 0) {
+                return false;
+            }
+            if (instInfo.hasMultipleSigners() || updInfo.hasMultipleSigners()) {
+                return instInfo.hasMultipleSigners() == updInfo.hasMultipleSigners()
+                        && new HashSet<>(Arrays.asList(instCurrent)).equals(new HashSet<>(Arrays.asList(updCurrent)));
+            }
+            if (instCurrent[0].equals(updCurrent[0])) return true;
+            Signature[] lineage = updInfo.getSigningCertificateHistory();
+            return lineage != null && Arrays.asList(lineage).contains(instCurrent[0]);
+        }
+        return inst.signatures != null && inst.signatures.length > 0
+                && Arrays.equals(inst.signatures, upd.signatures);
+    }
+
     private boolean hasReadyApk() {
         long size = rel.optLong("size");
-        return !asset().isEmpty() && cache.getBoolean("ready", false) && apk.isFile()
+        return !asset().isEmpty() && isCachedReleaseNewer(rel.optString("ver"))
+                && cache.getBoolean("ready", false) && apk.isFile()
                 && apk.length() > 0 && (size <= 0 || size == apk.length());
     }
 
     private void launch(Intent intent, String err) {
-        try { activity.startActivity(intent); } catch (RuntimeException e) { transition(State.error, err); }
+        Activity a = activityRef.get();
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        try { a.startActivity(intent); }
+        catch (RuntimeException e) { transition(State.error, err); }
     }
 
     private void install() {
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!appContext.getPackageManager().canRequestPackageInstalls()) {
             transition(State.permissionRequired, "");
             launch(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.fromParts("package", activity.getPackageName(), null)), "无法打开安装权限设置");
+                    Uri.fromParts("package", appContext.getPackageName(), null)), "无法打开安装权限设置");
         } else {
             launch(new Intent(Intent.ACTION_VIEW).setDataAndType(ApkFileProvider.URI, ApkFileProvider.MIME)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK), "无法打开系统安装程序");
@@ -231,8 +362,10 @@ final class UpdateManager {
     }
 
     void openReleasePage(String url) {
-        if (!closed && foreground && isReleasePage(url))
-            launch(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), "找不到可以打开发布页的浏览器");
+        if (!closed && foreground && isReleasePage(url)) {
+            launch(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE),
+                    "找不到可以打开发布页的浏览器");
+        }
     }
 
     private static String[] parseVer(String raw) throws UpdateError {
@@ -277,10 +410,14 @@ final class UpdateManager {
                 if (code == HttpURLConnection.HTTP_OK) return conn;
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (api || loc == null || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308))
+                if (api || loc == null || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308)) {
                     throw new UpdateError("GitHub 请求失败（HTTP " + code + "）");
+                }
                 uri = downloadUri(uri.resolve(loc).toString());
-            } catch (IOException | RuntimeException e) { conn.disconnect(); throw e; }
+            } catch (IOException | RuntimeException e) {
+                conn.disconnect();
+                throw e;
+            }
         }
         throw new UpdateError("安装包下载跳转次数过多");
     }
