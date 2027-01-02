@@ -780,7 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { showMainWindow() }; return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { dockBadgeTimer?.invalidate(); viewModel.stopLivePolling(); controller.cancelSleepTimer(notify: false); server.stop() }
+    func applicationWillTerminate(_ notification: Notification) { dockBadgeTimer?.invalidate(); viewModel.stopLivePolling(); controller.shutdown(); server.stop() }
     func windowDidChangeOcclusionState(_ notification: Notification) { isWindowVisible ? viewModel.startLivePolling() : viewModel.stopLivePolling() }
     private var isWindowVisible: Bool { window?.occlusionState.contains(.visible) == true }
     @objc private func showMainWindow() { if window.isMiniaturized { window.deminiaturize(nil) }; window.makeKeyAndOrderFront(nil); viewModel.startLivePolling() }

@@ -237,12 +237,19 @@ final class DouyinController {
         "clear_screen": 38, "web_fullscreen": 16, "seek_forward": 124, "seek_backward": 123
     ]
     private static let notFrontmostError = "抖音未切到前台，请重试", sleepCancelled = ActionOutcome.fail("收工操作已取消")
+    private static let hdmiSleepDuckSteps = 10, sleepWakeDriftThresholdSec: TimeInterval = 15.0
     typealias KeyEventSink = (_ keyCode: CGKeyCode, _ keyDown: Bool, _ flags: CGEventFlags) -> Bool
     private typealias WatchGeneration = (launch: UInt64, manual: UInt64)
     private struct HostSnapshot: Equatable { var accessibility: Bool; var pid: pid_t?; var frontmost: Bool }
+    enum PlaybackProbeState: Equatable { case playing, paused, unknown }
+    private enum SleepAudioHold: Equatable { case systemMuted(confirmedPaused: Bool), inAppDucked(steps: Int) }
 
     private struct SharedState {
-        var sleepDeadline: Date? = nil, sleepTotalSec = 0, sleepTimer: DispatchSourceTimer? = nil, sleepGeneration: UInt64 = 0
+        var sleepDeadline: Date? = nil, sleepStartedWall: Date? = nil
+        var sleepStartedMonoNs: UInt64 = 0, sleepDeadlineMonoNs: UInt64 = 0
+        var sleepTotalSec = 0, sleepTimer: DispatchSourceTimer? = nil, sleepGeneration: UInt64 = 0
+        var systemResting = false, lastRestMonoNs: UInt64 = 0, lastWakeMonoNs: UInt64 = 0
+        var sleepAudioHold: SleepAudioHold? = nil, speedHolding = false
         var lastClientSeenAt: Date? = nil, lastActionLabel: String? = nil, lastActionAt: Date? = nil
         var feed = DouyinFeedSnapshot(), feedPID: pid_t? = nil, feedUpdatedAt = Date.distantPast, feedRefreshPending = false
         var launchGeneration: UInt64 = 0, manualNavigationGeneration: UInt64 = 0, feedSettleCount: UInt64 = 0
@@ -250,7 +257,12 @@ final class DouyinController {
         var statusRevision = UInt64(Date().timeIntervalSince1970 * 1000), heldClientRequests = 0
         var hostWatchTimer: DispatchSourceTimer? = nil, observedHost: HostSnapshot? = nil
         var isFeedSettling: Bool { feedSettling.map { $0.launch == launchGeneration && $0.manual == manualNavigationGeneration } ?? false }
-        mutating func clearSleep() { sleepTimer?.cancel(); sleepTimer = nil; sleepDeadline = nil; sleepTotalSec = 0 }
+        var hasActiveSleepTimer: Bool { sleepTimer != nil || sleepDeadlineMonoNs > 0 || sleepDeadline != nil }
+        mutating func clearSleep() {
+            sleepTimer?.cancel(); sleepTimer = nil
+            sleepDeadline = nil; sleepStartedWall = nil
+            sleepStartedMonoNs = 0; sleepDeadlineMonoNs = 0; sleepTotalSec = 0
+        }
     }
 
     private let configStore: ConfigStore, dryRunSeries: SeriesControls?, dryRunFeed: DryRunFeed?, keyEventSink: KeyEventSink?
@@ -261,28 +273,35 @@ final class DouyinController {
     private let actionQueue = DispatchQueue(label: "com.melomei.couchswipe.action")
     private let feedQueue = DispatchQueue(label: "com.melomei.couchswipe.feed", qos: .userInitiated)
     private let commentQueue = DispatchQueue(label: "com.melomei.couchswipe.comments", qos: .userInitiated)
-    private let stateLock = OSAllocatedUnfairLock(uncheckedState: SharedState()), systemAudio = SystemAudio(), networkCache = NetworkInfoCache()
+    private let stateLock = OSAllocatedUnfairLock(uncheckedState: SharedState()), systemAudio: SystemAudio, networkCache = NetworkInfoCache()
     private var pendingKeyUp: (keyCode: CGKeyCode, flags: CGEventFlags, timer: DispatchSourceTimer)?
     private var speedHolding = false, actionTrace: RequestTrace?, speedWatchdogTimer: DispatchSourceTimer?, enhancedPID: pid_t?, configSubscription: AnyCancellable?
     var onStateDidChange: (() -> Void)?, onStatusRevisionAdvance: (() -> Void)?
 
     init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil,
-         dryRunFeed: DryRunFeed? = nil, keyEventSink: KeyEventSink? = nil) {
+         dryRunFeed: DryRunFeed? = nil, systemAudio: SystemAudio = SystemAudio(), keyEventSink: KeyEventSink? = nil) {
         self.configStore = configStore; self.isDryRunSmokeTest = isDryRunSmokeTest
-        self.dryRunSeries = dryRunSeries; self.dryRunFeed = dryRunFeed; self.keyEventSink = keyEventSink
+        self.dryRunSeries = dryRunSeries; self.dryRunFeed = dryRunFeed; self.systemAudio = systemAudio; self.keyEventSink = keyEventSink
         if !isDryRunSmokeTest { observeHostNotifications() }
         configSubscription = configStore.$config.dropFirst().sink { [weak self] _ in self?.notifyStateChanged() }
     }
 
     var currentStatusRevision: UInt64 { stateLock.withLockUnchecked(\.statusRevision) }
+    var isSpeedHolding: Bool { stateLock.withLockUnchecked(\.speedHolding) }
     func isAccessibilityTrusted() -> Bool { AXIsProcessTrusted() }
     func isDouyinInstalled() -> Bool { FileManager.default.fileExists(atPath: Self.douyinAppPath) }
     func currentLocalHost() -> String { networkCache.snapshot().host }
     func currentLANIPv4() -> String { networkCache.snapshot().ip }
     func currentAudioState() -> AudioState { systemAudio.state() }
     func startAudioMonitoring() { systemAudio.startMonitoring { [weak self] in self?.notifyStateChanged() } }
-    func setVolumeFromUI(percent: Int) { if !isDryRunSmokeTest { _ = systemAudio.apply(.set(percent)) } }
-    func toggleMuteFromUI() { if !isDryRunSmokeTest { _ = systemAudio.toggleMute() } }
+    func setVolumeFromUI(percent: Int) {
+        clearSleepAudioHold()
+        if !isDryRunSmokeTest || usesMockKeys { _ = systemAudio.apply(.set(percent)) }
+    }
+    func toggleMuteFromUI() {
+        clearSleepAudioHold()
+        if !isDryRunSmokeTest || usesMockKeys { _ = systemAudio.toggleMute() }
+    }
     func douyinRunningApp() -> NSRunningApplication? { runningDouyinApps().first }
     func openAccessibilitySettings() {
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { DispatchQueue.main.async { NSWorkspace.shared.open(u) } }
@@ -324,24 +343,48 @@ final class DouyinController {
         stateLock.withLockUnchecked { s -> DispatchSourceTimer? in defer { s.hostWatchTimer = timer }; return s.hostWatchTimer }?.cancel()
         timer.resume()
     }
-    func endHeldClientRequest() {
+    func endHeldClientRequest(refreshSeenAt: Bool = true) {
         stateLock.withLockUnchecked { s -> DispatchSourceTimer? in
-            s.heldClientRequests -= 1; s.lastClientSeenAt = Date()
+            s.heldClientRequests = max(0, s.heldClientRequests - 1)
+            if refreshSeenAt { s.lastClientSeenAt = Date() }
             guard s.heldClientRequests == 0 else { return nil }
             defer { s.hostWatchTimer = nil }; return s.hostWatchTimer
         }?.cancel()
     }
+    func handleAllClientsDisconnected() { releaseSpeedHoldAsync() }
+    func shutdown() {
+        cancelSleepTimer(notify: false)
+        actionQueue.sync { flushPendingKeyUpLocked(); releaseSpeedHoldIfNeededLocked() }
+    }
 
     private func observeHostNotifications() {
+        let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                      NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification,
                      NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
-                guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == Self.douyinBundleID else { return }
-                self?.observeHost(app: self?.douyinRunningApp(), trusted: self?.isAccessibilityTrusted() ?? false)
+            ws.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                guard let self else { return }
+                let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+                let watchesOtherActivation = name == NSWorkspace.didActivateApplicationNotification &&
+                    self.stateLock.withLockUnchecked { $0.observedHost?.frontmost == true || $0.speedHolding }
+                guard bid == Self.douyinBundleID || watchesOtherActivation else { return }
+                self.observeHost(app: self.douyinRunningApp(), trusted: self.isAccessibilityTrusted())
             }
         }
-        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { [weak self] _ in
+        for restName in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            ws.addObserver(forName: restName, object: nil, queue: nil) { [weak self] _ in self?.handleSystemRestEvent() }
+        }
+        for wakeName in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            ws.addObserver(forName: wakeName, object: nil, queue: nil) { [weak self] _ in self?.handleSystemWakeEvent(unlocked: false) }
+        }
+        let dist = DistributedNotificationCenter.default()
+        dist.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: nil) { [weak self] _ in
+            self?.handleSystemRestEvent()
+        }
+        dist.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: nil) { [weak self] _ in
+            self?.handleSystemWakeEvent(unlocked: true)
+        }
+        dist.addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { [weak self] _ in
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
                 if let self { self.observeHost(app: self.douyinRunningApp(), trusted: self.isAccessibilityTrusted()) }
             }
@@ -349,13 +392,47 @@ final class DouyinController {
     }
 
     func observeHost(app: NSRunningApplication?, trusted: Bool) {
+        let front = app?.isActive == true && app?.isHidden == false && app?.isTerminated == false
+        if !(trusted && front) { releaseSpeedHoldAsync() }
         let host = HostSnapshot(accessibility: trusted, pid: app?.processIdentifier, frontmost: app?.isActive ?? false)
         if stateLock.withLockUnchecked({ s in defer { s.observedHost = host }; return s.observedHost != host }) { notifyStateChanged() }
     }
-    func sleepTimerSnapshot() -> (remainingSec: Int, totalSec: Int) {
+
+    /// Unified rest guard invoked when macOS enters system sleep, turns off displays, or locks the screen:
+    /// cancels any active countdown sleep timer and releases held 2.0× speed without disturbing an in-flight `executeSleepSequence`.
+    @discardableResult
+    func handleSystemRestEvent(uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+        releaseSpeedHoldAsync()
+        let cancelled = stateLock.withLockUnchecked { s -> Bool in
+            s.systemResting = true
+            s.lastRestMonoNs = max(s.lastRestMonoNs, uptimeNs)
+            guard s.hasActiveSleepTimer else { return false }
+            s.sleepGeneration += 1
+            s.clearSleep()
+            return true
+        }
+        if cancelled { notifyStateChanged() }
+        return cancelled
+    }
+
+    func handleSystemWakeEvent(unlocked: Bool, uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        let cancelled = stateLock.withLockUnchecked { s -> Bool in
+            s.systemResting = false
+            s.lastWakeMonoNs = max(s.lastWakeMonoNs, uptimeNs)
+            guard s.hasActiveSleepTimer else { return false }
+            s.sleepGeneration += 1
+            s.clearSleep()
+            return true
+        }
+        if cancelled { notifyStateChanged() }
+        if unlocked { restoreSleepAudioOnUnlockIfSafe() }
+    }
+
+    func sleepTimerSnapshot(uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (remainingSec: Int, totalSec: Int) {
         stateLock.withLockUnchecked { s in
-            guard let d = s.sleepDeadline else { return (0, 0) }
-            let rem = Int(ceil(d.timeIntervalSinceNow)); return rem > 0 ? (rem, s.sleepTotalSec) : (0, 0)
+            guard s.sleepDeadlineMonoNs > uptimeNs else { return (0, 0) }
+            let rem = Int(ceil(Double(s.sleepDeadlineMonoNs - uptimeNs) / 1_000_000_000))
+            return rem > 0 ? (rem, s.sleepTotalSec) : (0, 0)
         }
     }
 
@@ -397,9 +474,13 @@ final class DouyinController {
 
     func handleAction(payload: [String: Any], trace: RequestTrace? = nil) -> ActionOutcome {
         guard let action = payload["action"] as? String, !action.isEmpty else { return .fail("缺少 action 参数") }
-        if action == "launch_douyin" || action == "start_watching" { return startWatching() }
-        if let cmd = CommentAction(rawValue: action) { let s = commentsSnapshot(cmd, payload: payload); return ActionOutcome(ok: s.error == nil, error: s.error, commentsSnapshot: s) }
+        if action == "launch_douyin" || action == "start_watching" { restoreSleepAudioIfNeeded(onActionQueue: false); return startWatching() }
+        if let cmd = CommentAction(rawValue: action) {
+            if cmd != .close { restoreSleepAudioIfNeeded(onActionQueue: false) }
+            let s = commentsSnapshot(cmd, payload: payload); return ActionOutcome(ok: s.error == nil, error: s.error, commentsSnapshot: s)
+        }
         if let cmd = SeriesAction(rawValue: action) {
+            if cmd != .close { restoreSleepAudioIfNeeded(onActionQueue: false) }
             let s = seriesSnapshot(cmd, payload: payload)
             if s.error == nil && (cmd == .next || cmd == .select) { beginFeedSettling(); scheduleFeedSettle() }
             return ActionOutcome(ok: s.error == nil, error: s.error, seriesSnapshot: s)
@@ -418,6 +499,7 @@ final class DouyinController {
         let outcome = actionQueue.sync { () -> ActionOutcome in
             trace?.mark("running"); actionTrace = trace; defer { actionTrace = nil }
             if action == "quit_douyin" { return quitDouyinLocked() }
+            if action != "speed_up" { restoreSleepAudioIfNeeded(onActionQueue: true) }
             if isDryRunSmokeTest && keyEventSink == nil { return .success }
             if action == "speed_down" { return setSpeedHoldLocked(true) }
             if action == "speed_up" { return setSpeedHoldLocked(false) }
@@ -467,26 +549,66 @@ final class DouyinController {
     }
 
     @discardableResult
-    func startSleepTimer(seconds: Int) -> UInt64 {
+    func startSleepTimer(seconds: Int, now: Date = Date(), uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) -> UInt64 {
+        let clampedSec = max(1, seconds)
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
         let gen = stateLock.withLockUnchecked { s -> UInt64 in
             s.sleepGeneration += 1; let g = s.sleepGeneration
-            s.sleepTimer?.cancel(); s.sleepDeadline = Date().addingTimeInterval(TimeInterval(seconds)); s.sleepTotalSec = seconds; s.sleepTimer = timer
-            timer.setEventHandler { [weak self] in self?.sleepTimerDidFire(generation: g) }; timer.resume(); return g
+            s.sleepTimer?.cancel()
+            s.systemResting = false
+            s.sleepStartedWall = now
+            s.sleepDeadline = now.addingTimeInterval(TimeInterval(clampedSec))
+            s.sleepStartedMonoNs = uptimeNs
+            s.sleepDeadlineMonoNs = uptimeNs &+ UInt64(clampedSec) &* 1_000_000_000
+            s.sleepTotalSec = clampedSec
+            s.sleepTimer = timer
+            timer.setEventHandler { [weak self] in
+                self?.sleepTimerDidFire(generation: g, at: Date(), uptimeNs: DispatchTime.now().uptimeNanoseconds)
+            }
+            timer.resume(); return g
         }
         notifyStateChanged(); return gen
     }
 
     @discardableResult
-    func sleepTimerDidFire(generation: UInt64, at now: Date = Date()) -> Bool {
-        let expired: Bool? = stateLock.withLockUnchecked { s in
-            guard s.sleepGeneration == generation, let d = s.sleepDeadline else { return nil }
-            let done = d <= now; if done { s.clearSleep() }; return done
+    func sleepTimerDidFire(generation: UInt64, at now: Date = Date(), uptimeNs: UInt64? = nil) -> Bool {
+        enum FireDecision { case ignore, staleCancelled, tick, fire }
+        let decision: FireDecision = stateLock.withLockUnchecked { s in
+            guard s.sleepGeneration == generation, let startedWall = s.sleepStartedWall, s.sleepDeadlineMonoNs > 0 else { return .ignore }
+            let wallElapsed = now.timeIntervalSince(startedWall)
+            let monoNow: UInt64
+            if let uptimeNs {
+                monoNow = uptimeNs
+            } else {
+                let deltaNs = wallElapsed > 0 ? UInt64(min(Double(UInt64.max / 2), wallElapsed * 1_000_000_000)) : 0
+                monoNow = s.sleepStartedMonoNs &+ deltaNs
+            }
+            let monoElapsed = monoNow >= s.sleepStartedMonoNs ? Double(monoNow - s.sleepStartedMonoNs) / 1_000_000_000 : 0
+            let restedSinceStart = s.systemResting || s.lastRestMonoNs > s.sleepStartedMonoNs || s.lastWakeMonoNs > s.sleepStartedMonoNs
+            let driftLimitNs = UInt64(Self.sleepWakeDriftThresholdSec * 1_000_000_000)
+            let suspendedOrOverdue = uptimeNs != nil &&
+                (wallElapsed - monoElapsed > Self.sleepWakeDriftThresholdSec || monoNow > s.sleepDeadlineMonoNs &+ driftLimitNs)
+            if restedSinceStart || suspendedOrOverdue {
+                s.sleepGeneration += 1
+                s.clearSleep()
+                return .staleCancelled
+            }
+            if monoNow >= s.sleepDeadlineMonoNs {
+                s.clearSleep()
+                return .fire
+            }
+            return .tick
         }
-        guard let expired else { return false }
-        if expired { notifyStateChanged(); executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation) } else { notifyDisplayChanged() }
-        return expired
+        switch decision {
+        case .ignore: return false
+        case .staleCancelled: notifyStateChanged(); return false
+        case .tick: notifyDisplayChanged(); return false
+        case .fire:
+            notifyStateChanged()
+            executeSleepSequence(quitDouyin: configStore.quitDouyinOnSleep, generation: generation)
+            return true
+        }
     }
 
     @discardableResult
@@ -531,18 +653,11 @@ final class DouyinController {
     private func executeSleepSequence(quitDouyin: Bool, generation: UInt64) -> ActionOutcome {
         actionQueue.sync {
             flushPendingKeyUpLocked()
-            if quitDouyin { let q = quitDouyinLocked(generation: generation); guard q.ok else { return q } }
-            else if !isDryRunSmokeTest {
-                guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return Self.sleepCancelled }
-                if let app = douyinRunningApp() {
-                    let res = ProcessRunner.run("/usr/bin/pmset", ["-g", "assertions"], timeout: 2.0, captureOutput: true)
-                    let m = "pid \(app.processIdentifier)(", keys = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep", "ExternalMedia", "Audio"]
-                    let active = res.exitCode != 0 || res.stdout.split(separator: "\n").contains { l in l.contains(m) && keys.contains { l.contains($0) } }
-                    if active, isAccessibilityTrusted(), isSleepCurrent(generation), ensureDouyinFocusedLocked() == nil {
-                        whileSleepIsCurrent(generation) { _ = postKeyboardTap(keyCode: 49, flags: [], synchronous: true) }
-                    }
-                }
-                whileSleepIsCurrent(generation) { _ = systemAudio.setMuted(true) }
+            if quitDouyin {
+                clearSleepAudioHold()
+                let q = quitDouyinLocked(generation: generation); guard q.ok else { return q }
+            } else if !isDryRunSmokeTest || usesMockKeys {
+                guard silenceDouyinForSleepLocked(generation: generation) else { return Self.sleepCancelled }
             }
             if isDryRunSmokeTest { return .success }
             var locked = false
@@ -554,6 +669,122 @@ final class DouyinController {
             Thread.sleep(forTimeInterval: 0.45)
             let res = ProcessRunner.run("/usr/bin/pmset", ["displaysleepnow"], timeout: 3, beforeRun: { self.isSleepCurrent(generation) })
             return res.exitCode == 0 ? .success : (isSleepCurrent(generation) ? .fail("已触发锁屏，未能关闭显示器") : Self.sleepCancelled)
+        }
+    }
+
+    /// Detects player playback state without blind toggling: inspects active `xgplayer` / live card DOM classes first,
+    /// falling back to CoreAudio `AudioProcess` active output stream status.
+    static func classifyPlayerPlaybackState(in root: CommentNode, windowFrame: CGRect,
+                                            reader: CommentReader = CommentReader(deadline: .now() + 0.2, limit: 160)) -> PlaybackProbeState {
+        guard windowFrame.width >= 120, windowFrame.height >= 120, let top = try? reader.read(root) else { return .unknown }
+        var queue = [top], idx = 0, sawPaused = false, sawPlaying = false
+        while idx < queue.count && idx < 160 {
+            let node = queue[idx]; idx += 1
+            if skipCardSubtree.contains(where: node.matches) || node.matches("douyin-navigation") { continue }
+            if let r = node.frame, !r.isEmpty, visibleIntersection(r, in: windowFrame, minSide: 16) == nil { continue }
+            if node.classes.contains("xgplayer-paused") { sawPaused = true; break }
+            if node.classes.contains("xgplayer-playing") { sawPlaying = true }
+            if visibleIntersection(node.frame, in: windowFrame, minSide: 120) != nil && node.classes.contains("LivePlayer_Preview") { sawPlaying = true }
+            guard !["AXStaticText", "AXImage", "AXLink"].contains(node.role) else { continue }
+            for childRef in node.children {
+                guard queue.count < 160, let child = try? reader.read(childRef) else { break }
+                queue.append(child)
+            }
+        }
+        return sawPaused ? .paused : (sawPlaying ? .playing : .unknown)
+    }
+
+    private func detectAXPlaybackStateLocked(app: NSRunningApplication?) -> PlaybackProbeState {
+        guard !usesMockKeys, let app, isAccessibilityTrusted() else { return .unknown }
+        let d = DispatchTime.now() + .milliseconds(180)
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        guard let win = focusedOrFirstWindow(axApp: axApp, until: d), let frame = axFrame(of: win, until: d),
+              let page = businessWebArea(in: win, until: d) else { return .unknown }
+        let rootEl = slideList(in: page, until: d) ?? page
+        return Self.classifyPlayerPlaybackState(in: CommentNode(element: rootEl), windowFrame: frame, reader: CommentReader(deadline: d, limit: 160))
+    }
+
+    private func isDouyinCurrentlyPlayingLocked(app: NSRunningApplication?) -> Bool {
+        switch detectAXPlaybackStateLocked(app: app) {
+        case .paused: return false
+        case .playing: return true
+        case .unknown: return systemAudio.isProcessOutputRunning(bundleIDPrefix: Self.douyinBundleID, rootPID: app?.processIdentifier)
+        }
+    }
+
+    private func silenceDouyinForSleepLocked(generation: UInt64) -> Bool {
+        guard whileSleepIsCurrent(generation, { releaseSpeedHoldIfNeededLocked() }) else { return false }
+        let app = douyinRunningApp(), hasTarget = usesMockKeys || app != nil
+        let wasPlaying = hasTarget && isDouyinCurrentlyPlayingLocked(app: app)
+        var confirmedPaused = !wasPlaying
+        if wasPlaying, usesMockKeys || (isAccessibilityTrusted() && ensureDouyinFocusedLocked(app) == nil) {
+            guard isSleepCurrent(generation) else { return false }
+            whileSleepIsCurrent(generation) {
+                if postKeyboardTap(keyCode: 49, flags: [], synchronous: true) { confirmedPaused = true }
+            }
+        }
+        guard isSleepCurrent(generation) else { return false }
+        let beforeAudio = systemAudio.state()
+        if beforeAudio.muted {
+            return isSleepCurrent(generation)
+        }
+        if systemAudio.setMuted(true) {
+            stateLock.withLockUnchecked { $0.sleepAudioHold = .systemMuted(confirmedPaused: confirmedPaused) }
+            notifyStateChanged()
+            return isSleepCurrent(generation)
+        }
+        if hasTarget, usesMockKeys || (isAccessibilityTrusted() && ensureDouyinFocusedLocked(app) == nil) {
+            var completed = 0
+            for i in 0..<Self.hdmiSleepDuckSteps {
+                guard isSleepCurrent(generation), postShiftKey(27) else { break }
+                completed += 1
+                if i + 1 < Self.hdmiSleepDuckSteps { usleep(12_000) }
+            }
+            if completed > 0 { stateLock.withLockUnchecked { $0.sleepAudioHold = .inAppDucked(steps: completed) } }
+        }
+        return isSleepCurrent(generation)
+    }
+
+    private func clearSleepAudioHold() {
+        stateLock.withLockUnchecked { $0.sleepAudioHold = nil }
+    }
+
+    private func restoreSleepAudioOnUnlockIfSafe() {
+        let hold = stateLock.withLockUnchecked(\.sleepAudioHold)
+        guard case .systemMuted(let confirmedPaused) = hold else { return }
+        if !confirmedPaused {
+            let playing = systemAudio.isProcessOutputRunning(bundleIDPrefix: Self.douyinBundleID, rootPID: douyinRunningApp()?.processIdentifier)
+            if playing { return }
+        }
+        let consumed = stateLock.withLockUnchecked { s -> Bool in
+            guard case .systemMuted = s.sleepAudioHold else { return false }
+            s.sleepAudioHold = nil; return true
+        }
+        if consumed, !isDryRunSmokeTest || usesMockKeys {
+            _ = systemAudio.setMuted(false)
+            notifyStateChanged()
+        }
+    }
+
+    private func restoreSleepAudioIfNeeded(onActionQueue: Bool) {
+        let hold = stateLock.withLockUnchecked { s -> SleepAudioHold? in defer { s.sleepAudioHold = nil }; return s.sleepAudioHold }
+        guard let hold else { return }
+        switch hold {
+        case .systemMuted:
+            guard !isDryRunSmokeTest || usesMockKeys else { return }
+            _ = systemAudio.setMuted(false)
+            notifyStateChanged()
+        case .inAppDucked(let steps) where steps > 0:
+            guard !isDryRunSmokeTest || usesMockKeys else { return }
+            let restore = {
+                guard self.usesMockKeys || self.ensureDouyinFocusedLocked() == nil else { return }
+                for i in 0..<steps {
+                    guard self.postShiftKey(24) else { break }
+                    if i + 1 < steps { usleep(12_000) }
+                }
+            }
+            if onActionQueue { restore() } else { actionQueue.sync(execute: restore) }
+        default: break
         }
     }
 
@@ -962,24 +1193,33 @@ final class DouyinController {
 
     // MARK: - Async Ordered KeyTap, Scroll, Mouse & Audio
 
+    private func setSpeedHoldFlagLocked(_ holding: Bool) {
+        speedHolding = holding
+        stateLock.withLockUnchecked { $0.speedHolding = holding }
+    }
+    private func releaseSpeedHoldAsync() {
+        guard stateLock.withLockUnchecked(\.speedHolding) else { return }
+        actionQueue.async { self.releaseSpeedHoldIfNeededLocked() }
+    }
+
     private func setSpeedHoldLocked(_ active: Bool) -> ActionOutcome {
         speedWatchdogTimer?.cancel(); speedWatchdogTimer = nil; flushPendingKeyUpLocked()
         if active {
             if !usesMockKeys, let err = ensureDouyinFocusedLocked() { return .fail(err) }
             guard postKeyboardEvent(keyCode: 124, keyDown: true, flags: []) else { return .fail("发送长按倍速事件失败") }
-            speedHolding = true
+            setSpeedHoldFlagLocked(true)
             let timer = DispatchSource.makeTimerSource(queue: actionQueue); timer.schedule(deadline: .now() + .seconds(60))
             timer.setEventHandler { [weak self] in self?.releaseSpeedHoldIfNeededLocked() }
             speedWatchdogTimer = timer; timer.resume(); return .success
         }
-        let wasHolding = speedHolding; speedHolding = false
+        let wasHolding = speedHolding; setSpeedHoldFlagLocked(false)
         guard usesMockKeys || isAccessibilityTrusted() else { return .fail("未授予辅助功能权限") }
         if wasHolding || douyinRunningApp() != nil { _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
         return .success
     }
     private func releaseSpeedHoldIfNeededLocked() {
         speedWatchdogTimer?.cancel(); speedWatchdogTimer = nil
-        if speedHolding { speedHolding = false; _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
+        if speedHolding { setSpeedHoldFlagLocked(false); _ = postKeyboardEvent(keyCode: 124, keyDown: false, flags: []) }
     }
     private func flushPendingKeyUpLocked() {
         guard let p = pendingKeyUp else { return }; pendingKeyUp = nil; p.timer.cancel()
@@ -1074,16 +1314,18 @@ final class DouyinController {
         case "volume_up": change = .step(6)
         case "volume_down": change = .step(-6)
         case "mute_toggle":
-            if isDryRunSmokeTest { return .success }
+            if isDryRunSmokeTest && !usesMockKeys { return .success }
+            clearSleepAudioHold()
             guard systemAudio.state().volumeAdjustable else { return .fail("当前 HDMI 输出不支持系统静音，请滑动右侧调节音量") }
             return systemAudio.toggleMute() ? .success : .fail("切换静音失败")
         default: return nil
         }
-        if isDryRunSmokeTest { return .success }
+        if isDryRunSmokeTest && !usesMockKeys { return .success }
+        clearSleepAudioHold()
         guard systemAudio.state().volumeAdjustable else {
             let delta = change.fallbackDelta; guard delta != 0 else { return .success }
             return actionQueue.sync {
-                if let err = ensureDouyinFocusedLocked() { return .fail(err) }
+                if !usesMockKeys, let err = ensureDouyinFocusedLocked() { return .fail(err) }
                 flushPendingKeyUpLocked(); releaseSpeedHoldIfNeededLocked()
                 let keyCode: CGKeyCode = delta >= 0 ? 24 : 27, steps = max(1, min(5, Int(round(Double(delta.magnitude) / 6.0))))
                 for i in 0..<steps { guard postShiftKey(keyCode) else { return .fail("发送抖音音量快捷键失败") }; if i + 1 < steps { usleep(18_000) } }

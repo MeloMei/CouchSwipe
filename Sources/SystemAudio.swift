@@ -32,6 +32,7 @@ struct AudioHAL {
     var writeVolume: (Float32, AudioDeviceID) -> Bool
     var writeMute: (Bool, AudioDeviceID) -> Bool
     var setListener: (AudioObjectID, AudioObjectPropertyAddress, DispatchQueue, @escaping AudioObjectPropertyListenerBlock, Bool) -> Bool
+    var isProcessOutputRunning: (_ bundleIDPrefix: String, _ rootPID: pid_t?) -> Bool = { _, _ in false }
 
     static let live = AudioHAL(
         defaultOutput: {
@@ -50,8 +51,32 @@ struct AudioHAL {
         setListener: { obj, addr, q, cb, add in
             var a = addr
             return (add ? AudioObjectAddPropertyListenerBlock(obj, &a, q, cb) : AudioObjectRemovePropertyListenerBlock(obj, &a, q, cb)) == noErr
+        },
+        isProcessOutputRunning: { bundleIDPrefix, rootPID in
+            var listAddr = SystemAudio.Property.processObjectList, byteSize: UInt32 = 0
+            let sys = AudioObjectID(kAudioObjectSystemObject)
+            guard AudioObjectGetPropertyDataSize(sys, &listAddr, 0, nil, &byteSize) == noErr,
+                  byteSize >= UInt32(MemoryLayout<AudioObjectID>.size) else { return false }
+            let count = Int(byteSize) / MemoryLayout<AudioObjectID>.size
+            var procs = [AudioObjectID](repeating: 0, count: count)
+            guard AudioObjectGetPropertyData(sys, &listAddr, 0, nil, &byteSize, &procs) == noErr else { return false }
+            for proc in procs where proc != AudioObjectID(kAudioObjectUnknown) {
+                guard (prop(UInt32.self, of: proc, SystemAudio.Property.processIsRunningOutput) ?? 0) != 0 else { continue }
+                let procPID = prop(pid_t.self, of: proc, SystemAudio.Property.processPID)
+                if let rootPID, let procPID, procPID == rootPID || parentPID(of: procPID) == rootPID { return true }
+                if let bid = prop(Unmanaged<CFString>.self, of: proc, SystemAudio.Property.processBundleID)?.takeRetainedValue() as String?,
+                   bid == bundleIDPrefix || bid.hasPrefix(bundleIDPrefix + ".") { return true }
+            }
+            return false
         }
     )
+
+    private static func parentPID(of pid: pid_t) -> pid_t? {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
 
     private static func settable(_ addr: AudioObjectPropertyAddress, of obj: AudioObjectID) -> Bool {
         var a = addr, ok = DarwinBoolean(false)
@@ -77,26 +102,37 @@ final class SystemAudio {
         static let defaultOutputDevice = addr(kAudioHardwarePropertyDefaultOutputDevice), name = addr(kAudioObjectPropertyName)
         static let volume = addr(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
         static let mute = addr(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput)
+        static let streams = addr(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput)
+        static let processObjectList = addr(kAudioHardwarePropertyProcessObjectList)
+        static let processPID = addr(kAudioProcessPropertyPID), processBundleID = addr(kAudioProcessPropertyBundleID)
+        static let processIsRunningOutput = addr(kAudioProcessPropertyIsRunningOutput)
     }
 
     private static let unknownDevice = AudioDeviceID(kAudioObjectUnknown)
-    private let hal: AudioHAL, writeLock = NSLock()
+    private static let defaultReprobeDelays: [TimeInterval] = [0.15, 0.45, 1.2, 2.5]
+    private let hal: AudioHAL, reprobeDelays: [TimeInterval], writeLock = NSLock()
     private let cacheLock = OSAllocatedUnfairLock(initialState: (state: AudioState?.none, ready: false))
     private let listenerQueue = DispatchQueue(label: "com.melomei.couchswipe.audio")
     private var levelBeforeSoftMute: (device: AudioDeviceID, level: Float32)?, onChange: (() -> Void)?, defaultInstalled = false
     private var observedDevice = SystemAudio.unknownDevice, observedProps: [AudioObjectPropertyAddress] = []
+    private var boundCapabilities = (volume: false, mute: false), reprobeGeneration: UInt64 = 0, pendingReprobes: [DispatchWorkItem] = []
     private lazy var deviceListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onHardwareChange(rebind: false) }
     private lazy var defaultListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onHardwareChange(rebind: true) }
 
-    init(hal: AudioHAL = .live) { self.hal = hal; listenerQueue.sync { self.installListenersLocked() } }
+    init(hal: AudioHAL = .live, reprobeDelays: [TimeInterval] = SystemAudio.defaultReprobeDelays) {
+        self.hal = hal; self.reprobeDelays = reprobeDelays
+        listenerQueue.sync { self.installListenersLocked() }
+    }
     deinit {
+        pendingReprobes.forEach { $0.cancel() }
         if defaultInstalled { _ = hal.setListener(AudioObjectID(kAudioObjectSystemObject), Property.defaultOutputDevice, listenerQueue, defaultListener, false) }
         for addr in observedProps where observedDevice != Self.unknownDevice { _ = hal.setListener(observedDevice, addr, listenerQueue, deviceListener, false) }
     }
 
     func state() -> AudioState { cacheLock.withLock { $0.ready ? $0.state : nil } ?? liveSnapshot().state }
+    func isProcessOutputRunning(bundleIDPrefix: String, rootPID: pid_t?) -> Bool { hal.isProcessOutputRunning(bundleIDPrefix, rootPID) }
     func setMuted(_ muted: Bool) -> Bool { mutateOutput { out, _ in setMutedLocked(muted, on: out) } }
-    func toggleMute() -> Bool { mutateOutput { out, cur in out.volumeAdjustable && setMutedLocked(!cur.muted, on: out) } }
+    func toggleMute() -> Bool { mutateOutput { out, cur in (out.hasMute || out.volumeAdjustable) && setMutedLocked(!cur.muted, on: out) } }
     func startMonitoring(onChange: @escaping () -> Void) {
         listenerQueue.async { self.onChange = onChange; if !self.defaultInstalled { self.installListenersLocked() } }
     }
@@ -133,14 +169,24 @@ final class SystemAudio {
 
     private func onHardwareChange(rebind: Bool) {
         if rebind { rebindDeviceLocked() }
-        else { let live = liveSnapshot(); if live.output.id != observedDevice { rebindDeviceLocked() } else { cacheLock.withLock { $0.state = live.state } } }
+        else {
+            let live = liveSnapshot()
+            if live.output.id != observedDevice || (live.output.volumeAdjustable, live.output.hasMute) != boundCapabilities {
+                rebindDeviceLocked()
+            } else {
+                cacheLock.withLock { $0.state = live.state }
+            }
+        }
         onChange?()
     }
 
-    private func rebindDeviceLocked() {
+    /// Bluetooth outputs often become the default device before AVRCP finishes exposing `VirtualMainVolume`;
+    /// watching stream changes and running bounded delayed re-probes avoids permanently caching `volumeAdjustable == false`.
+    private func rebindDeviceLocked(scheduleReprobe: Bool = true) {
+        pendingReprobes.forEach { $0.cancel() }; pendingReprobes.removeAll(); reprobeGeneration &+= 1
         for addr in observedProps where observedDevice != Self.unknownDevice { _ = hal.setListener(observedDevice, addr, listenerQueue, deviceListener, false) }
         observedProps.removeAll()
-        let out = hal.defaultOutput(); observedDevice = out.id
+        let out = hal.defaultOutput(); observedDevice = out.id; boundCapabilities = (out.volumeAdjustable, out.hasMute)
         var wanted: [AudioObjectPropertyAddress] = []
         if out.id != Self.unknownDevice {
             if out.volumeAdjustable { wanted.append(Property.volume) }
@@ -148,8 +194,28 @@ final class SystemAudio {
         }
         var deviceOK = true
         for addr in wanted { if hal.setListener(out.id, addr, listenerQueue, deviceListener, true) { observedProps.append(addr) } else { deviceOK = false } }
+        if out.id != Self.unknownDevice, (!out.volumeAdjustable || !out.hasMute),
+           hal.setListener(out.id, Property.streams, listenerQueue, deviceListener, true) {
+            observedProps.append(Property.streams)
+        }
         let fresh = liveSnapshot().state, ready = defaultInstalled && deviceOK
         cacheLock.withLock { $0 = (fresh, ready) }
+        guard scheduleReprobe, out.id != Self.unknownDevice, !out.volumeAdjustable, !reprobeDelays.isEmpty else { return }
+        let gen = reprobeGeneration, targetID = out.id
+        for (idx, delay) in reprobeDelays.enumerated() {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.reprobeGeneration == gen, self.observedDevice == targetID else { return }
+                let current = self.hal.defaultOutput()
+                if current.id != targetID || (current.volumeAdjustable, current.hasMute) != self.boundCapabilities {
+                    self.rebindDeviceLocked(scheduleReprobe: current.id != targetID)
+                    self.onChange?()
+                } else if idx + 1 == self.reprobeDelays.count {
+                    self.pendingReprobes.removeAll()
+                }
+            }
+            pendingReprobes.append(item)
+            listenerQueue.asyncAfter(deadline: .now() + delay, execute: item)
+        }
     }
 
     private func liveSnapshot() -> (output: AudioHAL.Output, state: AudioState) { let o = hal.defaultOutput(); return (o, makeState(for: o)) }

@@ -94,6 +94,7 @@ final class HttpServer {
     func stop() {
         controller.onStatusRevisionAdvance = nil
         serverQueue.sync { listener?.cancel(); listener = nil; heldRequests.forEach(drop); connections.forEach(close); activity.map(ProcessInfo.processInfo.endActivity); activity = nil }
+        controller.handleAllClientsDisconnected()
     }
     var heldRequestCount: Int { serverQueue.sync { heldRequests.count } }
     var acceptedConnectionCount: Int { serverQueue.sync { acceptedConnections } }
@@ -186,8 +187,9 @@ final class HttpServer {
     private func close(_ client: ClientConnection) {
         guard !client.isClosed else { return }
         client.phase = .closed; client.timer.cancel(); connections.removeAll { $0 === client }
-        if let held = heldRequests.first(where: { $0.exchange.client === client }) { _ = finish(held) }
+        if let held = heldRequests.first(where: { $0.exchange.client === client }) { _ = finish(held, disconnected: true) }
         client.connection.cancel()
+        if connections.isEmpty { controller.handleAllClientsDisconnected() }
     }
 
     // MARK: - HTTP Framing & Routing
@@ -298,15 +300,15 @@ final class HttpServer {
         }
     }
     private func releaseAdvancedRequests() { let rev = controller.currentStatusRevision; for req in heldRequests where req.afterRevision < rev { release(req) } }
-    private func finish(_ req: HeldRequest) -> Bool {
+    private func finish(_ req: HeldRequest, disconnected: Bool = false) -> Bool {
         guard let idx = heldRequests.firstIndex(where: { $0 === req }) else { return false }
-        heldRequests.remove(at: idx); req.timer.cancel(); controller.endHeldClientRequest(); return true
+        heldRequests.remove(at: idx); req.timer.cancel(); controller.endHeldClientRequest(refreshSeenAt: !disconnected); return true
     }
     private func release(_ req: HeldRequest) {
         guard finish(req) else { return }; req.exchange.trace.mark("released")
         requestQueue.async { self.sendJSON(200, "OK", self.controller.statusDictionary(boundPort: self.boundPort), to: req.exchange) }
     }
-    private func drop(_ req: HeldRequest) { if finish(req) { close(req.exchange.client) } }
+    private func drop(_ req: HeldRequest) { if finish(req, disconnected: true) { close(req.exchange.client) } }
 
     private static func actionReceipt(payload: [String: Any], status: [String: Any]) -> String? {
         guard let action = payload["action"] as? String else { return nil }
