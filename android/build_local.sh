@@ -8,7 +8,16 @@ DEPS_DIR="$BUILD_DIR/deps"
 ZXING_URL="https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar"
 ZXING_SHA256="8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82"
 ZXING_JAR="$DEPS_DIR/zxing-core-3.5.3.jar"
+ZXING_DEX_JAR="$DEPS_DIR/zxing-core-3.5.3-dex.jar"
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK_DIR" ]]; then
+  for candidate in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+    if [[ -d "$candidate" ]]; then
+      SDK_DIR="$candidate"
+      break
+    fi
+  done
+fi
 
 fail() {
   printf '%s\n' "$*" >&2
@@ -27,14 +36,16 @@ sha256_file() {
 
 ensure_zxing_jar() {
   local actual_sha=''
+  mkdir -p "$DEPS_DIR"
   if [[ -f "$ZXING_JAR" ]]; then
     actual_sha="$(sha256_file "$ZXING_JAR")"
     if [[ "$actual_sha" == "$ZXING_SHA256" ]]; then
       return 0
     fi
-    rm -f "$ZXING_JAR"
+    rm -f "$ZXING_JAR" "$ZXING_DEX_JAR"
   fi
-  local tmp_jar="$stage/zxing-core.jar.part"
+  local tmp_jar
+  tmp_jar="$(mktemp "$DEPS_DIR/.zxing.XXXXXX")"
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --retry 3 "$ZXING_URL" -o "$tmp_jar" || {
       rm -f "$tmp_jar"
@@ -46,6 +57,7 @@ ensure_zxing_jar() {
       fail '下载 zxing-core 依赖失败。'
     }
   else
+    rm -f "$tmp_jar"
     fail '缺少 curl 或 python3，无法下载 zxing-core 依赖。'
   fi
   actual_sha="$(sha256_file "$tmp_jar")"
@@ -53,8 +65,21 @@ ensure_zxing_jar() {
     rm -f "$tmp_jar"
     fail "zxing-core JAR SHA-256 校验失败（期望 $ZXING_SHA256，实际 $actual_sha）。"
   fi
-  mkdir -p "$DEPS_DIR"
+  rm -f "$ZXING_DEX_JAR"
   mv -f "$tmp_jar" "$ZXING_JAR"
+}
+
+ensure_zxing_dex() {
+  [[ -s "$ZXING_DEX_JAR" && "$ZXING_DEX_JAR" -nt "$ZXING_JAR" ]] && return 0
+  local tmp_dex
+  tmp_dex="$(mktemp "$DEPS_DIR/.zxing-dex.XXXXXX")"
+  rm -f "$tmp_dex"
+  local tmp_dex_zip="${tmp_dex}.jar"
+  "$BUILD_TOOLS/d8" --intermediate --min-api 26 --lib "$ANDROID_JAR" --output "$tmp_dex_zip" "$ZXING_JAR" || {
+    rm -f "$tmp_dex_zip"
+    fail '预编译 zxing-core DEX 失败。'
+  }
+  mv -f "$tmp_dex_zip" "$ZXING_DEX_JAR"
 }
 
 unsigned=false
@@ -74,8 +99,12 @@ version_pattern='^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$'
 APP_VERSION_CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
 (( APP_VERSION_CODE > 0 && APP_VERSION_CODE <= 2100000000 )) || fail 'VERSION 超出 Android versionCode 范围。'
 
-[[ -n "$SDK_DIR" ]] || fail '请将 ANDROID_HOME 或 ANDROID_SDK_ROOT 设为 Android SDK 的目录。'
+[[ -n "$SDK_DIR" && -d "$SDK_DIR" ]] || fail '请将 ANDROID_HOME 或 ANDROID_SDK_ROOT 设为 Android SDK 的目录。'
+export ANDROID_HOME="$SDK_DIR"
 BUILD_TOOLS="$SDK_DIR/build-tools/35.0.0"
+if [[ ! -d "$BUILD_TOOLS" && -d "$SDK_DIR/build-tools" ]]; then
+  BUILD_TOOLS="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+fi
 ANDROID_JAR="$SDK_DIR/platforms/android-34/android.jar"
 [[ -f "$ANDROID_JAR" ]] || fail '请安装 Android SDK Platform 34（platforms;android-34）。'
 for tool in aapt2 d8 zipalign; do
@@ -106,9 +135,10 @@ while IFS= read -r -d '' source; do
   sources+=("$source")
 done < <(find "$SCRIPT_DIR/src" "$stage/gen" -name '*.java' ! -name '._*' -type f -print0)
 ensure_zxing_jar
-javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR:$ZXING_JAR" -d "$stage/classes" "${sources[@]}"
-jar cf "$stage/classes.jar" -C "$stage/classes" .
-"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$stage/dex" "$stage/classes.jar" "$ZXING_JAR"
+ensure_zxing_dex
+javac -encoding UTF-8 --release 11 -Xlint:all,-serial -classpath "$ANDROID_JAR:$ZXING_JAR" -d "$stage/classes" "${sources[@]}"
+jar cf0 "$stage/classes.jar" -C "$stage/classes" .
+"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$stage/dex" "$stage/classes.jar" "$ZXING_DEX_JAR"
 zip -qj "$stage/unaligned.apk" "$stage/dex/"classes*.dex
 "$BUILD_TOOLS/zipalign" -f 4 "$stage/unaligned.apk" "$stage/aligned.apk"
 
