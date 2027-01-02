@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import SwiftUI
+import os
 
 // MARK: - View Model
 extension DouyinFeedSnapshot: Equatable {
@@ -44,11 +45,14 @@ final class MainWindowViewModel: ObservableObject {
         var token = "", lanIP = "127.0.0.1", localHost = "localhost"
         var sleepRemainingSec = 0, sleepTotalSec = 0
         var accessibilityTrusted = false, douyinRunning = false, serverRunning = false, phoneConnected = false
+        var isAdhocSigned = false
         var quitDouyinOnSleep = true, confirmingSleepNow = false, pairingVisible = false, receiptFresh = false
         var customSleepMinutes: Int?, serverError: String?, pairingFeedback: PairingFeedback?
         var qrCode: QRCodeBitmap?, phoneHeartbeatAt: Date?, receipt: ActionReceipt?
         var audio = AudioState(volume: nil, muted: false, volumeAdjustable: true, audioDevice: "默认音频")
         var feed = DouyinFeedSnapshot(), updateState: UpdateState = .idle
+        var hasUsableLAN: Bool { !lanIP.isEmpty && lanIP != "127.0.0.1" && !lanIP.hasPrefix("127.") }
+        var canPairOverLAN: Bool { serverRunning && hasUsableLAN }
         var lanBaseURL: String { "http://\(lanIP):\(port)" }
         var localBaseURL: String { "http://\(localHost):\(port)" }
         var showsUpdateCard: Bool { switch updateState { case .idle, .checking, .upToDate: false; default: true } }
@@ -58,13 +62,17 @@ final class MainWindowViewModel: ObservableObject {
     @Published var state = State()
     let configStore: ConfigStore, controller: DouyinController, updateManager: UpdateManager
     var volumeDragging = false
+    private let audioUIQueue = DispatchQueue(label: "com.melomei.couchswipe.ui-audio", qos: .userInteractive)
+    private let pendingVolumeLock = OSAllocatedUnfairLock(initialState: (target: Int?.none, draining: false))
     private var pollTimer: Timer?, timers: [String: DispatchWorkItem] = [:], lastNetAt: Date?
 
-    init(configStore: ConfigStore, controller: DouyinController, updateManager: UpdateManager? = nil, loadsLiveState: Bool = true) {
+    init(configStore: ConfigStore, controller: DouyinController, updateManager: UpdateManager? = nil,
+         runningSignature: RunningSignature = RunningSignature.ofRunningApp(), loadsLiveState: Bool = true) {
         self.configStore = configStore
         self.controller = controller
         self.updateManager = updateManager ?? UpdateManager(isDryRunSmokeTest: controller.isDryRunSmokeTest)
-        (self.state.glassOpacity, self.state.updateState) = (configStore.glassOpacity, self.updateManager.state)
+        (self.state.glassOpacity, self.state.updateState, self.state.isAdhocSigned, self.state.token) =
+            (configStore.glassOpacity, self.updateManager.state, runningSignature == .adhoc, configStore.token)
         self.updateManager.onStateDidChange = { [weak self] next in self?.commit { $0.updateState = next } }
         if loadsLiveState { refreshSnapshot() }
     }
@@ -94,10 +102,14 @@ final class MainWindowViewModel: ObservableObject {
     func refreshSnapshot() {
         let now = Date(), trusted = controller.isAccessibilityTrusted(), pid = controller.douyinRunningApp()?.processIdentifier
         let feed = controller.cachedFeedStateNonBlocking(for: pid, trusted: trusted)
+        let wasConnected = state.phoneConnected
         controller.refreshFeedStateAsync(for: pid, trusted: trusted)
         commit { next in
             var audio = controller.currentAudioState()
-            if volumeDragging { audio.volume = next.audio.volume }
+            if volumeDragging || pendingVolumeLock.withLock(\.draining) {
+                audio.volume = next.audio.volume
+                audio.muted = next.audio.muted
+            }
             (next.accessibilityTrusted, next.douyinRunning, next.feed, next.audio) = (trusted, pid != nil, feed, audio)
             if next.pairingVisible || lastNetAt.map({ now.timeIntervalSince($0) >= 5 }) ?? true {
                 lastNetAt = now
@@ -108,6 +120,9 @@ final class MainWindowViewModel: ObservableObject {
             next.token = configStore.token
             (next.quitDouyinOnSleep, next.customSleepMinutes) = (configStore.quitDouyinOnSleep, configStore.customSleepMinutes)
             (next.phoneConnected, next.phoneHeartbeatAt) = (activity.clientConnected(at: now), activity.clientSeenAt)
+            if next.pairingVisible && !wasConnected && next.phoneConnected {
+                next.pairingVisible = false
+            }
             if let label = activity.actionLabel, let at = activity.actionAt, next.receipt?.at != at {
                 let age = now.timeIntervalSince(at)
                 (next.receipt, next.receiptFresh) = (ActionReceipt(label: label, at: at), age < ActionReceipt.lifetime)
@@ -132,10 +147,50 @@ final class MainWindowViewModel: ObservableObject {
     }
     func setVolume(_ percent: Int) {
         guard state.audio.volumeAdjustable, percent != state.audio.volume else { return }
-        controller.setVolumeFromUI(percent: percent)
-        commit { ($0.audio.volume, $0.audio.muted) = (percent, controller.currentAudioState().muted) }
+        let plan = state.audio.applying(.set(percent))
+        commit {
+            $0.audio.volume = plan.level
+            if plan.unmutes { $0.audio.muted = false }
+        }
+        let shouldStartDrain = pendingVolumeLock.withLock { s -> Bool in
+            s.target = plan.level
+            guard !s.draining else { return false }
+            s.draining = true; return true
+        }
+        if shouldStartDrain {
+            audioUIQueue.async { [weak self] in self?.drainPendingVolumeWrites() }
+        }
+    }
+    func toggleMute() {
+        guard state.audio.volumeAdjustable else { return }
+        commit { $0.audio.muted.toggle() }
+        audioUIQueue.async { [weak self] in
+            guard let self else { return }
+            self.controller.toggleMuteFromUI()
+            let fresh = self.controller.currentAudioState()
+            DispatchQueue.main.async { self.commit { $0.audio = fresh } }
+        }
+    }
+    private func drainPendingVolumeWrites() {
+        while true {
+            let nextTarget = pendingVolumeLock.withLock { s -> Int? in
+                guard let v = s.target else { s.draining = false; return nil }
+                s.target = nil; return v
+            }
+            guard let nextTarget else { break }
+            controller.setVolumeFromUI(percent: nextTarget)
+        }
+        let fresh = controller.currentAudioState()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.commit {
+                $0.audio.muted = fresh.muted
+                if !self.volumeDragging { $0.audio.volume = fresh.volume }
+            }
+        }
     }
     func copyAddress(local: Bool) {
+        guard state.serverRunning, local || state.hasUsableLAN else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("\(local ? state.localBaseURL : state.lanBaseURL)/?t=\(state.token)", forType: .string)
         commit { $0.pairingFeedback = local ? .copiedLocal : .copiedIP }
@@ -143,7 +198,8 @@ final class MainWindowViewModel: ObservableObject {
     }
     func resetPairingToken() {
         let token = configStore.resetToken()
-        commit { ($0.token, $0.pairingFeedback) = (token, .tokenReset) }
+        controller.resetClientSession()
+        commit { ($0.token, $0.phoneConnected, $0.phoneHeartbeatAt, $0.pairingFeedback) = (token, false, nil, .tokenReset) }
         after("feedback", 2.0) { $0.pairingFeedback = nil }
     }
     func setGlassOpacity(_ percent: Int, persist: Bool = true) {
@@ -166,7 +222,9 @@ final class MainWindowViewModel: ObservableObject {
     func commit(_ mutate: (inout State) -> Void) {
         var next = state
         mutate(&next)
-        if next.pairingVisible || next.qrCode != nil {
+        if !next.canPairOverLAN {
+            next.qrCode = nil
+        } else if next.pairingVisible || next.qrCode != nil {
             let url = "\(next.lanBaseURL)/?t=\(next.token)"
             if next.qrCode?.text != url { next.qrCode = QRCodeBitmap(text: url) }
         }
@@ -338,7 +396,10 @@ struct MainWindowView: View {
     }
 
     private var hero: some View {
-        let headline = s.phoneConnected ? (s.receipt?.label ?? "等待手机操作") : "扫码连上手机"
+        let headline = s.phoneConnected ? (s.receipt?.label ?? "等待手机操作")
+            : (!s.serverRunning ? "遥控服务未启动" : (!s.hasUsableLAN ? "等待接入局域网" : "扫码连上手机"))
+        let idleHint = !s.serverRunning ? (s.serverError ?? "端口 \(s.port) 绑定失败")
+            : (!s.hasUsableLAN ? "请先将 Mac 连入 Wi-Fi 局域网" : "手机和 Mac 连同一个 Wi-Fi 即可")
         let live = !s.phoneConnected || s.receipt == nil || s.receiptFresh
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -350,7 +411,7 @@ struct MainWindowView: View {
                 .frame(height: 32, alignment: .leading).padding(.top, 8).animation(anim(), value: live)
             HStack(spacing: 8) {
                 Group {
-                    if !s.phoneConnected { Text("手机和 Mac 连同一个 Wi-Fi 即可") }
+                    if !s.phoneConnected { Text(idleHint).lineLimit(1) }
                     else if let r = s.receipt { TimelineView(.periodic(from: r.at, by: 1)) { Text(r.age(at: $0.date)) } }
                 }.font(.system(size: 12).monospacedDigit()).foregroundStyle(palette.ink2)
                 Spacer(minLength: 8)
@@ -376,17 +437,13 @@ struct MainWindowView: View {
             row("抖音", subtitle: s.feed.error ?? douyin.status, divided: false) {
                 Button(douyin.action, action: viewModel.openDouyin).chrome(.pill(primary: douyin.primary)).disabled(s.feed.opening)
             }
-            row("辅助功能", subtitle: s.accessibilityTrusted ? nil : "未授权，手机暂时遥控不了抖音") {
+            row("辅助功能", subtitle: s.accessibilityTrusted ? nil : (s.isAdhocSigned ? "未授权，如已勾选请先关再开一次" : "未授权，手机暂时遥控不了抖音")) {
                 if s.accessibilityTrusted { compactLabel("已授权", "checkmark").font(.system(size: 12)).foregroundStyle(palette.ink2) }
                 else { Button("前往授权") { viewModel.controller.openAccessibilitySettings() }.chrome(.pill(primary: true)) }
             }
             row(audio.audioDevice) { metaText(volText).contentTransition(.numericText()).animation(anim(), value: volText) }
             rowBox(sub: true) {
-                Button {
-                    guard audio.volumeAdjustable else { return }
-                    viewModel.controller.toggleMuteFromUI()
-                    viewModel.commit { $0.audio.muted = viewModel.controller.currentAudioState().muted }
-                } label: { Image(systemName: muteIcon).font(.system(size: 13)).frame(width: 16) }
+                Button(action: viewModel.toggleMute) { Image(systemName: muteIcon).font(.system(size: 13)).frame(width: 16) }
                     .chrome(.mini()).padding(.leading, -5).disabled(!audio.volumeAdjustable).help(audio.muted ? "取消静音" : "静音")
                 LiquidSlider(
                     value: audio.volume ?? 0, range: 0...100, dimmed: audio.muted, enabled: audio.volumeAdjustable,
@@ -447,7 +504,7 @@ struct MainWindowView: View {
                     .chrome(.pill(primary: armed))
                     .overlay { if armed && !reduceMotion { ConfirmCountdownFill().transition(.opacity) } }
                     .animation(anim(), value: armed)
-            }
+            }.frame(height: 45)
         }
     }
 
@@ -468,7 +525,7 @@ struct MainWindowView: View {
         return matteCard {
             switch s.updateState {
             case .available(let info):
-                row("发现新版本 v\(info.version)", subtitle: "更新后需重新勾选辅助功能", divided: false) {
+                row("发现新版本 v\(info.version)", subtitle: s.isAdhocSigned ? "更新后需重新勾选辅助功能" : nil, divided: false) {
                     Button("立即更新") { viewModel.updateManager.installUpdate() }.chrome(.pill(primary: true))
                 }
                 rowBox(sub: true) {
@@ -484,7 +541,7 @@ struct MainWindowView: View {
                         Rectangle().fill(palette.ink).scaleEffect(x: p, y: 1, anchor: .leading).animation(anim(), value: p)
                     }.frame(height: 3).clipShape(Capsule())
                 }
-            case .installing: row("正在校验并重启更新…", subtitle: "重启后如提示未授权，重新勾选辅助功能即可", divided: false)
+            case .installing: row("正在校验并重启更新…", subtitle: s.isAdhocSigned ? "重启后如提示未授权，重新勾选辅助功能即可" : nil, divided: false)
             case .checkFailed(let message), .installFailed(_, let message):
                 rowBox(divided: false) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(palette.ink)
@@ -521,9 +578,15 @@ struct MainWindowView: View {
     }
 
     private var pairingSheet: some View {
-        let status = s.pairingFeedback == .tokenReset ? "配对码已重置，请重新扫码" : (s.phoneConnected ? "手机已连接" : "等待扫码…")
+        let status = !s.serverRunning ? "遥控服务未启动"
+            : (!s.hasUsableLAN ? "等待接入局域网…"
+               : (s.pairingFeedback == .tokenReset ? "配对码已重置，请重新扫码" : (s.phoneConnected ? "手机已连接" : "等待扫码…")))
         let qrShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let rows = [(s.lanBaseURL, s.pairingFeedback == .copiedIP, false), (s.localBaseURL, s.pairingFeedback == .copiedLocal, true)]
+        let lanDisplay = s.hasUsableLAN ? s.lanBaseURL : "未获取局域网 IP"
+        let rows: [(text: String, copied: Bool, isLocal: Bool, canCopy: Bool)] = [
+            (lanDisplay, s.pairingFeedback == .copiedIP, false, s.canPairOverLAN),
+            (s.localBaseURL, s.pairingFeedback == .copiedLocal, true, s.serverRunning)
+        ]
         return VStack(spacing: 14) {
             HStack {
                 Text("手机扫码配对").font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.ink)
@@ -534,28 +597,43 @@ struct MainWindowView: View {
             }
             Spacer(minLength: 0)
             ZStack {
-                qrShape.fill(Color(hex: 0xFAFAFA)).shadow(color: palette.cardShadow, radius: 14, y: 6)
-                    .overlay(qrShape.strokeBorder(Color(hex: 0x111113, opacity: 0.1), lineWidth: 0.5))
-                if let qr = s.qrCode {
-                    let side = qr.side(fitting: MainWindowLayout.qrSide - 26, backingScale: max(1, displayScale))
-                    Image(qr.cgImage, scale: 1, label: Text("配对二维码")).interpolation(.none).resizable().frame(width: side, height: side)
-                } else { ProgressView().controlSize(.small) }
+                if s.canPairOverLAN {
+                    qrShape.fill(Color(hex: 0xFAFAFA)).shadow(color: palette.cardShadow, radius: 14, y: 6)
+                        .overlay(qrShape.strokeBorder(Color(hex: 0x111113, opacity: 0.1), lineWidth: 0.5))
+                    if let qr = s.qrCode {
+                        let side = qr.side(fitting: MainWindowLayout.qrSide - 26, backingScale: max(1, displayScale))
+                        Image(qr.cgImage, scale: 1, label: Text("配对二维码")).interpolation(.none).resizable().frame(width: side, height: side)
+                    } else { ProgressView().controlSize(.small) }
+                } else {
+                    qrShape.fill(palette.card).shadow(color: palette.cardShadow, radius: 8, y: 4)
+                        .overlay(qrShape.strokeBorder(palette.rule, lineWidth: 0.5))
+                    VStack(spacing: 8) {
+                        Image(systemName: s.serverRunning ? "wifi.slash" : "exclamationmark.triangle")
+                            .font(.system(size: 22, weight: .medium)).foregroundStyle(palette.ink)
+                        Text(s.serverRunning ? "未连接局域网" : "遥控端口不可用")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
+                        Text(s.serverRunning ? "连接 Wi-Fi 后自动生成配对二维码" : (s.serverError ?? "端口 \(s.port) 绑定失败，请检查端口占用"))
+                            .font(.system(size: 11.5)).foregroundStyle(palette.ink2)
+                            .multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 18)
+                    }
+                }
             }.frame(width: MainWindowLayout.qrSide, height: MainWindowLayout.qrSide)
             VStack(spacing: 8) {
-                ForEach(rows, id: \.2) { text, copied, isLocal in
+                ForEach(rows, id: \.isLocal) { row in
                     HStack(spacing: 8) {
-                        Text(text).font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink2)
+                        Text(row.text).font(.system(size: 12, design: .monospaced)).foregroundStyle(row.canCopy ? palette.ink2 : palette.ink3)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { viewModel.copyAddress(local: isLocal) } label: { swapText(copied ? "已复制" : "复制") }
-                            .chrome(.pill(primary: !copied, height: 28)).animation(anim(), value: copied)
+                        Button { viewModel.copyAddress(local: row.isLocal) } label: { swapText(row.copied ? "已复制" : "复制") }
+                            .chrome(.pill(primary: !row.copied && row.canCopy, height: 28)).disabled(!row.canCopy)
+                            .animation(anim(), value: row.copied)
                     }
                     .padding(.leading, 14).padding(.trailing, 6).frame(height: 40)
                     .background(cardShape.fill(palette.card)).overlay(cardShape.strokeBorder(palette.rule, lineWidth: 0.5))
                 }
             }
             HStack(spacing: 8) {
-                ConnectionMark(connected: s.phoneConnected, heartbeat: s.phoneHeartbeatAt)
+                ConnectionMark(connected: s.phoneConnected && s.canPairOverLAN, heartbeat: s.phoneHeartbeatAt)
                 swapText(status, alignment: .leading)
                 Spacer(minLength: 8)
                 Button("重置配对码", action: viewModel.resetPairingToken).chrome(.label())
@@ -809,8 +887,9 @@ enum MainWindowPreviewScene: String, CaseIterable {
     }
     func configure(_ viewModel: MainWindowViewModel) {
         var next = MainWindowViewModel.State(
-            glassOpacity: glassOpacity, lanIP: "192.168.1.8", localHost: "Living-Room-Mac.local",
-            accessibilityTrusted: true, douyinRunning: true, serverRunning: true, phoneConnected: true, receiptFresh: true,
+            glassOpacity: glassOpacity, token: viewModel.configStore.token, lanIP: "192.168.1.8", localHost: "Living-Room-Mac.local",
+            accessibilityTrusted: true, douyinRunning: true, serverRunning: true, phoneConnected: true,
+            isAdhocSigned: viewModel.state.isAdhocSigned, receiptFresh: true,
             receipt: ActionReceipt(label: "上滑 · 下一条", at: Date()),
             audio: AudioState(volume: 45, muted: false, volumeAdjustable: true, audioDevice: "MacBook Pro 扬声器"),
             feed: DouyinFeedSnapshot(state: .recommend)

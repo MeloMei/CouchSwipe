@@ -174,22 +174,38 @@ private func visibleIntersection(_ rect: CGRect?, in bounds: CGRect, minSide: CG
     return r
 }
 
-/// Caches LAN IPv4 and local mDNS hostname with `NWPathMonitor` invalidation and a 3s TTL fallback.
+/// Caches LAN IPv4 and local mDNS hostname with `NWPathMonitor` invalidation and active IP-change callbacks.
 private final class NetworkInfoCache {
     private static let ttlNs: UInt64 = 3_000_000_000
     private let lock = OSAllocatedUnfairLock(initialState: (ip: "", host: "", updatedAt: UInt64(0))), monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "com.melomei.couchswipe.net", qos: .utility)
+    var onLANIPChanged: ((_ oldIP: String, _ newIP: String) -> Void)?
+
     init() {
-        monitor.pathUpdateHandler = { [weak self] _ in self?.lock.withLock { $0.updatedAt = 0 } }
-        monitor.start(queue: DispatchQueue(label: "com.melomei.couchswipe.net", qos: .utility))
+        monitor.pathUpdateHandler = { [weak self] _ in
+            guard let self else { return }
+            self.lock.withLock { $0.updatedAt = 0 }
+            _ = self.refresh(force: true)
+        }
+        monitor.start(queue: queue)
     }
     deinit { monitor.cancel() }
 
-    func snapshot() -> (ip: String, host: String) {
+    func snapshot() -> (ip: String, host: String) { refresh(force: false) }
+
+    @discardableResult
+    private func refresh(force: Bool) -> (ip: String, host: String) {
         let now = DispatchTime.now().uptimeNanoseconds, cached = lock.withLock { $0 }
-        if cached.updatedAt > 0 && now &- cached.updatedAt < Self.ttlNs { return (cached.ip, cached.host) }
+        if !force && cached.updatedAt > 0 && now &- cached.updatedAt < Self.ttlNs { return (cached.ip, cached.host) }
         let host = (SCDynamicStoreCopyLocalHostName(nil) as String?)?.nilIfEmpty.map { "\($0).local" } ?? ProcessInfo.processInfo.hostName.nilIfEmpty ?? "localhost"
         let fresh = (Self.readLANIPv4(), host)
-        lock.withLock { $0 = (fresh.0, fresh.1, DispatchTime.now().uptimeNanoseconds) }; return fresh
+        let previousIP = lock.withLock { s -> String in
+            let prev = s.ip
+            s = (fresh.0, fresh.1, DispatchTime.now().uptimeNanoseconds)
+            return prev
+        }
+        if !previousIP.isEmpty && previousIP != fresh.0 { onLANIPChanged?(previousIP, fresh.0) }
+        return fresh
     }
 
     private static func readLANIPv4() -> String {
@@ -295,7 +311,7 @@ final class DouyinController {
     private let stateLock = OSAllocatedUnfairLock(uncheckedState: SharedState()), systemAudio: SystemAudio, networkCache = NetworkInfoCache()
     private var pendingKeyUp: (keyCode: CGKeyCode, flags: CGEventFlags, timer: DispatchSourceTimer)?
     private var speedHolding = false, actionTrace: RequestTrace?, speedWatchdogTimer: DispatchSourceTimer?, configSubscription: AnyCancellable?
-    var onStateDidChange: (() -> Void)?, onStatusRevisionAdvance: (() -> Void)?
+    var onStateDidChange: (() -> Void)?, onStatusRevisionAdvance: (() -> Void)?, onNetworkAddressDidChange: (() -> Void)?
 
     init(configStore: ConfigStore, isDryRunSmokeTest: Bool = false, dryRunSeries: SeriesControls? = nil,
          dryRunFeed: DryRunFeed? = nil, systemAudio: SystemAudio = SystemAudio(),
@@ -303,7 +319,8 @@ final class DouyinController {
         self.configStore = configStore; self.isDryRunSmokeTest = isDryRunSmokeTest
         self.dryRunSeries = dryRunSeries; self.dryRunFeed = dryRunFeed; self.systemAudio = systemAudio
         self.focusInspector = focusInspector; self.keyEventSink = keyEventSink
-        if !isDryRunSmokeTest { observeHostNotifications() }
+        networkCache.onLANIPChanged = { [weak self] _, newIP in self?.handleLANAddressChange(to: newIP) }
+        if !isDryRunSmokeTest { _ = networkCache.snapshot(); observeHostNotifications() }
         configSubscription = configStore.$config.dropFirst().sink { [weak self] _ in self?.notifyStateChanged() }
     }
 
@@ -325,7 +342,22 @@ final class DouyinController {
     }
     func douyinRunningApp() -> NSRunningApplication? { runningDouyinApps().first }
     func openAccessibilitySettings() {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { DispatchQueue.main.async { NSWorkspace.shared.open(u) } }
+        if !isDryRunSmokeTest {
+            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        }
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            DispatchQueue.main.async { NSWorkspace.shared.open(u) }
+        }
+    }
+    func handleLANAddressChange(to _: String) {
+        resetClientSession()
+    }
+    func resetClientSession() {
+        releaseSpeedHoldAsync()
+        stateLock.withLockUnchecked { $0.lastClientSeenAt = nil }
+        onNetworkAddressDidChange?()
+        notifyStateChanged()
     }
     private func runningDouyinApps() -> [NSRunningApplication] {
         isDryRunSmokeTest ? [] : NSRunningApplication.runningApplications(withBundleIdentifier: Self.douyinBundleID).filter { !$0.isTerminated }

@@ -131,5 +131,37 @@ touch "$APP_DIR"
 echo "安装完成: $APP_DIR"
 
 if [ "$LAUNCH_AFTER_INSTALL" = true ]; then
+  REAL_APP_DIR="$(cd "$APP_DIR" && pwd -P)"
+  REAL_BINARY_PATH="$REAL_APP_DIR/Contents/MacOS/CouchSwipe"
+  old_pids=()
+  while IFS= read -r line; do
+    pid="${line%% *}"
+    comm_path="${line#* }"
+    if [ -n "$pid" ] && [ "$pid" != "$$" ] && { [ "$comm_path" = "$BINARY_PATH" ] || [ "$comm_path" = "$REAL_BINARY_PATH" ]; }; then
+      old_pids+=("$pid")
+    fi
+  done < <(ps -axo pid=,comm= | sed -E 's/^[[:space:]]+//')
+
+  if [ "${#old_pids[@]}" -gt 0 ]; then
+    echo "正在平滑停止旧进程 (${old_pids[*]})..."
+    kill -TERM "${old_pids[@]}" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+      still_running=false
+      for pid in "${old_pids[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+          still_running=true
+          break
+        fi
+      done
+      [ "$still_running" = false ] && break
+      sleep 0.1
+    done
+    for pid in "${old_pids[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
+    done
+  fi
+
   env -u ELECTRON_RUN_AS_NODE open -g "$APP_DIR"
 fi

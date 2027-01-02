@@ -46,6 +46,7 @@ final class HttpServer {
     func start(port: Int, timeoutSec: TimeInterval = 5.0) throws -> Int {
         let opened = DispatchSemaphore(value: 0); var startError: Error?
         controller.onStatusRevisionAdvance = { [weak self] in self?.serverQueue.async { self?.releaseAdvancedRequests() } }
+        controller.onNetworkAddressDidChange = { [weak self] in self?.serverQueue.async { self?.evictClientsForNetworkChange() } }
         try serverQueue.sync { try openListener(port: port) { startError = $0; opened.signal() } }
         if opened.wait(timeout: .now() + timeoutSec) == .timedOut {
             stop(); throw NSError(domain: "HttpServer", code: 2, userInfo: [NSLocalizedDescriptionKey: "HTTP 服务启动超时"])
@@ -93,6 +94,7 @@ final class HttpServer {
 
     func stop() {
         controller.onStatusRevisionAdvance = nil
+        controller.onNetworkAddressDidChange = nil
         serverQueue.sync { listener?.cancel(); listener = nil; heldRequests.forEach(drop); connections.forEach(close); activity.map(ProcessInfo.processInfo.endActivity); activity = nil }
         controller.handleAllClientsDisconnected()
     }
@@ -309,6 +311,14 @@ final class HttpServer {
         requestQueue.async { self.sendJSON(200, "OK", self.controller.statusDictionary(boundPort: self.boundPort), to: req.exchange) }
     }
     private func drop(_ req: HeldRequest) { if finish(req, disconnected: true) { close(req.exchange.client) } }
+    private func evictClientsForNetworkChange() {
+        for req in Array(heldRequests) where finish(req, disconnected: true) {
+            req.exchange.trace.mark("net_evicted")
+            let closingExchange = Exchange(client: req.exchange.client, trace: req.exchange.trace, keepAlive: false, isHead: req.exchange.isHead)
+            requestQueue.async { self.sendJSON(200, "OK", self.controller.statusDictionary(boundPort: self.boundPort), to: closingExchange) }
+        }
+        connections.filter(\.isIdle).forEach(close)
+    }
 
     private static func actionReceipt(payload: [String: Any], status: [String: Any]) -> String? {
         guard let action = payload["action"] as? String else { return nil }
@@ -338,14 +348,34 @@ final class HttpServer {
         } else { sendJSON(404, "Not Found", ["ok": false, "error": "Not Found"], to: exchange) }
     }
 
+    static let requiredWebAssets = ["index.html", "manifest.webmanifest", "icon.svg"]
+    static func webAssetRoots(fileManager fm: FileManager = .default) -> [URL] {
+        [Bundle.main.resourceURL, URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)].compactMap { $0 }
+    }
+    static func inspectWebAssets(roots: [URL] = webAssetRoots()) -> (complete: Bool, root: String?, files: [String: Int], missing: [String]) {
+        let fm = FileManager.default
+        var resolvedRoot: String?, files: [String: Int] = [:], missing: [String] = []
+        for name in requiredWebAssets {
+            var st = stat()
+            if let url = roots.map({ $0.appendingPathComponent("web/\(name)", isDirectory: false) })
+                .first(where: { fm.fileExists(atPath: $0.path) && stat($0.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0 }) {
+                if resolvedRoot == nil { resolvedRoot = url.deletingLastPathComponent().path }
+                files[name] = Int(st.st_size)
+            } else {
+                missing.append(name)
+            }
+        }
+        return (missing.isEmpty, resolvedRoot, files, missing)
+    }
+
     private func loadCachedStatic(named filename: String) -> CachedStatic? {
         var st = stat()
         if let c = staticCache.withLock({ $0[filename] }) {
             if stat(c.path, &st) == 0, st.st_mtimespec.tv_sec == c.mtimeSec, st.st_mtimespec.tv_nsec == c.mtimeNsec, st.st_size == c.size { return c }
             staticCache.withLock { _ = $0.removeValue(forKey: filename) }
         }
-        let fm = FileManager.default, roots = [Bundle.main.resourceURL, URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)]
-        guard let url = roots.compactMap({ $0?.appendingPathComponent("web/\(filename)", isDirectory: false) }).first(where: { fm.fileExists(atPath: $0.path) }),
+        let fm = FileManager.default, roots = Self.webAssetRoots(fileManager: fm)
+        guard let url = roots.map({ $0.appendingPathComponent("web/\(filename)", isDirectory: false) }).first(where: { fm.fileExists(atPath: $0.path) }),
               stat(url.path, &st) == 0, let data = try? Data(contentsOf: url) else { return nil }
         let mime = Self.mimeTypes[(filename as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
         let entry = CachedStatic(
