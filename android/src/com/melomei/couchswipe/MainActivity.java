@@ -615,16 +615,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String readActiveWifiSignature() {
-        Network active = readActiveWifiNetwork();
-        if (active == null) return "lost";
-        try {
-            return formatWifiNetworkSig(active, connectivity.getLinkProperties(active));
-        } catch (RuntimeException e) {
-            return "lost";
-        }
-    }
-
     private static String formatWifiNetworkSig(Network network, LinkProperties lp) {
         if (network == null) return "lost";
         var sb = new StringBuilder().append(network.getNetworkHandle());
